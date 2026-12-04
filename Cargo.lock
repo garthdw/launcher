@@ -735,6 +735,7 @@ dependencies = [
  "launcher-jwt",
  "launcher-kagi",
  "launcher-secret",
+ "launcher-system-settings",
 ]
 
 [[package]]
@@ -745,6 +746,14 @@ dependencies = [
  "libc",
  "objc2-core-foundation",
  "objc2-security",
+]
+
+[[package]]
+name = "launcher-system-settings"
+version = "0.1.0"
+dependencies = [
+ "launcher-core",
+ "objc2-core-foundation",
 ]
 
 [[package]]

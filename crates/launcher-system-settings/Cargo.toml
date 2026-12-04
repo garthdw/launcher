@@ -1,0 +1,15 @@
+[package]
+name = "launcher-system-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/system_settings.rs"
+
+[dependencies]
+launcher-core.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { workspace = true, features = ["CFArray", "CFBundle", "CFData", "CFDictionary", "CFNumber", "CFPropertyList"] }

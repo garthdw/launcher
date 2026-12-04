@@ -28,6 +28,8 @@
 #cron = true
 # Finds and opens apps.
 #apps = true
+# Finds the panes of System Settings and the settings in them.
+#system_settings = true
 # Searches the web with Kagi, only for queries that start with its prefix.
 #kagi = true
 

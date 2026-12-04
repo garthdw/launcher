@@ -40,6 +40,11 @@
           "description": "Finds and opens apps.",
           "default": true
         },
+        "system_settings": {
+          "type": "boolean",
+          "description": "Finds the panes of System Settings and the settings in them.",
+          "default": true
+        },
         "kagi": {
           "type": "boolean",
           "description": "Searches the web with Kagi, only for queries that start with its prefix.",

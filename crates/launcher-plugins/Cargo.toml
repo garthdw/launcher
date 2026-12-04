@@ -16,4 +16,5 @@ launcher-core.workspace = true
 launcher-cron.workspace = true
 launcher-jwt.workspace = true
 launcher-kagi.workspace = true
+launcher-system-settings.workspace = true
 launcher-secret.workspace = true

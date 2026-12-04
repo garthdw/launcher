@@ -31,7 +31,7 @@ The app logs to stderr (`log(…)` in Swift, `launcher_core::log!` in Rust). Whe
 
 ## Architecture
 
-- `crates/launcher-core`: the `Plugin` trait, `Item` (with its `Icon`, `Action` and detail `Section`s), `Plugins`, which orders results by `Item::relevance` (0–100, shared by every plugin), and `Hotkey`. No FFI or UI dependencies.
+- `crates/launcher-core`: the `Plugin` trait, `Item` (with its `Icon`, `Action` and detail `Section`s), the fuzzy `Matcher` for names, `Plugins`, which orders results by `Item::relevance` (0–100, shared by every plugin), and `Hotkey`. No FFI or UI dependencies.
 - `crates/launcher-config`: settings from `~/.config/launcher/config.toml` over the defaults, and the `config` command. A mistake rejects the whole file with a message naming its line. Tests keep `default.toml`, `config.schema.json` and the defaults in step.
 - `crates/launcher-plugins`: `Launcher` builds the plugins the settings turn on, starts their background work and reloads the settings when the shell asks (⌘R; nothing watches the file). Shells hold a `Launcher` rather than choosing plugins.
 - `crates/launcher-apps`: app search over the macOS app folders, indexed on a background thread and rescanned on change, with fuzzy matching and frecency.
@@ -40,6 +40,7 @@ The app logs to stderr (`log(…)` in Swift, `launcher_core::log!` in Rust). Whe
 - `crates/launcher-jwt`: decodes a pasted JSON Web Token (signature not verified).
 - `crates/launcher-kagi`: web search with Kagi for queries starting with its prefix: a row that opens kagi.com in the browser, and with an API token, results from Kagi's Search API fetched on a background thread once typing pauses.
 - `crates/launcher-secret`: secrets such as API tokens in the platform's secret store (the login keychain through Security.framework on macOS; Linux to come), read on demand, and the `secret` command.
+- `crates/launcher-system-settings`: finds the panes of macOS's System Settings and the settings in them, from the search terms in each pane's bundle, read once on a background thread.
 - `crates/launcher-window`: window layouts and moves between displays as pure geometry, and their default hotkeys. Shells only read and move windows.
 - `crates/launcher-ffi`: the UniFFI boundary the Swift shell calls, mirroring the core's types so the core stays free of FFI derives. Built as a static library linked into the app. `crates/uniffi-bindgen` is the matching bindgen CLI.
 - `macos/`: the AppKit shell. A non-activating `NSPanel`, so the app the user was in stays frontmost for window management; global hotkeys through Carbon's `RegisterEventHotKey`; no Dock icon or main menu, so the panel handles ⌘Q, ⌘, and ⌘R itself; an optional menu bar item; launch at login through `SMAppService`. Given arguments, the binary runs the `login`, `config` and `secret` commands before starting AppKit. `Windows.swift` moves windows through the Accessibility API. `PanelLayout` holds arithmetic the shell can't leave to the core, such as how a row shares its width, free of AppKit so `swift test` covers it.
