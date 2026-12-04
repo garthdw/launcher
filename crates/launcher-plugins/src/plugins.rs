@@ -10,6 +10,7 @@ use launcher_core::{Group, Plugin, Plugins, ResultsChanged, Selection, cache_dir
 use launcher_cron::Cron;
 use launcher_jwt::Jwt;
 use launcher_kagi::Kagi;
+use launcher_system_settings::SystemSettings;
 
 /// The secrets plugins read, which the `secret` command sets.
 const SECRETS: [&str; 1] = [launcher_kagi::SECRET];
@@ -29,14 +30,16 @@ enum Place {
     Jwt,
     Cron,
     Apps,
+    SystemSettings,
     Kagi,
 }
 
-const PLACES: [Place; 5] = [
+const PLACES: [Place; 6] = [
     Place::Calculator,
     Place::Jwt,
     Place::Cron,
     Place::Apps,
+    Place::SystemSettings,
     Place::Kagi,
 ];
 
@@ -48,6 +51,7 @@ enum PluginSettings {
     Jwt,
     Cron,
     Apps,
+    SystemSettings,
     Kagi(launcher_config::Kagi),
 }
 
@@ -68,6 +72,7 @@ impl Place {
             Self::Jwt => launcher_jwt::NAME,
             Self::Cron => launcher_cron::NAME,
             Self::Apps => launcher_apps::NAME,
+            Self::SystemSettings => launcher_system_settings::NAME,
             Self::Kagi => launcher_kagi::NAME,
         }
     }
@@ -80,6 +85,9 @@ impl Place {
             Self::Jwt => enabled.jwt.then_some(PluginSettings::Jwt),
             Self::Cron => enabled.cron.then_some(PluginSettings::Cron),
             Self::Apps => enabled.apps.then_some(PluginSettings::Apps),
+            Self::SystemSettings => enabled
+                .system_settings
+                .then_some(PluginSettings::SystemSettings),
             Self::Kagi => enabled
                 .kagi
                 .then(|| PluginSettings::Kagi(config.kagi.clone())),
@@ -102,6 +110,7 @@ impl PluginSettings {
             Self::Jwt => Box::new(Jwt),
             Self::Cron => Box::new(Cron),
             Self::Apps => Box::new(Apps::start(changed.clone())),
+            Self::SystemSettings => Box::new(SystemSettings::start(changed.clone())),
             Self::Kagi(settings) => Box::new(Kagi::new(
                 settings.prefix,
                 Duration::from_millis(settings.pause_ms),
@@ -325,13 +334,12 @@ mod tests {
     #[test]
     fn a_plugin_restarts_when_its_own_settings_change() {
         let mut launcher = Launcher::with(
-            Plugins::new(vec![
-                Box::new(Echo),
-                Box::new(Echo),
-                Box::new(Echo),
-                Box::new(Echo),
-                Box::new(Echo),
-            ]),
+            Plugins::new(
+                PLACES
+                    .iter()
+                    .map(|_| Box::new(Echo) as Box<dyn Plugin + Send>)
+                    .collect(),
+            ),
             Config::default(),
             None,
             Arc::new(|| {}),
@@ -341,7 +349,9 @@ mod tests {
         assert!(launcher.apply(Ok(kagi_prefix)));
         assert_eq!(
             answering(&mut launcher, "anything"),
-            ["PluginId(0)", "PluginId(1)", "PluginId(2)", "PluginId(3)"],
+            (0..PLACES.len() - 1)
+                .map(|place| format!("PluginId({place})"))
+                .collect::<Vec<_>>(),
             "Kagi, in place of the last echo, answers only its prefix"
         );
     }

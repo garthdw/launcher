@@ -189,7 +189,7 @@ impl Block {
 pub enum Action {
     Copy(String),
     Open(PathBuf),
-    /// A web address, opened in the browser.
+    /// Opened in the browser, or in the app the address's scheme belongs to.
     OpenUrl(String),
     /// The item only says something, such as that work is under way; the shell draws it muted.
     Nothing,
