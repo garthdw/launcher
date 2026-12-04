@@ -36,6 +36,7 @@ The app logs to stderr (`log(…)` in Swift, `launcher_core::log!` in Rust). Whe
 - `crates/launcher-plugins`: `Launcher` builds the plugins the settings turn on, starts their background work and reloads the settings when the shell asks (⌘R; nothing watches the file). Shells hold a `Launcher` rather than choosing plugins.
 - `crates/launcher-apps`: app search over the macOS app folders, indexed on a background thread and rescanned on change, with fuzzy matching and frecency.
 - `crates/launcher-calc`: a calculator of our own for arithmetic, units, currency and dates relative to now: `expression.rs` reads and evaluates a query, `units.rs` holds the units and quantities, in f64. ECB exchange rates are cached on disk and refreshed in the background. Nothing outlives a query.
+- `crates/launcher-cron`: says when a cron schedule runs, from a crontab or AWS, read in UTC.
 - `crates/launcher-jwt`: decodes a pasted JSON Web Token (signature not verified).
 - `crates/launcher-kagi`: web search with Kagi for queries starting with its prefix: a row that opens kagi.com in the browser, and with an API token, results from Kagi's Search API fetched on a background thread once typing pauses.
 - `crates/launcher-secret`: secrets such as API tokens in the platform's secret store (the login keychain through Security.framework on macOS; Linux to come), read on demand, and the `secret` command.

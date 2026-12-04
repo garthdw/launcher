@@ -24,6 +24,8 @@
 #calculator = true
 # Decodes a pasted JSON Web Token.
 #jwt = true
+# Says when a cron schedule runs, such as "0 10 * * *".
+#cron = true
 # Finds and opens apps.
 #apps = true
 # Searches the web with Kagi, only for queries that start with its prefix.

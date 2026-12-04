@@ -110,6 +110,7 @@ pub enum Icon {
     File { path: String },
     Calculator,
     Token,
+    Clock,
     Search,
     Warning,
 }
@@ -122,6 +123,7 @@ impl From<launcher_core::Icon> for Icon {
             },
             launcher_core::Icon::Calculator => Self::Calculator,
             launcher_core::Icon::Token => Self::Token,
+            launcher_core::Icon::Clock => Self::Clock,
             launcher_core::Icon::Search => Self::Search,
             launcher_core::Icon::Warning => Self::Warning,
         }

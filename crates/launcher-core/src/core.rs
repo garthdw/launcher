@@ -51,6 +51,7 @@ pub enum Icon {
     File(PathBuf),
     Calculator,
     Token,
+    Clock,
     Search,
     Warning,
 }

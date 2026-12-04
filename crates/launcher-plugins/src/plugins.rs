@@ -7,6 +7,7 @@ use launcher_apps::Apps;
 use launcher_calc::Calc;
 use launcher_config::Config;
 use launcher_core::{Group, Plugin, Plugins, ResultsChanged, Selection, cache_directory, log};
+use launcher_cron::Cron;
 use launcher_jwt::Jwt;
 use launcher_kagi::Kagi;
 
@@ -26,11 +27,18 @@ pub fn run_command(arguments: &[String]) -> Option<i32> {
 enum Place {
     Calculator,
     Jwt,
+    Cron,
     Apps,
     Kagi,
 }
 
-const PLACES: [Place; 4] = [Place::Calculator, Place::Jwt, Place::Apps, Place::Kagi];
+const PLACES: [Place; 5] = [
+    Place::Calculator,
+    Place::Jwt,
+    Place::Cron,
+    Place::Apps,
+    Place::Kagi,
+];
 
 /// Everything a plugin reads from the settings, and all `start` has to go on, so a plugin
 /// restarts whenever any of it changes.
@@ -38,6 +46,7 @@ const PLACES: [Place; 4] = [Place::Calculator, Place::Jwt, Place::Apps, Place::K
 enum PluginSettings {
     Calculator,
     Jwt,
+    Cron,
     Apps,
     Kagi(launcher_config::Kagi),
 }
@@ -57,6 +66,7 @@ impl Place {
         match self {
             Self::Calculator => launcher_calc::NAME,
             Self::Jwt => launcher_jwt::NAME,
+            Self::Cron => launcher_cron::NAME,
             Self::Apps => launcher_apps::NAME,
             Self::Kagi => launcher_kagi::NAME,
         }
@@ -68,6 +78,7 @@ impl Place {
         match self {
             Self::Calculator => enabled.calculator.then_some(PluginSettings::Calculator),
             Self::Jwt => enabled.jwt.then_some(PluginSettings::Jwt),
+            Self::Cron => enabled.cron.then_some(PluginSettings::Cron),
             Self::Apps => enabled.apps.then_some(PluginSettings::Apps),
             Self::Kagi => enabled
                 .kagi
@@ -89,6 +100,7 @@ impl PluginSettings {
                 Box::new(Calc::start(rates_directory, changed.clone()))
             }
             Self::Jwt => Box::new(Jwt),
+            Self::Cron => Box::new(Cron),
             Self::Apps => Box::new(Apps::start(changed.clone())),
             Self::Kagi(settings) => Box::new(Kagi::new(
                 settings.prefix,
@@ -318,6 +330,7 @@ mod tests {
                 Box::new(Echo),
                 Box::new(Echo),
                 Box::new(Echo),
+                Box::new(Echo),
             ]),
             Config::default(),
             None,
@@ -328,7 +341,7 @@ mod tests {
         assert!(launcher.apply(Ok(kagi_prefix)));
         assert_eq!(
             answering(&mut launcher, "anything"),
-            ["PluginId(0)", "PluginId(1)", "PluginId(2)"],
+            ["PluginId(0)", "PluginId(1)", "PluginId(2)", "PluginId(3)"],
             "Kagi, in place of the last echo, answers only its prefix"
         );
     }
