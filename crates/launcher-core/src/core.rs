@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
 
+pub mod fuzzy;
 pub mod markdown;
 
 #[derive(Clone, Debug, PartialEq)]

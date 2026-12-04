@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use launcher_core::fuzzy::Matcher;
 use launcher_core::{Action, Icon, Item, Plugin, ResultsChanged, config_directory, log};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
@@ -21,12 +22,6 @@ const MAX_SETTLE: Duration = Duration::from_secs(3);
 /// How often an app folder that doesn't exist yet is looked for.
 const CHECK_MISSING: Duration = Duration::from_secs(5);
 
-const MATCH: i32 = 16;
-const WORD_START: i32 = 12;
-/// Below `WORD_START`, so "ss" prefers System Settings to Chess.
-const CONSECUTIVE: i32 = 4;
-const GAP_START: i32 = 3;
-const GAP_EXTEND: i32 = 1;
 /// Two word starts' worth: frecency reorders close matches but can't overturn a much better one.
 const MAX_FRECENCY_BONUS: i32 = 24;
 
@@ -449,15 +444,11 @@ fn rank<'a>(
     query: &str,
     now: u64,
 ) -> Vec<(&'a App, u8)> {
-    let query = fold_query(query);
-    if query.is_empty() {
-        return Vec::new();
-    }
-    let mut scratch = Scratch::default();
+    let mut matcher = Matcher::new(query);
     let mut ranked: Vec<(i32, &App, u8)> = apps
         .iter()
         .filter_map(|app| {
-            let score = score(&app.name, &query, &mut scratch)?;
+            let score = matcher.score(&app.name)?;
             let bonus = usage
                 .get(&app.path)
                 // Saturating float-to-int cast; the weight is never negative.
@@ -466,7 +457,7 @@ fn rank<'a>(
                 });
             // Frecency orders apps among themselves, but says nothing of how well the name
             // matches, which other plugins' results are weighed against.
-            Some((score + bonus, app, relevance(score, query.len())))
+            Some((score + bonus, app, matcher.relevance(score)))
         })
         .collect();
     ranked.sort_by_key(|(score, _, _)| Reverse(*score));
@@ -474,115 +465,6 @@ fn rank<'a>(
         .into_iter()
         .map(|(_, app, relevance)| (app, relevance))
         .collect()
-}
-
-/// A score as a share of the best `score` gives a query of `length` letters, its start of a name
-/// with nothing after: 100 for that, about 90 for the start of a short name, lower for gaps and
-/// mid-word letters. Word starts past the first can push past 100; they're capped.
-fn relevance(score: i32, length: usize) -> u8 {
-    let consecutive = i32::try_from(length.saturating_sub(1)).unwrap_or(i32::MAX);
-    let best = consecutive
-        .saturating_mul(MATCH + CONSECUTIVE)
-        .saturating_add(MATCH + WORD_START);
-    u8::try_from((score.max(0).saturating_mul(100) / best).min(100)).unwrap_or(100)
-}
-
-/// The query's letters, case-folded and without spaces, so "studio code" matches as well.
-fn fold_query(query: &str) -> Vec<char> {
-    query
-        .chars()
-        .filter(|character| !character.is_whitespace())
-        .map(fold_case)
-        .collect()
-}
-
-/// How well the folded `query`'s letters match `name` in order, or `None` if they don't.
-/// Matches at word starts, which acronyms hit, and runs of consecutive letters score higher;
-/// gaps and longer names score lower.
-fn score(name: &str, query: &[char], scratch: &mut Scratch) -> Option<i32> {
-    let (first, rest) = query.split_first()?;
-    // Most names don't match; this spares them the scoring below.
-    if !contains_in_order(name, query) {
-        return None;
-    }
-    let Scratch {
-        folded,
-        bonuses,
-        best,
-        next,
-    } = scratch;
-    folded.clear();
-    bonuses.clear();
-    let mut previous: Option<char> = None;
-    for current in name.chars() {
-        let word_start = previous.is_none_or(|previous| {
-            !previous.is_alphanumeric() || (previous.is_lowercase() && current.is_uppercase())
-        });
-        folded.push(fold_case(current));
-        bonuses.push(if word_start { WORD_START } else { 0 });
-        previous = Some(current);
-    }
-
-    // `best[index]`: the best score with the current query letter matched at `name[index]`.
-    best.clear();
-    best.extend(
-        folded
-            .iter()
-            .zip(bonuses.iter())
-            .map(|(character, bonus)| (character == first).then_some(MATCH + bonus)),
-    );
-    for letter in rest {
-        next.clear();
-        next.resize(folded.len(), None);
-        // The best earlier match with at least one letter skipped before `index`.
-        let mut across_gap: Option<i32> = None;
-        for index in 0..folded.len() {
-            if index >= 2 {
-                across_gap = across_gap
-                    .map(|score| score - GAP_EXTEND)
-                    .max(best[index - 2].map(|score| score - GAP_START));
-            }
-            if folded[index] != *letter {
-                continue;
-            }
-            let consecutive = index
-                .checked_sub(1)
-                .and_then(|previous| best[previous])
-                .map(|score| score + CONSECUTIVE);
-            next[index] = consecutive
-                .max(across_gap)
-                .map(|score| score + MATCH + bonuses[index]);
-        }
-        std::mem::swap(best, next);
-    }
-    // Only a tie-breaker between similar matches, so it stays small next to a word start.
-    let length_penalty = i32::try_from(folded.len() / 2).unwrap_or(i32::MAX);
-    best.iter()
-        .flatten()
-        .max()
-        .map(|score| score.saturating_sub(length_penalty))
-}
-
-/// Buffers `score` reuses from one name to the next.
-#[derive(Default)]
-struct Scratch {
-    folded: Vec<char>,
-    bonuses: Vec<i32>,
-    best: Vec<Option<i32>>,
-    next: Vec<Option<i32>>,
-}
-
-/// Whether the folded `query`'s letters appear in `name` in order, the condition for `score`
-/// to find a match.
-fn contains_in_order(name: &str, query: &[char]) -> bool {
-    let mut letters = name.chars().map(fold_case);
-    query
-        .iter()
-        .all(|letter| letters.any(|character| character == *letter))
-}
-
-fn fold_case(character: char) -> char {
-    character.to_lowercase().next().unwrap_or(character)
 }
 
 fn now() -> u64 {
@@ -717,10 +599,6 @@ mod tests {
         );
     }
 
-    fn matches(name: &str, query: &str) -> Option<i32> {
-        score(name, &fold_query(query), &mut Scratch::default())
-    }
-
     fn titles(plugin: &mut Apps, query: &str) -> Vec<String> {
         plugin
             .query(query)
@@ -786,65 +664,6 @@ mod tests {
             ["Screen Sharing", "System Settings"],
             "two word starts beat a word start and a mid-word s"
         );
-    }
-
-    #[test]
-    fn letters_must_be_in_order() {
-        assert_eq!(matches("Safari", "fas"), None);
-        assert_eq!(matches("Safari", ""), None);
-        assert!(matches("Safari", "SAF").is_some());
-        assert!(matches("Visual Studio Code", "studio code").is_some());
-    }
-
-    #[test]
-    fn word_start_beats_mid_word() {
-        assert!(matches("Text Edit", "e") > matches("Tbe Edit", "b"));
-        assert!(
-            matches("TextEdit", "e") > matches("Tbe Edit", "b"),
-            "camel-case hump"
-        );
-        assert!(
-            matches("System Settings", "ss") > matches("Chess", "ss"),
-            "word starts beat a consecutive run mid-word"
-        );
-    }
-
-    #[test]
-    fn non_ascii_names_dont_panic() {
-        assert!(matches("Ünïcødé Äpp", "üä").is_some());
-        assert!(matches("İstanbul", "i").is_some());
-    }
-
-    #[test]
-    fn scores_are_pinned() {
-        let cases = [
-            ("Safari", "saf", Some(65)),
-            ("Safari", "safari", Some(125)),
-            ("Safari", "sri", Some(56)),
-            ("Safari", "fas", None),
-            ("Safari", "x", None),
-            ("Safe Exam Browser", "saf", Some(60)),
-            ("Safe Exam Browser", "seb", Some(64)),
-            ("Visual Studio Code", "vsc", Some(59)),
-            ("Visual Studio Code", "studio code", Some(204)),
-            ("Visual Studio Code", "vscode", Some(119)),
-            ("System Settings", "ss", Some(41)),
-            ("Screen Sharing", "ss", Some(41)),
-            ("Chess", "ss", Some(34)),
-            ("TextEdit", "e", Some(24)),
-            ("TextEdit", "ted", Some(67)),
-            ("Notes", "e", Some(14)),
-            ("Preview", "pi", Some(36)),
-            ("Pixelmator Pro", "pp", Some(37)),
-            ("1Password", "1pass", Some(104)),
-            ("zoom.us", "us", Some(45)),
-            ("Annotate Hosts", "notes", Some(72)),
-            ("Ünïcødé Äpp", "üä", Some(42)),
-            ("İstanbul", "ist", Some(64)),
-        ];
-        for (name, query, expected) in cases {
-            assert_eq!(matches(name, query), expected, "{query:?} in {name:?}");
-        }
     }
 
     #[test]

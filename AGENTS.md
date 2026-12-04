@@ -31,7 +31,7 @@ The app logs to stderr (`log(…)` in Swift, `launcher_core::log!` in Rust). Whe
 
 ## Architecture
 
-- `crates/launcher-core`: the `Plugin` trait, `Item` (with its `Icon`, `Action` and detail `Section`s), `Plugins`, which orders results by `Item::relevance` (0–100, shared by every plugin), and `Hotkey`. No FFI or UI dependencies.
+- `crates/launcher-core`: the `Plugin` trait, `Item` (with its `Icon`, `Action` and detail `Section`s), the fuzzy `Matcher` for names, `Plugins`, which orders results by `Item::relevance` (0–100, shared by every plugin), and `Hotkey`. No FFI or UI dependencies.
 - `crates/launcher-config`: settings from `~/.config/launcher/config.toml` over the defaults, and the `config` command. A mistake rejects the whole file with a message naming its line. Tests keep `default.toml`, `config.schema.json` and the defaults in step.
 - `crates/launcher-plugins`: `Launcher` builds the plugins the settings turn on, starts their background work and reloads the settings when the shell asks (⌘R; nothing watches the file). Shells hold a `Launcher` rather than choosing plugins.
 - `crates/launcher-apps`: app search over the macOS app folders, indexed on a background thread and rescanned on change, with fuzzy matching and frecency.
