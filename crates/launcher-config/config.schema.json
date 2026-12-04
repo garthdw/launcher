@@ -30,6 +30,11 @@
           "description": "Decodes a pasted JSON Web Token.",
           "default": true
         },
+        "cron": {
+          "type": "boolean",
+          "description": "Says when a cron schedule runs, such as \"0 10 * * *\".",
+          "default": true
+        },
         "apps": {
           "type": "boolean",
           "description": "Finds and opens apps.",

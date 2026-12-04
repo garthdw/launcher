@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use launcher_calc::Calc;
 use launcher_core::Plugins;
+use launcher_cron::Cron;
 use launcher_jwt::Jwt;
 use launcher_kagi::Kagi;
 
@@ -50,6 +51,7 @@ fn type_script(plugins: &mut Plugins) {
         "now() + 3 days",
         "0xff + 0b101",
         "3 m + 2 s",
+        "cron(0 10 * * ? *)",
         "visual studio code",
     ] {
         for (end, _) in text.char_indices().skip(1).chain([(text.len(), ' ')]) {
@@ -68,6 +70,7 @@ fn plugins_stay_in_budget_and_dont_grow() -> Result<(), Box<dyn std::error::Erro
     let mut plugins = Plugins::new(vec![
         Box::new(Calc::new()),
         Box::new(Jwt),
+        Box::new(Cron),
         Box::new(Kagi::new(
             "k".into(),
             Duration::from_millis(400),

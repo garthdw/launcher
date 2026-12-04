@@ -1016,6 +1016,7 @@ extension Icon {
         case let .file(path): fileIcon(path, side: side)
         case .calculator: symbol("plus.forwardslash.minus")
         case .token: symbol("key.horizontal")
+        case .clock: symbol("clock")
         case .search: symbol("magnifyingglass")
         case .warning: symbol("exclamationmark.triangle")
         }

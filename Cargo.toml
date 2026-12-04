@@ -13,6 +13,7 @@ launcher-core = { path = "crates/launcher-core" }
 launcher-apps = { path = "crates/launcher-apps" }
 launcher-calc = { path = "crates/launcher-calc" }
 launcher-config = { path = "crates/launcher-config" }
+launcher-cron = { path = "crates/launcher-cron" }
 launcher-jwt = { path = "crates/launcher-jwt" }
 launcher-kagi = { path = "crates/launcher-kagi" }
 launcher-plugins = { path = "crates/launcher-plugins" }
@@ -20,6 +21,7 @@ launcher-secret = { path = "crates/launcher-secret" }
 launcher-window = { path = "crates/launcher-window" }
 attohttpc = { version = "0.32.0", default-features = false, features = ["tls-rustls-webpki-roots"] }
 base64 = "0.23.1"
+croner = { version = "5.0.1", default-features = false, features = ["std", "jiff"] }
 jiff = "1.0.3"
 libc = "0.2.191"
 notify = "9.0.0"
