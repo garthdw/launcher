@@ -9,11 +9,11 @@ let started = CFAbsoluteTimeGetCurrent()
 enum Metrics {
     static let width: CGFloat = 640
     static let headerHeight: CGFloat = 56
-    static let glassRadius: CGFloat = 18
+    static let panelRadius: CGFloat = 18
     /// How far rows and the detail's highlight sit inside the panel's edges.
     static let inset: CGFloat = 6
-    /// Concentric with the glass: its radius less the inset.
-    static let selectionRadius = glassRadius - inset
+    /// Concentric with the panel: its radius less the inset.
+    static let selectionRadius = panelRadius - inset
     /// A row's icon, square.
     static let icon: CGFloat = 28
 }
@@ -48,9 +48,29 @@ final class Row: NSView {
     /// What scrolling to the row brings into view: the row with room around it, and its group's
     /// header when it's the group's first row.
     var reach = NSRect.zero
+    let icon = NSImageView()
+    let title = titleLabel("")
+    let subtitle = hintLabel("")
+    /// The title's colour while the row isn't picked.
+    var titleColor = NSColor.labelColor
+    var isPicked = false {
+        didSet {
+            // The labels' own colours are dark in light mode, unreadable on the accent colour.
+            let onAccent = isPicked ? NSColor.alternateSelectedControlTextColor : nil
+            title.textColor = onAccent ?? titleColor
+            subtitle.textColor = onAccent ?? .secondaryLabelColor
+            icon.contentTintColor = onAccent ?? .secondaryLabelColor
+            layer?.backgroundColor = isPicked ? NSColor.controlAccentColor.cgColor : nil
+        }
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = Metrics.selectionRadius
+        addSubview(icon)
+        addSubview(title)
+        addSubview(subtitle)
         // `activeAlways`: the panel never makes the app active, so other tracking modes stay off.
         // `mouseMoved` rather than entered: rows rebuilt under a resting pointer mustn't take the
         // selection from the top result.
@@ -137,7 +157,7 @@ final class OverlayScrollView: NSScrollView {
     }
 }
 
-/// Scrolls `document` on the glass, its scroller showing only while it scrolls.
+/// Scrolls `document` in the panel, its scroller showing only while it scrolls.
 @MainActor
 func scrollView(holding document: FlippedView) -> NSScrollView {
     // Sized as the document, so a document that tracks the width doesn't grow by the whole
@@ -148,6 +168,20 @@ func scrollView(holding document: FlippedView) -> NSScrollView {
     scroll.autohidesScrollers = true
     scroll.documentView = document
     return scroll
+}
+
+/// Rounds a visual effect view of any size, and its window's shadow with it, which a layer's corner
+/// radius wouldn't: only the corners keep their size when it stretches.
+func roundedMask(radius: CGFloat) -> NSImage {
+    let side = radius * 2 + 1
+    let mask = NSImage(size: NSSize(width: side, height: side), flipped: false) { bounds in
+        NSColor.black.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+        return true
+    }
+    mask.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+    mask.resizingMode = .stretch
+    return mask
 }
 
 /// Read-only and selectable, so the mouse can copy any part; ↑ and ↓ step through the sections,
@@ -444,7 +478,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         backing: .buffered,
         defer: false
     )
-    let content = NSView()
+    let content = NSVisualEffectView()
     let field = NSTextField()
     /// The scrolled content of `results`.
     let list = FlippedView()
@@ -497,13 +531,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         panel.isOpaque = false
         panel.hasShadow = true
         panel.delegate = self
-        let glass = NSGlassEffectView()
-        glass.cornerRadius = Metrics.glassRadius
-        glass.autoresizingMask = [.width, .height]
-        // Only the glass's own `contentView` is guaranteed to sit inside the effect.
-        content.autoresizingMask = [.width, .height]
-        glass.contentView = content
-        panel.contentView = glass
+        // Not `NSGlassEffectView`, whose blur is too light at the empty panel's height to hide
+        // the text behind it.
+        content.material = .popover
+        content.blendingMode = .behindWindow
+        // The panel never makes the app active, which the default state follows.
+        content.state = .active
+        content.maskImage = roundedMask(radius: Metrics.panelRadius)
+        panel.contentView = content
 
         field.isBordered = false
         field.drawsBackground = false
@@ -791,37 +826,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         let row = Row(frame: frame)
         row.clicked = { [unowned self] in choose(index) }
         row.hovered = { [unowned self] in if picked != index { picked = Int(launcher.pick(index: UInt32(index))) } }
-        row.wantsLayer = true
-        row.layer?.cornerRadius = Metrics.selectionRadius
-        let icon = NSImageView(image: item.icon.image(side: Metrics.icon))
-        icon.frame = NSRect(x: 10, y: 8, width: Metrics.icon, height: Metrics.icon)
-        icon.contentTintColor = .secondaryLabelColor
-        row.addSubview(icon)
-        let titleX = icon.frame.maxX + 8
-        let title = titleLabel(item.title)
+        row.icon.image = item.icon.image(side: Metrics.icon)
+        row.icon.frame = NSRect(x: 10, y: 8, width: Metrics.icon, height: Metrics.icon)
+        let titleX = row.icon.frame.maxX + 8
+        row.title.stringValue = item.title
         // The shell names its own keys, so plugins' subtitles say only what an item is.
         var keys = ""
         switch item.action {
         case .copy: keys = "↵ copies"
         case .open, .openUrl: keys = "↵ opens"
-        case .nothing: title.textColor = .secondaryLabelColor
+        case .nothing: row.titleColor = .secondaryLabelColor
         }
-        let subtitle = hintLabel(
-            ([item.subtitle, keys] + (item.hasDetail ? ["→ details"] : []))
-                .filter { !$0.isEmpty }
-                .joined(separator: " · ")
-        )
+        row.subtitle.stringValue = ([item.subtitle, keys] + (item.hasDetail ? ["→ details"] : []))
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
         // A long subtitle loses its start, such as an app's folder, rather than the keys.
-        subtitle.lineBreakMode = .byTruncatingHead
-        title.lineBreakMode = .byTruncatingTail
+        row.subtitle.lineBreakMode = .byTruncatingHead
+        row.title.lineBreakMode = .byTruncatingTail
         let layout = RowLayout(
             titleX: titleX, end: row.frame.width - 12,
-            title: title.fittingSize.width, subtitle: subtitle.fittingSize.width
+            title: row.title.fittingSize.width, subtitle: row.subtitle.fittingSize.width
         )
-        subtitle.frame = NSRect(x: layout.subtitleX, y: 13, width: layout.subtitleWidth, height: 18)
-        title.frame = NSRect(x: titleX, y: 11, width: layout.titleWidth, height: 22)
-        row.addSubview(title)
-        row.addSubview(subtitle)
+        row.subtitle.frame = NSRect(x: layout.subtitleX, y: 13, width: layout.subtitleWidth, height: 18)
+        row.title.frame = NSRect(x: titleX, y: 11, width: layout.titleWidth, height: 22)
         return row
     }
 
@@ -841,7 +868,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     /// Moving the selection only recolours rows; rebuilding them would fetch every icon again.
     func highlightPicked() {
         for (index, row) in rows.enumerated() {
-            row.layer?.backgroundColor = index == picked ? NSColor.controlAccentColor.cgColor : nil
+            row.isPicked = index == picked
         }
     }
 
