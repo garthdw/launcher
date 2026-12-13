@@ -1,0 +1,21 @@
+#!/bin/sh
+# Saves a PNG of the launcher's open panel and nothing else on the screen: scripts/shot panel.png
+set -eu
+file=${1:?usage: scripts/shot FILE.png}
+# The newest copy, so a build under test wins over an installed one.
+process=$(pgrep -nx Launcher) || { echo "shot: the launcher isn't running" >&2; exit 1; }
+window=$(osascript -l JavaScript - "$process" <<'EOF'
+ObjC.import('CoreGraphics')
+function run([process]) {
+    const onScreen = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, $.kCGNullWindowID)
+    const area = ({ kCGWindowBounds: bounds }) => bounds.Width * bounds.Height
+    // The largest, since the menu bar item is a window too.
+    const [largest] = ObjC.deepUnwrap(ObjC.castRefToObject(onScreen))
+        .filter(window => window.kCGWindowOwnerPID == process && window.kCGWindowBounds.Height > 50)
+        .sort((a, b) => area(b) - area(a))
+    return largest ? String(largest.kCGWindowNumber) : ''
+}
+EOF
+)
+[ -n "$window" ] || { echo "shot: the panel isn't open" >&2; exit 1; }
+screencapture -x -o -l "$window" "$file"
