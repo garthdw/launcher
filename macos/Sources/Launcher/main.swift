@@ -48,9 +48,23 @@ final class Row: NSView {
     /// What scrolling to the row brings into view: the row with room around it, and its group's
     /// header when it's the group's first row.
     var reach = NSRect.zero
+    let icon = NSImageView()
+    let title = titleLabel("")
+    let subtitle = hintLabel("")
+    var isPicked = false {
+        didSet {
+            layer?.backgroundColor = isPicked ? NSColor.controlAccentColor.cgColor : nil
+        }
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = Metrics.selectionRadius
+        icon.contentTintColor = .secondaryLabelColor
+        addSubview(icon)
+        addSubview(title)
+        addSubview(subtitle)
         // `activeAlways`: the panel never makes the app active, so other tracking modes stay off.
         // `mouseMoved` rather than entered: rows rebuilt under a resting pointer mustn't take the
         // selection from the top result.
@@ -806,37 +820,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         let row = Row(frame: frame)
         row.clicked = { [unowned self] in choose(index) }
         row.hovered = { [unowned self] in if picked != index { picked = Int(launcher.pick(index: UInt32(index))) } }
-        row.wantsLayer = true
-        row.layer?.cornerRadius = Metrics.selectionRadius
-        let icon = NSImageView(image: item.icon.image(side: Metrics.icon))
-        icon.frame = NSRect(x: 10, y: 8, width: Metrics.icon, height: Metrics.icon)
-        icon.contentTintColor = .secondaryLabelColor
-        row.addSubview(icon)
-        let titleX = icon.frame.maxX + 8
-        let title = titleLabel(item.title)
+        row.icon.image = item.icon.image(side: Metrics.icon)
+        row.icon.frame = NSRect(x: 10, y: 8, width: Metrics.icon, height: Metrics.icon)
+        let titleX = row.icon.frame.maxX + 8
+        row.title.stringValue = item.title
         // The shell names its own keys, so plugins' subtitles say only what an item is.
         var keys = ""
         switch item.action {
         case .copy: keys = "↵ copies"
         case .open, .openUrl: keys = "↵ opens"
-        case .nothing: title.textColor = .secondaryLabelColor
+        case .nothing: row.title.textColor = .secondaryLabelColor
         }
-        let subtitle = hintLabel(
-            ([item.subtitle, keys] + (item.hasDetail ? ["→ details"] : []))
-                .filter { !$0.isEmpty }
-                .joined(separator: " · ")
-        )
+        row.subtitle.stringValue = ([item.subtitle, keys] + (item.hasDetail ? ["→ details"] : []))
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
         // A long subtitle loses its start, such as an app's folder, rather than the keys.
-        subtitle.lineBreakMode = .byTruncatingHead
-        title.lineBreakMode = .byTruncatingTail
+        row.subtitle.lineBreakMode = .byTruncatingHead
+        row.title.lineBreakMode = .byTruncatingTail
         let layout = RowLayout(
             titleX: titleX, end: row.frame.width - 12,
-            title: title.fittingSize.width, subtitle: subtitle.fittingSize.width
+            title: row.title.fittingSize.width, subtitle: row.subtitle.fittingSize.width
         )
-        subtitle.frame = NSRect(x: layout.subtitleX, y: 13, width: layout.subtitleWidth, height: 18)
-        title.frame = NSRect(x: titleX, y: 11, width: layout.titleWidth, height: 22)
-        row.addSubview(title)
-        row.addSubview(subtitle)
+        row.subtitle.frame = NSRect(x: layout.subtitleX, y: 13, width: layout.subtitleWidth, height: 18)
+        row.title.frame = NSRect(x: titleX, y: 11, width: layout.titleWidth, height: 22)
         return row
     }
 
@@ -856,7 +862,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     /// Moving the selection only recolours rows; rebuilding them would fetch every icon again.
     func highlightPicked() {
         for (index, row) in rows.enumerated() {
-            row.layer?.backgroundColor = index == picked ? NSColor.controlAccentColor.cgColor : nil
+            row.isPicked = index == picked
         }
     }
 
