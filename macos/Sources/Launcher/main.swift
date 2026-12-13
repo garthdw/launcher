@@ -51,8 +51,15 @@ final class Row: NSView {
     let icon = NSImageView()
     let title = titleLabel("")
     let subtitle = hintLabel("")
+    /// The title's colour while the row isn't picked.
+    var titleColor = NSColor.labelColor
     var isPicked = false {
         didSet {
+            // The labels' own colours are dark in light mode, unreadable on the accent colour.
+            let onAccent = isPicked ? NSColor.alternateSelectedControlTextColor : nil
+            title.textColor = onAccent ?? titleColor
+            subtitle.textColor = onAccent ?? .secondaryLabelColor
+            icon.contentTintColor = onAccent ?? .secondaryLabelColor
             layer?.backgroundColor = isPicked ? NSColor.controlAccentColor.cgColor : nil
         }
     }
@@ -61,7 +68,6 @@ final class Row: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.cornerRadius = Metrics.selectionRadius
-        icon.contentTintColor = .secondaryLabelColor
         addSubview(icon)
         addSubview(title)
         addSubview(subtitle)
@@ -829,7 +835,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         switch item.action {
         case .copy: keys = "↵ copies"
         case .open, .openUrl: keys = "↵ opens"
-        case .nothing: row.title.textColor = .secondaryLabelColor
+        case .nothing: row.titleColor = .secondaryLabelColor
         }
         row.subtitle.stringValue = ([item.subtitle, keys] + (item.hasDetail ? ["→ details"] : []))
             .filter { !$0.isEmpty }
