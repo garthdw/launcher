@@ -9,11 +9,11 @@ let started = CFAbsoluteTimeGetCurrent()
 enum Metrics {
     static let width: CGFloat = 640
     static let headerHeight: CGFloat = 56
-    static let glassRadius: CGFloat = 18
+    static let panelRadius: CGFloat = 18
     /// How far rows and the detail's highlight sit inside the panel's edges.
     static let inset: CGFloat = 6
-    /// Concentric with the glass: its radius less the inset.
-    static let selectionRadius = glassRadius - inset
+    /// Concentric with the panel: its radius less the inset.
+    static let selectionRadius = panelRadius - inset
     /// A row's icon, square.
     static let icon: CGFloat = 28
 }
@@ -137,7 +137,7 @@ final class OverlayScrollView: NSScrollView {
     }
 }
 
-/// Scrolls `document` on the glass, its scroller showing only while it scrolls.
+/// Scrolls `document` in the panel, its scroller showing only while it scrolls.
 @MainActor
 func scrollView(holding document: FlippedView) -> NSScrollView {
     // Sized as the document, so a document that tracks the width doesn't grow by the whole
@@ -148,6 +148,20 @@ func scrollView(holding document: FlippedView) -> NSScrollView {
     scroll.autohidesScrollers = true
     scroll.documentView = document
     return scroll
+}
+
+/// Rounds a visual effect view of any size, and its window's shadow with it, which a layer's corner
+/// radius wouldn't: only the corners keep their size when it stretches.
+func roundedMask(radius: CGFloat) -> NSImage {
+    let side = radius * 2 + 1
+    let mask = NSImage(size: NSSize(width: side, height: side), flipped: false) { bounds in
+        NSColor.black.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+        return true
+    }
+    mask.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+    mask.resizingMode = .stretch
+    return mask
 }
 
 /// Read-only and selectable, so the mouse can copy any part; ↑ and ↓ step through the sections,
@@ -444,7 +458,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         backing: .buffered,
         defer: false
     )
-    let content = NSView()
+    let content = NSVisualEffectView()
     let field = NSTextField()
     /// The scrolled content of `results`.
     let list = FlippedView()
@@ -497,13 +511,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         panel.isOpaque = false
         panel.hasShadow = true
         panel.delegate = self
-        let glass = NSGlassEffectView()
-        glass.cornerRadius = Metrics.glassRadius
-        glass.autoresizingMask = [.width, .height]
-        // Only the glass's own `contentView` is guaranteed to sit inside the effect.
-        content.autoresizingMask = [.width, .height]
-        glass.contentView = content
-        panel.contentView = glass
+        // Not `NSGlassEffectView`, whose blur is too light at the empty panel's height to hide
+        // the text behind it.
+        content.material = .popover
+        content.blendingMode = .behindWindow
+        // The panel never makes the app active, which the default state follows.
+        content.state = .active
+        content.maskImage = roundedMask(radius: Metrics.panelRadius)
+        panel.contentView = content
 
         field.isBordered = false
         field.drawsBackground = false
