@@ -1,0 +1,75 @@
+#!/bin/sh
+# Bundles the app and retakes the README's screenshots in docs/screenshots, one launch each, with
+# empty settings and frecency and a fixed time zone, so they show nothing of this Mac's user.
+# Read each one before committing it: the repository is public.
+#
+# Usage: scripts/screenshots
+#
+# Quits any running copy, which holds ⌥Space, and reopens it after. Pressing keys needs the
+# Accessibility permission for the terminal, as scripts/press does. Each launch takes the keyboard
+# for a few seconds: typing meanwhile reaches the panel or hides it and spoils the shot.
+set -eu
+
+# Unsigned, with made-up claims.
+token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkphbmUgRXhhbXBsZSIsImlhdCI6MTc2NTc1NjAwMH0.c2lnbmF0dXJl
+root=$(cd "$(dirname "$0")/.." && pwd)
+app=$root/target/release/Launcher.app/Contents/MacOS/Launcher
+output=$root/docs/screenshots
+work=$(mktemp -d)
+
+running=$(pgrep -x Launcher | head -1 || true)
+if [ -n "$running" ]; then
+    reopen=$(ps -o comm= -p "$running" | sed 's|/Contents/MacOS/Launcher$||')
+fi
+finish() {
+    pkill -x Launcher || true
+    if [ -n "${reopen:-}" ]; then
+        open "$reopen"
+    fi
+    rm -rf "$work"
+}
+trap finish EXIT
+
+"$root/scripts/bundle" >"$work/bundle.log" 2>&1 || {
+    cat "$work/bundle.log" >&2
+    exit 1
+}
+
+wait_seconds() {
+    osascript -e "delay $1"
+}
+
+# Opens the panel on a query, presses the keys after it, saves the panel as NAME.png and quits.
+# The query starts selected: one → puts the caret at its end, a second opens the detail.
+shoot() {
+    name=$1 query=$2
+    shift 2
+    pkill -x Launcher || true
+    while pgrep -x Launcher >/dev/null; do wait_seconds 0.1; done
+    log=$work/$name.log
+    TZ=Europe/Berlin LAUNCHER_CONFIG_DIR=$work/config LAUNCHER_OPEN=$query "$app" 2>"$log" &
+    waited=0
+    until rg -q 'summon to focus' "$log"; do
+        waited=$((waited + 1))
+        if [ "$waited" -gt 100 ]; then
+            echo "$name: the panel never took focus; is the screen locked?" >&2
+            cat "$log" >&2
+            exit 1
+        fi
+        wait_seconds 0.1
+    done
+    # Time for the apps and System Settings indexes, read in the background.
+    wait_seconds 1.5
+    "$root/scripts/press" "$@"
+    wait_seconds 1
+    "$root/scripts/shot" "$output/$name.png"
+    echo "$output/$name.png"
+}
+
+mkdir -p "$work/config" "$output"
+shoot search bluetooth right
+shoot units '100 N to lbf' right
+shoot currency '250 usd in eur' right
+shoot date 'now + 90 days' right
+shoot cron '*/15 9-17 * * 1-5' right right
+shoot jwt "$token" right right
