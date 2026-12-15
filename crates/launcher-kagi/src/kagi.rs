@@ -192,6 +192,10 @@ fn work(shared: &Shared, search: &dyn Fn(&str) -> Outcome, pause: Duration) {
         let Ok(mut state) = shared.state.lock() else {
             return;
         };
+        // The plugin is gone, as when settings turn it off: there's nothing to show.
+        if state.stopped {
+            return;
+        }
         state.searched = Some((terms, searched));
         // Unlocked, as the shell may ask for the results again at once.
         drop(state);
@@ -551,6 +555,7 @@ fn entity(name: &str) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
+    use std::time::Instant;
 
     use launcher_core::Block;
 
@@ -721,6 +726,32 @@ mod tests {
         kagi.query("k go");
         changed.recv_timeout(Duration::from_secs(5))?;
         assert_eq!(searched(&searches), ["rust", "go"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_search_ending_after_kagi_is_gone_changes_nothing() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let (release, released) = mpsc::channel::<()>();
+        let released = Mutex::new(released);
+        let (mut kagi, searches, changed) = plugin_answering(move |_| {
+            if let Ok(released) = released.lock()
+                && let Err(error) = released.recv_timeout(Duration::from_secs(5))
+            {
+                log!("the search was never released: {error}");
+            }
+            Outcome::Results(Vec::new())
+        });
+        kagi.query("k rust");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while searched(&searches).is_empty() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(searched(&searches), ["rust"], "the search is under way");
+        // As when settings turn Kagi off.
+        drop(kagi);
+        release.send(())?;
+        assert!(changed.recv_timeout(Duration::from_millis(300)).is_err());
         Ok(())
     }
 
