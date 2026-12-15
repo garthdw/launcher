@@ -459,6 +459,18 @@ mod tests {
     }
 
     #[test]
+    fn the_rates_thread_ends_once_the_calculator_is_gone() -> std::io::Result<()> {
+        // Fresh rates in the cache, so nothing is fetched.
+        let cache = tempfile::tempdir()?;
+        std::fs::write(cache.path().join(RATES_FILE), ECB_XML)?;
+        let rates = Arc::downgrade(&Calc::new().rates);
+        keep_rates_current(cache.path(), &rates, &|| {
+            panic!("told the results changed with no calculator")
+        });
+        Ok(())
+    }
+
+    #[test]
     fn arithmetic() {
         answers(&[
             ("2 + 3 * 4", "14"),
