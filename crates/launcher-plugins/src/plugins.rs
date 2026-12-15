@@ -6,7 +6,10 @@ use std::time::Duration;
 use launcher_apps::Apps;
 use launcher_calc::Calc;
 use launcher_config::Config;
-use launcher_core::{Group, Plugin, Plugins, ResultsChanged, Selection, cache_directory, log};
+use launcher_core::{
+    Group, Plugin, Plugins, ResultsChanged, Selection, cache_directory, log,
+    log_panics_without_their_messages,
+};
 use launcher_cron::Cron;
 use launcher_jwt::Jwt;
 use launcher_kagi::Kagi;
@@ -136,6 +139,7 @@ pub struct Launcher {
 impl Launcher {
     /// Starts the plugins the config file turns on. The file is read again only on `reload`.
     pub fn start(results_changed: ResultsChanged) -> Self {
+        log_panics_without_their_messages();
         let (config, problem) = match launcher_config::load() {
             Ok(config) => (config, None),
             Err(problem) => (Config::default(), Some(problem)),

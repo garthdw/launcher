@@ -379,6 +379,26 @@ pub fn write_log(line: fmt::Arguments) {
     }
 }
 
+/// Logs where a panic happened and not its message, which can quote what the user typed, such
+/// as a token, and the log is kept on disk. Call once, before any plugin starts.
+pub fn log_panics_without_their_messages() {
+    std::panic::set_hook(Box::new(|panic| {
+        let thread = std::thread::current();
+        let location = panic
+            .location()
+            .map_or_else(|| "an unknown place".into(), ToString::to_string);
+        log!(
+            "thread '{}' panicked at {location}",
+            thread.name().unwrap_or("unnamed")
+        );
+        // Only with `RUST_BACKTRACE` set. Frames name code, never data.
+        let backtrace = std::backtrace::Backtrace::capture();
+        if backtrace.status() == std::backtrace::BacktraceStatus::Captured {
+            log!("{backtrace}");
+        }
+    }));
+}
+
 /// For a test that checks what's logged: `None` in the copy of the test `name` (its full path,
 /// such as `tests::logs_once`) this starts, which should then log; otherwise that copy's output,
 /// once it has passed, with its stderr sent to `stderr`. `--nocapture`, so a regression to
@@ -1242,6 +1262,30 @@ mod tests {
         if run_test_again("tests::logging_survives_a_failed_write", writer.into())?.is_none() {
             log!("nobody reads this");
         }
+        Ok(())
+    }
+
+    /// Runs itself again with stderr on a pipe, to read what's logged.
+    #[test]
+    fn a_panic_logs_where_it_happened_but_not_its_message() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let Some(again) = run_test_again(
+            "tests::a_panic_logs_where_it_happened_but_not_its_message",
+            std::process::Stdio::piped(),
+        )?
+        else {
+            log_panics_without_their_messages();
+            let caught =
+                std::panic::catch_unwind(|| panic!("can't read eyJhbGciOiJIUzI1NiJ9.secret"));
+            assert!(caught.is_err());
+            return Ok(());
+        };
+        let logged = String::from_utf8(again.stderr)?;
+        assert!(!logged.contains("secret"), "{logged}");
+        assert!(
+            logged.contains("panicked at crates/launcher-core/src/core.rs:"),
+            "{logged}"
+        );
         Ok(())
     }
 }
