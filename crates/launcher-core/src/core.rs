@@ -391,6 +391,11 @@ pub fn log_panics_without_their_messages() {
             "thread '{}' panicked at {location}",
             thread.name().unwrap_or("unnamed")
         );
+        // Only with `RUST_BACKTRACE` set. Frames name code, never data.
+        let backtrace = std::backtrace::Backtrace::capture();
+        if backtrace.status() == std::backtrace::BacktraceStatus::Captured {
+            log!("{backtrace}");
+        }
     }));
 }
 
