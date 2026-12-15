@@ -6,6 +6,18 @@ Plans for a WASM plugin system in the future if needed.
 
 Built to use as little memory as possible while running or idle.
 
+⌥Space opens the panel. → on a result opens its details; click a picture for the full size.
+
+| Feature | |
+|---|---|
+| Apps and System Settings panes, fuzzy matched | <a href="docs/screenshots/search.png"><img src="docs/screenshots/search.png" width="320" alt="Searching bluetooth lists System Settings panes and an app"></a> |
+| Unit conversion | <a href="docs/screenshots/units.png"><img src="docs/screenshots/units.png" width="320" alt="100 N to lbf gives 22.4809 lbf"></a> |
+| Currency conversion with ECB rates | <a href="docs/screenshots/currency.png"><img src="docs/screenshots/currency.png" width="320" alt="250 usd in eur gives €232.47"></a> |
+| Dates relative to now | <a href="docs/screenshots/date.png"><img src="docs/screenshots/date.png" width="320" alt="now + 90 days gives a date in March"></a> |
+| Cron schedules, with their next runs | <a href="docs/screenshots/cron.png"><img src="docs/screenshots/cron.png" width="320" alt="A cron schedule's description and next runs in UTC and local time"></a> |
+| JSON Web Tokens, decoded | <a href="docs/screenshots/jwt.png"><img src="docs/screenshots/jwt.png" width="320" alt="A decoded token's header, payload and times"></a> |
+| Window layouts, by hotkey | ⌃⌥ with an arrow for halves, U I J K for quarters, D F G for thirds, ↵ to maximise; ⌃⌥⌘ ← or → for another display |
+
 ## Build
 
 You need the Rust toolchain pinned in `rust-toolchain.toml` (rustup installs it) and Xcode 26 or
