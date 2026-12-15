@@ -82,9 +82,12 @@ impl Apps {
         changed: ResultsChanged,
     ) -> Self {
         let roots: Vec<PathBuf> = roots.iter().map(|root| resolve(root)).collect();
+        let usage = frecency_path.as_deref().map(load_usage).unwrap_or_default();
+        let saver = frecency_path.map(Saver::start);
         let index = Arc::new(Mutex::new(Vec::new()));
         let (sender, receiver) = mpsc::channel();
         let watcher = watch(sender).map(|watcher| Arc::new(Mutex::new(watcher)));
+        // Last, so a panic starting the plugin can't leave the scan running.
         thread::spawn({
             let index = Arc::downgrade(&index);
             let watcher = watcher.as_ref().map_or_else(Weak::new, Arc::downgrade);
@@ -92,8 +95,6 @@ impl Apps {
                 keep_index(&index, &roots, &watcher, &receiver, &*changed);
             }
         });
-        let usage = frecency_path.as_deref().map(load_usage).unwrap_or_default();
-        let saver = frecency_path.map(Saver::start);
         Self {
             index,
             usage,
