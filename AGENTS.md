@@ -20,6 +20,7 @@ LAUNCHER_OPEN='100 N to lbf' target/release/Launcher.app/Contents/MacOS/Launcher
 target/release/Launcher.app/Contents/MacOS/Launcher config init   # write ~/.config/launcher/config.toml, every setting commented out
 target/release/Launcher.app/Contents/MacOS/Launcher login status   # launch at login: on, off or status; registers this copy of the app
 pbpaste | target/release/Launcher.app/Contents/MacOS/Launcher secret set kagi   # store the Kagi API token in the keychain; `secret remove kagi` removes it
+scripts/screenshots                          # bundle, then retake the README's screenshots in docs/screenshots
 scripts/measure                              # bundle, then check memory and summon time against the budget over 6 launches
 footprint "$(pgrep -x Launcher)"             # memory, as Activity Monitor reports it
 cargo build --profile profiling              # release with full symbols, for samply or xctrace
