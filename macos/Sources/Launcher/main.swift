@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import PanelLayout
+import QuartzCore
 import ServiceManagement
 
 let started = CFAbsoluteTimeGetCurrent()
@@ -40,6 +41,75 @@ final class Panel: NSPanel {
         }
         guard let action else { return super.performKeyEquivalent(with: event) }
         return NSApp.sendAction(action, to: nil, from: self)
+    }
+}
+
+/// A thin hairline whose highlight glides side to side while a plugin is loading.
+final class LoadingBar: NSView {
+    private let glow = CAGradientLayer()
+    var isLoading = false {
+        didSet {
+            guard isLoading != oldValue else { return }
+            isHidden = !isLoading
+            if isLoading {
+                startAnimating()
+            } else {
+                glow.removeAllAnimations()
+            }
+        }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        isHidden = true
+        layer?.masksToBounds = true
+        glow.startPoint = CGPoint(x: 0, y: 0.5)
+        glow.endPoint = CGPoint(x: 1, y: 0.5)
+        glow.locations = [0, 0.5, 1]
+        layer?.addSublayer(glow)
+        updateColours()
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        let glowWidth = bounds.width * 0.45
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        glow.frame = CGRect(x: 0, y: 0, width: glowWidth, height: bounds.height)
+        CATransaction.commit()
+        if isLoading { startAnimating() }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateColours()
+    }
+
+    private func updateColours() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let accent = NSColor.controlAccentColor
+            let edge = accent.withAlphaComponent(0).cgColor
+            let centre = accent.withAlphaComponent(0.9).cgColor
+            glow.colors = [edge, centre, edge]
+        }
+    }
+
+    private func startAnimating() {
+        guard bounds.width > 0 else { return }
+        glow.removeAllAnimations()
+        let half = glow.bounds.width / 2
+        let slide = CABasicAnimation(keyPath: "position.x")
+        slide.fromValue = half * 0.25
+        slide.toValue = bounds.width - half * 0.25
+        slide.duration = 0.9
+        slide.autoreverses = true
+        slide.repeatCount = .infinity
+        slide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        glow.add(slide, forKey: "phase")
     }
 }
 
@@ -481,6 +551,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     )
     let content = NSVisualEffectView()
     let field = NSTextField()
+    let loadingBar = LoadingBar()
     /// The scrolled content of `results`.
     let list = FlippedView()
     lazy var results = scrollView(holding: list)
@@ -555,6 +626,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         results.autoresizingMask = [.width]
         content.addSubview(field)
         content.addSubview(results)
+        content.addSubview(loadingBar)
         resize()
     }
 
@@ -728,6 +800,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     }
 
     func hide() {
+        loadingBar.isLoading = false
         closeDetail()
         panel.orderOut(nil)
         launcher.hidden()
@@ -767,8 +840,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         }
     }
 
-    /// A plugin's background work finished, so the shown query may have other results now.
+    /// A plugin's background work finished, so the shown query may have other results now,
+    /// or an invoked plugin produced an action to run.
     func resultsChanged() {
+        if let action = launcher.takeAction() {
+            switch action {
+            case let .fill(text):
+                fill(text)
+                return
+            case .nothing:
+                clearAndHide()
+                return
+            case .copy, .open, .reveal, .openUrl:
+                clearAndHide()
+                run(action, choice: nil)
+                return
+            case .invoke:
+                break
+            }
+        }
         guard panel.isVisible, detail == nil else {
             resultsStale = true
             return
@@ -785,6 +875,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     func refresh() {
         resultsStale = false
         let shown = launcher.query(query: field.stringValue)
+        loadingBar.isLoading = shown.loading && detail == nil
         let groups = shown.groups
         items = groups.flatMap(\.items)
         rows = []
@@ -837,6 +928,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         case .copy: keys = "↵ copies"
         case .open, .openUrl: keys = "↵ opens"
         case .reveal: keys = "↵ shows in Finder"
+        case .fill: keys = "↵ fills"
+        case .invoke: keys = "↵ runs"
         case .nothing: row.titleColor = .secondaryLabelColor
         }
         row.subtitle.stringValue = ([item.subtitle, keys] + (item.hasDetail ? ["→ details"] : []))
@@ -864,6 +957,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         field.frame = NSRect(x: 18, y: height - Metrics.headerHeight + 16, width: Metrics.width - 36, height: 26)
         field.isHidden = detail != nil
         results.isHidden = detail != nil
+        loadingBar.frame = NSRect(x: 0, y: height - Metrics.headerHeight, width: Metrics.width, height: 2)
+        if detail != nil { loadingBar.isLoading = false }
         detail?.frame = NSRect(x: 0, y: 0, width: Metrics.width, height: height)
     }
 
@@ -908,10 +1003,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     }
 
     func choose(_ index: Int) {
-        let item = items.indices.contains(index) ? items[index] : nil
-        if let item, case .nothing = item.action { return }
-        clearAndHide()
-        if let item { run(item.action, choice: item.choice) }
+        guard items.indices.contains(index) else {
+            clearAndHide()
+            return
+        }
+        activate(items[index].action, choice: items[index].choice)
+    }
+
+    func activate(_ action: Action, choice: Choice) {
+        switch action {
+        case .nothing:
+            return
+        case let .fill(text):
+            closeDetail()
+            fill(text)
+        case .invoke:
+            closeDetail()
+            launcher.invoke(choice: choice)
+            refresh()
+        case .copy, .open, .reveal, .openUrl:
+            clearAndHide()
+            run(action, choice: choice)
+        }
+    }
+
+    func fill(_ text: String) {
+        field.stringValue = text
+        panel.makeFirstResponder(field)
+        field.currentEditor()?.moveToEndOfDocument(nil)
+        refresh()
     }
 
     /// Hidden before an action runs, so plugins drop work for the query before an open, which
@@ -950,26 +1070,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
 
     @objc func runMenuAction(_ sender: NSMenuItem) {
         guard let entry = sender.representedObject as? MenuAction else { return }
-        clearAndHide()
-        run(entry.action, choice: entry.choice)
+        activate(entry.action, choice: entry.choice)
     }
 
-    func run(_ action: Action, choice: Choice) {
+    func run(_ action: Action, choice: Choice?) {
         switch action {
         case let .copy(text):
-            if copyToPasteboard(text) { launcher.ran(choice: choice) }
+            if copyToPasteboard(text), let choice { launcher.ran(choice: choice) }
         case let .open(path):
-            open(URL(fileURLWithPath: path)) { self.launcher.ran(choice: choice) }
+            open(URL(fileURLWithPath: path)) { if let choice { self.launcher.ran(choice: choice) } }
         case let .reveal(path):
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-            launcher.ran(choice: choice)
+            if let choice { launcher.ran(choice: choice) }
         case let .openUrl(address):
             guard let url = URL(string: address) else {
                 log("can't open a malformed web address")
                 return
             }
-            open(url) { self.launcher.ran(choice: choice) }
-        case .nothing:
+            open(url) { if let choice { self.launcher.ran(choice: choice) } }
+        case .fill, .invoke, .nothing:
             break
         }
     }
@@ -1089,6 +1208,7 @@ extension Icon {
         case .search: symbol("magnifyingglass")
         case .warning: symbol("exclamationmark.triangle")
         case .code: symbol("chevron.left.forwardslash.chevron.right")
+        case .plugin: symbol("puzzlepiece.extension")
         case let .colour(red, green, blue, alpha):
             swatch(NSColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255,
                            blue: CGFloat(blue) / 255, alpha: CGFloat(alpha) / 255), side: side)
@@ -1136,6 +1256,8 @@ extension Action {
         case let .copy(text): "Copy “\(menuPreview(text))”"
         case .open, .openUrl: "Open"
         case .reveal: "Show in Finder"
+        case .fill: "Fill"
+        case .invoke: "Run"
         case .nothing: ""
         }
     }

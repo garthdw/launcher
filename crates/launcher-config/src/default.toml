@@ -37,6 +37,8 @@
 #system_settings = true
 # Searches the web with Kagi, only for queries that start with its prefix.
 #kagi = true
+# External plugins in ~/.config/launcher/plugins/ can also be turned off here by name, e.g.:
+# my-plugin = false
 
 # Kagi web search. A query that starts with the prefix and a space, such as "k rust", offers to
 # search kagi.com in the browser. With an API token it also shows Kagi's results once typing

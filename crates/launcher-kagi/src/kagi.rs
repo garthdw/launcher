@@ -245,7 +245,7 @@ fn next_search(shared: &Shared, pause: Duration) -> Option<String> {
 }
 
 impl Plugin for Kagi {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         NAME
     }
 

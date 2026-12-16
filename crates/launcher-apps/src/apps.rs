@@ -117,7 +117,7 @@ impl Apps {
 }
 
 impl Plugin for Apps {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         NAME
     }
 

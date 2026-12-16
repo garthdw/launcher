@@ -16,9 +16,11 @@
       "default": false
     },
     "plugins": {
-      "description": "Which plugins answer queries.",
+      "description": "Which plugins answer queries. External plugins in ~/.config/launcher/plugins/ can also be toggled here by name.",
       "type": "object",
-      "additionalProperties": false,
+      "additionalProperties": {
+        "type": "boolean"
+      },
       "properties": {
         "calculator": {
           "type": "boolean",

@@ -1,0 +1,356 @@
+//! JSON Lines v1 wire types exchanged between Launcher and an external plugin.
+
+use std::path::PathBuf;
+
+use launcher_core::{Action, Format, Icon, Item, Section};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub const PROTOCOL_VERSION: u32 = 1;
+const DEFAULT_RELEVANCE: u8 = 80;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Request {
+    pub v: u32,
+    pub id: u64,
+    pub method: Method,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contribution: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arg: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<Context>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Method {
+    Query,
+    Invoke,
+    Cancel,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Context {
+    pub platform: String,
+}
+
+impl Context {
+    pub fn current() -> Self {
+        let platform = if cfg!(target_os = "macos") {
+            "macos"
+        } else {
+            "linux"
+        };
+        Self {
+            platform: platform.into(),
+        }
+    }
+}
+
+impl Request {
+    pub fn query(id: u64, contribution: impl Into<String>, query: impl Into<String>) -> Self {
+        Self {
+            v: PROTOCOL_VERSION,
+            id,
+            method: Method::Query,
+            contribution: Some(contribution.into()),
+            query: Some(query.into()),
+            arg: None,
+            data: None,
+            context: Some(Context::current()),
+        }
+    }
+
+    pub fn invoke(
+        id: u64,
+        contribution: impl Into<String>,
+        arg: Option<String>,
+        data: Option<Value>,
+    ) -> Self {
+        Self {
+            v: PROTOCOL_VERSION,
+            id,
+            method: Method::Invoke,
+            contribution: Some(contribution.into()),
+            query: None,
+            arg,
+            data,
+            context: Some(Context::current()),
+        }
+    }
+
+    pub fn cancel(id: u64) -> Self {
+        Self {
+            v: PROTOCOL_VERSION,
+            id,
+            method: Method::Cancel,
+            contribution: None,
+            query: None,
+            arg: None,
+            data: None,
+            context: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Response {
+    pub id: u64,
+    #[serde(default)]
+    pub items: Option<Vec<WireItem>>,
+    #[serde(default)]
+    pub action: Option<WireAction>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct WireItem {
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default)]
+    pub icon: Option<WireIcon>,
+    #[serde(default = "default_relevance")]
+    pub relevance: u8,
+    #[serde(default)]
+    pub action: WireAction,
+    #[serde(default)]
+    pub actions: Vec<WireAction>,
+    #[serde(default)]
+    pub detail: Vec<WireSection>,
+    #[serde(default)]
+    pub data: Option<Value>,
+}
+
+fn default_relevance() -> u8 {
+    DEFAULT_RELEVANCE
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WireAction {
+    Copy(String),
+    Open(PathBuf),
+    Reveal(PathBuf),
+    OpenUrl(String),
+    Fill(String),
+    Invoke(String),
+    #[default]
+    Nothing,
+}
+
+impl WireAction {
+    pub fn into_core(self) -> Action {
+        match self {
+            Self::Copy(text) => Action::Copy(text),
+            Self::Open(path) => Action::Open(path),
+            Self::Reveal(path) => Action::Reveal(path),
+            Self::OpenUrl(url) => Action::OpenUrl(url),
+            Self::Fill(text) => Action::Fill(text),
+            Self::Invoke(_) => Action::Invoke,
+            Self::Nothing => Action::Nothing,
+        }
+    }
+
+    pub fn invoke_contribution(&self) -> Option<&str> {
+        match self {
+            Self::Invoke(contribution) => Some(contribution.as_str()),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WireIcon {
+    File(PathBuf),
+    Calculator,
+    Token,
+    Clock,
+    Search,
+    Warning,
+    Code,
+    Plugin,
+    /// Hex colour such as `#ff8800` or `#ff8800cc`.
+    Colour(String),
+}
+
+impl WireIcon {
+    pub fn to_core(&self) -> Icon {
+        match self {
+            Self::File(path) => Icon::File(path.clone()),
+            Self::Calculator => Icon::Calculator,
+            Self::Token => Icon::Token,
+            Self::Clock => Icon::Clock,
+            Self::Search => Icon::Search,
+            Self::Warning => Icon::Warning,
+            Self::Code => Icon::Code,
+            Self::Plugin => Icon::Plugin,
+            Self::Colour(hex) => parse_hex_colour(hex).unwrap_or(Icon::Plugin),
+        }
+    }
+}
+
+fn parse_hex_colour(hex: &str) -> Option<Icon> {
+    let digits = hex.strip_prefix('#').unwrap_or(hex);
+    let (red, green, blue, alpha) = match digits.len() {
+        6 => (
+            u8::from_str_radix(digits.get(0..2)?, 16).ok()?,
+            u8::from_str_radix(digits.get(2..4)?, 16).ok()?,
+            u8::from_str_radix(digits.get(4..6)?, 16).ok()?,
+            255,
+        ),
+        8 => (
+            u8::from_str_radix(digits.get(0..2)?, 16).ok()?,
+            u8::from_str_radix(digits.get(2..4)?, 16).ok()?,
+            u8::from_str_radix(digits.get(4..6)?, 16).ok()?,
+            u8::from_str_radix(digits.get(6..8)?, 16).ok()?,
+        ),
+        _ => return None,
+    };
+    Some(Icon::Colour {
+        red,
+        green,
+        blue,
+        alpha,
+    })
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct WireSection {
+    pub title: String,
+    pub text: String,
+    #[serde(default)]
+    pub format: WireFormat,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WireFormat {
+    #[default]
+    Mono,
+    Markdown,
+}
+
+impl WireSection {
+    pub fn into_core(self) -> Section {
+        Section {
+            title: self.title,
+            text: self.text,
+            format: match self.format {
+                WireFormat::Mono => Format::Mono,
+                WireFormat::Markdown => Format::Markdown,
+            },
+        }
+    }
+}
+
+/// A parsed item from a plugin response, keeping its detail, extra actions, and invoke metadata.
+#[derive(Clone, Debug)]
+pub struct Row {
+    pub item: Item,
+    pub detail: Vec<Section>,
+    pub actions: Vec<Action>,
+    pub invoke_contribution: Option<String>,
+    pub data: Option<Value>,
+}
+
+impl WireItem {
+    pub fn into_row(self, default_icon: &Icon) -> Row {
+        let icon = self
+            .icon
+            .as_ref()
+            .map_or_else(|| default_icon.clone(), WireIcon::to_core);
+        let invoke_contribution = self.action.invoke_contribution().map(str::to_owned);
+        let detail: Vec<Section> = self
+            .detail
+            .into_iter()
+            .map(WireSection::into_core)
+            .collect();
+        let actions: Vec<Action> = self
+            .actions
+            .into_iter()
+            .map(WireAction::into_core)
+            .collect();
+        let item = Item {
+            title: self.title,
+            subtitle: self.subtitle,
+            icon,
+            action: self.action.into_core(),
+            has_detail: !detail.is_empty(),
+            relevance: self.relevance.min(100),
+        };
+        Row {
+            item,
+            detail,
+            actions,
+            invoke_contribution,
+            data: self.data,
+        }
+    }
+}
+
+/// Parses a single JSON line from a plugin's stdout, returning `None` for non-response noise.
+pub fn parse_response_line(line: &[u8]) -> Option<Response> {
+    let trimmed = std::str::from_utf8(line).ok()?.trim();
+    if !trimmed.starts_with('{') {
+        return None;
+    }
+    serde_json::from_str(trimmed).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_serializes_as_one_json_line() -> Result<(), Box<dyn std::error::Error>> {
+        let line = serde_json::to_string(&Request::query(1, "pr", "fix"))?;
+        assert!(!line.contains('\n'));
+        let decoded: Value = serde_json::from_str(&line)?;
+        assert_eq!(decoded["v"], 1);
+        assert_eq!(decoded["id"], 1);
+        assert_eq!(decoded["method"], "query");
+        assert_eq!(decoded["contribution"], "pr");
+        assert_eq!(decoded["query"], "fix");
+        Ok(())
+    }
+
+    #[test]
+    fn parses_items_actions_icons_and_skips_noise() {
+        assert_eq!(parse_response_line(b"hello from shell\n"), None);
+        let line = br##"{"id":7,"items":[{"title":"PR #1","subtitle":"repo","icon":{"colour":"#ff8800"},"relevance":120,"action":{"open_url":"https://example.com"},"actions":[{"copy":"https://example.com"}],"detail":[{"title":"Body","format":"markdown","text":"hi"}],"data":{"n":1}}]}"##;
+        let response = parse_response_line(line);
+        let Some(response) = response else {
+            panic!("expected response");
+        };
+        assert_eq!(response.id, 7);
+        let items = response.items.unwrap_or_default();
+        assert_eq!(items.len(), 1);
+        let row = items[0].clone().into_row(&Icon::Plugin);
+        assert_eq!(row.item.relevance, 100);
+        assert_eq!(
+            row.item.icon,
+            Icon::Colour {
+                red: 255,
+                green: 136,
+                blue: 0,
+                alpha: 255,
+            }
+        );
+        assert_eq!(
+            row.item.action,
+            Action::OpenUrl("https://example.com".into())
+        );
+        assert!(row.item.has_detail);
+        assert_eq!(row.detail.len(), 1);
+        assert_eq!(row.detail[0].format, Format::Markdown);
+        assert_eq!(row.actions, [Action::Copy("https://example.com".into())]);
+    }
+}
