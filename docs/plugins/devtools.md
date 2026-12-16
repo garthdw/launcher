@@ -95,11 +95,7 @@ Each time the query changes, the panel makes new ones. ↵ copies the one shown.
 
 Paste or type a colour as CSS writes it, to see it in the other forms, each row with a swatch of the colour:
 
-```text
-#ff8800
-rgb(255, 136, 0)      RGB
-hsl(32, 100%, 50%)    HSL
-```
+![#ff8800 shows as rgb() and hsl() with orange swatches](../screenshots/colour.png)
 
 Launcher reads:
 
