@@ -47,3 +47,10 @@ public func columnWidths(needed: [CGFloat], available: CGFloat) -> [CGFloat] {
         wide.removeAll { fitting.contains($0) }
     }
 }
+
+/// `text` for a menu item's title: on one line, each run of whitespace one space, and cut to
+/// `limit` characters with an ellipsis, as a token's claims would make the menu screen-wide.
+public func menuPreview(_ text: String, limit: Int = 40) -> String {
+    let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    return line.count <= limit ? line : line.prefix(limit - 1) + "…"
+}

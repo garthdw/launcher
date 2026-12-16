@@ -6,7 +6,9 @@ Plans for a WASM plugin system in the future if needed.
 
 Built to use as little memory as possible while running or idle.
 
-⌥Space opens the panel. → on a result opens its details; click a picture for the full size.
+⌥Space opens the panel. → on a result opens its details; click a picture for the full size. ⌘K
+lists what else a result can do, such as showing an app in Finder, copying its path, or copying a
+calculation without its unit or to full precision.
 
 | Feature | |
 |---|---|

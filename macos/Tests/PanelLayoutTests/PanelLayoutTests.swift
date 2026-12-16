@@ -59,3 +59,10 @@ private func layout(title: CGFloat, subtitle: CGFloat) -> RowLayout {
             "a column that fits once a wider one shrinks keeps its width")
     #expect(columnWidths(needed: [600, 900], available: 400) == [200, 200])
 }
+
+@Test func aMenuShowsTextOnOneLineCutToItsLimit() {
+    #expect(menuPreview("2000 m") == "2000 m")
+    #expect(menuPreview("{\n  \"sub\": \"ada\"\n}", limit: 40) == "{ \"sub\": \"ada\" }", "whitespace runs become one space")
+    #expect(menuPreview("abcdefghij", limit: 5) == "abcd…")
+    #expect(menuPreview("abcde", limit: 5) == "abcde", "exactly the limit stays whole")
+}

@@ -221,6 +221,35 @@ impl Plugin for Calc {
         }
         detail
     }
+
+    /// Other forms of the answer to copy: a quantity's number without its unit and to full
+    /// precision, a Unix time as a time and a time as a Unix time, and a date as it's shown.
+    fn actions(&mut self, query: &str, _item: &Item) -> Vec<Action> {
+        let exchange_rates = lock(&self.rates);
+        let Ok((_, answer, _)) = calculate(&exchange_rates, query) else {
+            return Vec::new();
+        };
+        let forms = match &answer {
+            Answer::Quantity(quantity) => {
+                let number = match quantity.as_money() {
+                    Some(money) => {
+                        let sign = sign(quantity.magnitude, &money);
+                        format!("{sign}{}", fixed(quantity.magnitude, &money))
+                    }
+                    None => rounded(quantity.magnitude).replace(DIGIT_SEPARATOR, ""),
+                };
+                let time = expression::unix_time(quantity).map(|time| iso(&time));
+                [number, in_full(quantity)]
+                    .into_iter()
+                    .chain(time)
+                    .collect()
+            }
+            Answer::Time(time) => vec![time.timestamp().as_second().to_string()],
+            Answer::Date(_) => vec![shown(&answer).0],
+            Answer::Text(_) => Vec::new(),
+        };
+        forms.into_iter().map(Action::Copy).collect()
+    }
 }
 
 /// An answer as shown and as copied.
@@ -230,7 +259,7 @@ fn shown(answer: &Answer) -> (String, String) {
         Answer::Date(date) => (date.strftime(DATE_FORMAT).to_string(), date.to_string()),
         Answer::Time(time) => (
             time.strftime(&format!("{DATE_FORMAT}, %H:%M")).to_string(),
-            format!("{}{}", to_the_millisecond(time, 'T'), time.strftime("%:z")),
+            iso(time),
         ),
         Answer::Quantity(quantity) => {
             if let Some(money) = quantity.as_money() {
@@ -256,6 +285,11 @@ fn to_the_millisecond(time: &ZonedDateTime, between: char) -> String {
     };
     let format = format!("%Y-%m-%d{between}%H:%M:%S");
     format!("{}{milliseconds}", time.strftime(&format))
+}
+
+/// `time` in ISO 8601 with its offset, as a time is copied.
+fn iso(time: &ZonedDateTime) -> String {
+    format!("{}{}", to_the_millisecond(time, 'T'), time.strftime("%:z"))
 }
 
 /// `time` on one line and in UTC on the next.
@@ -312,15 +346,21 @@ fn money_text(money: &Money, sign: &str, number: &str) -> String {
     }
 }
 
+/// An amount to the currency's smallest unit, without its sign, symbol or digit separators:
+/// `9.60`.
+fn fixed(value: f64, money: &Money) -> String {
+    format!(
+        "{:.*}",
+        money.decimals,
+        to_smallest_unit(value, money).abs()
+    )
+}
+
 /// An amount as shown and as copied: to the currency's smallest unit, as `€9.60`, `¥1600` or
 /// `0.95 CHF`.
 fn amounts(value: f64, money: &Money) -> (String, String) {
     let sign = sign(value, money);
-    let fixed = format!(
-        "{:.*}",
-        money.decimals,
-        to_smallest_unit(value, money).abs()
-    );
+    let fixed = fixed(value, money);
     let (integer, fraction) = fixed.split_once('.').unwrap_or((&fixed, ""));
     let point = if fraction.is_empty() { "" } else { "." };
     let grouped = if integer.len() >= 5 {
@@ -787,6 +827,56 @@ mod tests {
                 .and_then(|(_, rest)| rest.split(['+', '-']).next());
             assert!(fraction.is_none_or(|digits| digits.len() == 3), "{text}");
         }
+        Ok(())
+    }
+
+    /// What the menu of each answer to `query` offers to copy, besides what ↵ copies.
+    fn forms(query: &str) -> Vec<String> {
+        let mut calc = with_rates();
+        let items = calc.query(query);
+        items
+            .iter()
+            .flat_map(|item| calc.actions(query, item))
+            .map(|action| match action {
+                Action::Copy(text) => text,
+                other => panic!("{query} offers {other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_menu_copies_other_forms_of_the_answer() -> Result<(), jiff::Error> {
+        let cases: [(&str, &[&str]); 6] = [
+            ("1/3", &["0.333333", "0.3333333333333333"]),
+            ("2 km to m", &["2000", "2000 m"]),
+            ("12345 m", &["12345", "12345 m"]),
+            ("10 eur", &["10.00", "€10"]),
+            ("-5 eur", &["-5.00", "-€5"]),
+            ("255 to hex", &[]),
+        ];
+        for (query, expected) in cases {
+            assert_eq!(forms(query), expected, "{query}");
+        }
+        let time = local(jiff::Timestamp::from_second(1_795_758_014)?);
+        assert_eq!(
+            forms("1795758014"),
+            [
+                "1795758014".into(),
+                "1795758014".into(),
+                time.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string()
+            ],
+            "a Unix time as a time"
+        );
+        assert_eq!(
+            forms("1795758014 + 1 day"),
+            ["1795844414"],
+            "a time as a Unix time"
+        );
+        assert_eq!(
+            forms("today + 1 month"),
+            [title("today + 1 month")],
+            "a date as it's shown"
+        );
         Ok(())
     }
 

@@ -134,6 +134,7 @@ impl From<launcher_core::Icon> for Icon {
 pub enum Action {
     Copy { text: String },
     Open { path: String },
+    Reveal { path: String },
     OpenUrl { url: String },
     Nothing,
 }
@@ -145,14 +146,26 @@ impl From<&launcher_core::Action> for Action {
             launcher_core::Action::Open(path) => Self::Open {
                 path: path.to_string_lossy().into_owned(),
             },
+            launcher_core::Action::Reveal(path) => Self::Reveal {
+                path: path.to_string_lossy().into_owned(),
+            },
             launcher_core::Action::OpenUrl(url) => Self::OpenUrl { url: url.clone() },
             launcher_core::Action::Nothing => Self::Nothing,
         }
     }
 }
 
+/// One entry of an item's menu.
+#[derive(uniffi::Record)]
+pub struct MenuAction {
+    pub action: Action,
+    /// Handed to `Launcher::ran` once `action` has run.
+    pub choice: Arc<Choice>,
+}
+
 /// Which plugin an item came from, for which query, and the item as the plugin made it: paths
-/// stay `PathBuf`s rather than the lossy strings the shell sees.
+/// stay `PathBuf`s rather than the lossy strings the shell sees. For an entry of the item's
+/// menu, the item's action is the entry's, so `ran` reports what ran.
 #[derive(uniffi::Object)]
 pub struct Choice {
     plugin: PluginId,
@@ -505,7 +518,30 @@ impl Launcher {
         })
     }
 
-    /// The shell ran an item's action successfully.
+    /// The actions of an item's menu, built now that the user opened it, the item's own first.
+    pub fn actions(&self, choice: Arc<Choice>) -> Vec<MenuAction> {
+        let Some(mut launcher) = self.lock() else {
+            return Vec::new();
+        };
+        launcher
+            .plugins()
+            .actions(choice.plugin, &choice.query, &choice.item)
+            .into_iter()
+            .map(|action| MenuAction {
+                action: (&action).into(),
+                choice: Arc::new(Choice {
+                    plugin: choice.plugin,
+                    query: choice.query.clone(),
+                    item: launcher_core::Item {
+                        action,
+                        ..choice.item.clone()
+                    },
+                }),
+            })
+            .collect()
+    }
+
+    /// The shell ran an item's action, or an entry of its menu, successfully.
     pub fn ran(&self, choice: Arc<Choice>) {
         if let Some(mut launcher) = self.lock() {
             launcher.plugins().ran(choice.plugin, &choice.item.action);
@@ -639,6 +675,13 @@ mod tests {
             launcher_core::Action::Copy("5".into())
         );
         assert!(items[0].has_detail);
+        assert!(
+            launcher
+                .actions(items[0].choice.clone())
+                .iter()
+                .all(|entry| matches!(&entry.action, Action::Copy { text } if text == "5")),
+            "the number and its full precision are the answer itself"
+        );
         assert_eq!(
             launcher
                 .detail(items[0].choice.clone())
@@ -648,5 +691,30 @@ mod tests {
             [("Input", "2 + 3")]
         );
         Ok(())
+    }
+
+    #[test]
+    fn each_menu_action_runs_as_itself() {
+        let launcher = launcher(Plugins::new(vec![Box::new(Calc::new())]));
+        let groups = launcher.query("2 km to m".into()).groups;
+        let Some(item) = groups.first().and_then(|group| group.items.first()) else {
+            panic!("expected an answer, got {} groups", groups.len());
+        };
+        let menu = launcher.actions(item.choice.clone());
+        let shown_and_ran: Vec<(&str, &launcher_core::Action)> = menu
+            .iter()
+            .map(|entry| match &entry.action {
+                Action::Copy { text } => (text.as_str(), &entry.choice.item.action),
+                _ => panic!("the calculator only copies"),
+            })
+            .collect();
+        assert_eq!(
+            shown_and_ran,
+            [
+                ("2000 m", &launcher_core::Action::Copy("2000 m".into())),
+                ("2000", &launcher_core::Action::Copy("2000".into())),
+            ],
+            "`ran` hears the action chosen, not the item's own"
+        );
     }
 }
