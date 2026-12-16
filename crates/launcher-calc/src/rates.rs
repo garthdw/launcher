@@ -6,7 +6,9 @@ use std::io::ErrorKind;
 use std::path::Path;
 use std::time::Duration;
 
+use jiff::Timestamp;
 use jiff::civil::Date;
+use jiff::tz::{self, TimeZone};
 use launcher_core::log;
 
 use crate::units::{CURRENCIES, Rates, currency_index};
@@ -78,6 +80,24 @@ fn store(path: &Path, xml: &str) -> std::io::Result<()> {
     let partial = path.with_extension("partial");
     fs::write(&partial, xml)?;
     fs::rename(&partial, path)
+}
+
+/// When the ECB fixed the rates of `date`: at 14:10 in Frankfurt, whose clocks change for summer.
+/// The file gives only the date. Without the zone database, a fixed UTC+1 is an hour out in
+/// summer at worst.
+pub(crate) fn fixed_at(date: Date) -> Timestamp {
+    let frankfurt = TimeZone::get("Europe/Berlin").unwrap_or_else(|error| {
+        log!("no Frankfurt time zone, so exchange rates are dated in UTC+1: {error}");
+        TimeZone::fixed(tz::offset(1))
+    });
+    let fixing = date.at(14, 10, 0, 0);
+    fixing
+        .to_zoned_datetime(frankfurt)
+        .map(|zoned| zoned.timestamp())
+        .unwrap_or_else(|error| {
+            log!("can't place {fixing} in Frankfurt: {error}");
+            Timestamp::UNIX_EPOCH
+        })
 }
 
 /// The rates in the ECB's daily reference rates, `<Cube time='2026-11-21'>` then

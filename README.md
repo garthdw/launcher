@@ -14,7 +14,7 @@ calculation without its unit or to full precision.
 |---|---|
 | Apps and System Settings panes, fuzzy matched | <a href="docs/screenshots/search.png"><img src="docs/screenshots/search.png" width="320" alt="Searching bluetooth lists System Settings panes and an app"></a> |
 | Unit conversion | <a href="docs/screenshots/units.png"><img src="docs/screenshots/units.png" width="320" alt="100 N to lbf gives 22.4809 lbf"></a> |
-| Currency conversion with ECB rates | <a href="docs/screenshots/currency.png"><img src="docs/screenshots/currency.png" width="320" alt="250 usd in eur gives €232.47"></a> |
+| Currency conversion with ECB rates | <a href="docs/screenshots/currency.png"><img src="docs/screenshots/currency.png" width="320" alt="250 usd in eur gives €232.93, from ECB rates 17 hours old"></a> |
 | Dates relative to now | <a href="docs/screenshots/date.png"><img src="docs/screenshots/date.png" width="320" alt="now + 90 days gives a date in March"></a> |
 | Cron schedules, with their next runs | <a href="docs/screenshots/cron.png"><img src="docs/screenshots/cron.png" width="320" alt="A cron schedule's description and next runs in UTC and local time"></a> |
 | JSON Web Tokens, decoded | <a href="docs/screenshots/jwt.png"><img src="docs/screenshots/jwt.png" width="320" alt="A decoded token's header, payload and times"></a> |
@@ -110,9 +110,18 @@ pbpaste | ~/Applications/Launcher.app/Contents/MacOS/Launcher secret set kagi
 ~/Applications/Launcher.app/Contents/MacOS/Launcher secret remove kagi
 ```
 
+## Documentation
+
+- [Using the panel](docs/using-the-panel.md): results, details and keys.
+- [Calculator](docs/plugins/calculator/_index.md) and [units](docs/plugins/calculator/units.md): what you can type, and what it gives.
+- [Apps and System Settings](docs/plugins/apps-and-settings.md), [cron schedules](docs/plugins/cron.md), [JSON Web Tokens](docs/plugins/jwt.md) and [Kagi](docs/plugins/kagi.md).
+- [Window management](docs/window-management.md): layouts and display moves.
+- [Configuration](docs/configuration.md) and [command line](docs/command-line.md).
+- [Architecture](docs/architecture.md): how it works inside.
+
 ## Contributing
 
-See [`AGENTS.md`](AGENTS.md) for the architecture, commands and coding guidelines.
+See [Contributing](docs/contributing/_index.md), and [`AGENTS.md`](AGENTS.md) for the commands and coding guidelines.
 
 ## License
 

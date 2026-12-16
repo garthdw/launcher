@@ -20,3 +20,11 @@ install:
 [positional-arguments]
 press *keys:
     scripts/press "$@"
+
+# Lint the docs, check their links and build the site
+docs:
+    scripts/docs
+
+# Preview the docs at http://localhost:1313
+docs-serve:
+    scripts/docs serve

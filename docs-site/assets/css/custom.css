@@ -1,0 +1,31 @@
+/* The blue of the app icon. Hextra derives its whole `--hx-color-primary-*` scale from these, and diagrams read that scale too. */
+:root {
+  --primary-hue: 212deg;
+  --primary-saturation: 70%;
+  --primary-lightness: 45%;
+}
+
+.dark {
+  --primary-saturation: 75%;
+  --primary-lightness: 62%;
+}
+
+/* Each page's `#` heading repeats its title, which Hextra already shows. Pages keep the heading for GitHub. */
+.content > h1 {
+  display: none;
+}
+
+/* Mermaid's theme variables cover colours but not shapes. Its styles are scoped by the diagram's id, so these need `!important`. */
+.mermaid .node rect {
+  rx: 6px !important;
+}
+
+.mermaid .cluster rect {
+  rx: 8px !important;
+  stroke-dasharray: 4 4 !important;
+}
+
+/* Screenshots of the panel are wide and short; at full width they read larger than the text around them. */
+.content img {
+  max-width: min(100%, 640px);
+}

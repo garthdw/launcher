@@ -1,0 +1,79 @@
+---
+title: Architecture
+description: How Launcher splits into shared Rust plugins and a thin native shell, and why it's built to use little memory.
+page_type: concept
+weight: 100
+---
+
+# Architecture
+
+Launcher is a set of Rust crates that every platform shares, with a thin native shell for each platform. The Rust crates hold the plugins and every decision about what to show. The shell draws the results, registers the hotkeys and runs the actions. The macOS shell is Swift and AppKit. A Linux shell to come, in GTK or Qt, calls the Rust crates directly.
+
+```mermaid
+flowchart TB
+  subgraph shell["macOS shell (Swift, AppKit)"]
+    panel["Panel and hotkeys"]
+    windows["Windows.swift: moves windows"]
+  end
+  ffi["launcher-ffi: UniFFI boundary"]
+  subgraph rust["Shared Rust crates"]
+    plugins["launcher-plugins: Launcher"]
+    config["launcher-config: settings"]
+    each["One crate per plugin: calc, apps, system-settings, cron, jwt, kagi"]
+    core["launcher-core: Plugin, Item, Matcher"]
+    window["launcher-window: layouts"]
+  end
+  panel --> ffi
+  windows --> ffi
+  ffi --> plugins
+  ffi --> window
+  plugins --> config
+  plugins --> each
+  each --> core
+```
+
+## The crates
+
+| Crate | Holds |
+|-------|-------|
+| `launcher-core` | The `Plugin` trait, `Item` with its icon, action and detail sections, the fuzzy `Matcher`, and `Plugins`, which orders the results. No UI or FFI code. |
+| `launcher-config` | The settings file over the defaults, and the `config` command. |
+| `launcher-plugins` | `Launcher`, which starts the plugins the settings turn on and reloads them. A shell holds a `Launcher` instead of choosing plugins. |
+| `launcher-calc` | The calculator: `expression.rs` reads and evaluates a query, `units.rs` holds the units, `rates.rs` the exchange rates. |
+| `launcher-apps` | App search, indexed on a background thread and rescanned on change. |
+| `launcher-system-settings` | The panes of System Settings and the settings in them. |
+| `launcher-cron`, `launcher-jwt`, `launcher-kagi` | Cron schedules, JSON Web Tokens and Kagi search. |
+| `launcher-secret` | Secrets in the platform's secret store, and the `secret` command. |
+| `launcher-window` | Window layouts and display moves as geometry, and their default hotkeys. |
+| `launcher-ffi` | The UniFFI boundary that the Swift shell calls. It mirrors the core's types, so the core needs no FFI code. |
+
+## A query
+
+Every keystroke runs every plugin's `query` on the UI thread. `Plugins` drops empty answers and orders the groups by their best item's relevance, from 0 to 100, which every plugin scores on the same scale. A plugin's own order stands within its group.
+
+`query` has to finish well inside a frame, so it never touches the network or the disk. Anything slow runs ahead of time on a background thread: the app index, the System Settings panes, the exchange rates, Kagi's results. When that work changes what a query would show, the plugin calls back, and the shell asks again.
+
+A plugin builds a detail only when you open it. A cron schedule's next runs or a token's times cost nothing until then.
+
+When a plugin panics, `Plugins` turns it off and shows a notice in its place, and the rest of Launcher keeps working. ⌘R starts it again.
+
+## Memory
+
+Memory is the main constraint. Launcher sits in the background all day, so every megabyte it holds is a megabyte another app can't use.
+
+- Launcher works things out on demand instead of keeping them: details wait until they open, the calculator keeps nothing between queries, and Kagi keeps only its last search.
+- The panel is a plain `NSPanel` drawn by AppKit, with no web view.
+- The menu bar item costs about 2 MB, so it's off by default.
+
+`scripts/measure` checks the app's memory and how fast the panel opens against a budget, and `crates/launcher-plugins/tests/memory.rs` checks the plugins' heap in CI. See [Measure memory](contributing/memory.md).
+
+## The shell
+
+The macOS shell is one `NSPanel` that doesn't activate the app. The app you were in stays frontmost while the panel is open, so the window hotkeys act on its window.
+
+- Hotkeys go through Carbon's `RegisterEventHotKey`, which works without the Accessibility permission.
+- `Windows.swift` reads and moves windows through the Accessibility API. Where a window should go is `launcher-window`'s decision.
+- Launcher has no Dock icon and no main menu, so the panel handles ⌘Q, ⌘, and ⌘R itself.
+- `PanelLayout` holds the arithmetic the shell can't leave to Rust, such as how a row shares its width. It has no AppKit code, so `swift test` covers it.
+
+Shell code stays thin: logic that a Linux shell would need too belongs in a Rust crate.

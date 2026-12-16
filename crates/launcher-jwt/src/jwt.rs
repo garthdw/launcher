@@ -3,7 +3,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use launcher_core::markdown::escape;
-use launcher_core::{Action, Icon, Item, Plugin, Section};
+use launcher_core::{Action, Icon, Item, Plugin, Section, short_duration};
 use serde_json::{Map, Value};
 
 pub const NAME: &str = "JSON Web Token";
@@ -87,12 +87,10 @@ impl Token {
         };
         let status = match (self.time("exp"), self.time("nbf")) {
             (Some(Ok(exp)), _) if exp <= now => {
-                format!("expired {} ago", span(now.duration_since(exp)))
+                format!("expired {} ago", span(exp, now))
             }
-            (_, Some(Ok(nbf))) if nbf > now => {
-                format!("not valid for {}", span(nbf.duration_since(now)))
-            }
-            (Some(Ok(exp)), _) => format!("valid for {}", span(exp.duration_since(now))),
+            (_, Some(Ok(nbf))) if nbf > now => format!("not valid for {}", span(now, nbf)),
+            (Some(Ok(exp)), _) => format!("valid for {}", span(now, exp)),
             (Some(Err(_)), _) => "unreadable expiry".into(),
             (None, _) => "no expiry".into(),
         };
@@ -115,9 +113,9 @@ impl Token {
                 let (time, relative) = match self.time(claim)? {
                     Ok(time) => {
                         let relative = if time <= now {
-                            format!("{} ago", span(now.duration_since(time)))
+                            format!("{} ago", span(time, now))
                         } else {
-                            format!("in {}", span(time.duration_since(now)))
+                            format!("in {}", span(now, time))
                         };
                         let local = time
                             .to_zoned_datetime(zone.clone())
@@ -170,18 +168,9 @@ impl Token {
     }
 }
 
-/// A duration in its largest whole unit, as in "3 h" or "12 min".
-fn span(duration: SignedDuration) -> String {
-    let seconds = duration.as_secs();
-    if seconds < 60 {
-        format!("{seconds} s")
-    } else if seconds < 3_600 {
-        format!("{} min", seconds / 60)
-    } else if seconds < 86_400 {
-        format!("{} h", seconds / 3_600)
-    } else {
-        format!("{} d", seconds / 86_400)
-    }
+/// From `earlier` to `later`, in its largest whole unit.
+fn span(earlier: Timestamp, later: Timestamp) -> String {
+    short_duration(later.duration_since(earlier).unsigned_abs())
 }
 
 #[cfg(test)]

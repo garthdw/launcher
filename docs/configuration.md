@@ -1,0 +1,109 @@
+---
+title: Configuration
+description: Every setting in Launcher's settings file, and how to write a hotkey.
+page_type: reference
+weight: 80
+---
+
+# Configuration
+
+Launcher works without a settings file. To make one, press ⌘, in the panel. Launcher writes `~/.config/launcher/config.toml` with every setting commented out at its default, and opens it in your editor.
+
+To change a setting, remove the `#` in front of it and edit its value. Leave the others commented out, so that a later version's defaults still reach them. Press ⌘R in the panel to read the file again.
+
+```toml
+hotkey = "cmd+space"
+menu_bar = true
+
+[plugins]
+kagi = false
+
+[window]
+centre = "none"
+```
+
+## When a setting is wrong
+
+If the file has a mistake, Launcher keeps the settings it had and shows an alert that names the line, such as:
+
+```text
+~/.config/launcher/config.toml: line 9: unknown field `calculater`, expected one of `calculator`, `jwt`, `cron`, `apps`, `system_settings`, `kagi`
+```
+
+At launch, a file with a mistake gives the defaults, with the same alert.
+
+Launcher also says when another app holds one of its hotkeys exclusively. It can't detect a clash with a macOS shortcut, such as Spotlight's ⌘Space: turn the macOS shortcut off in System Settings › Keyboard › Keyboard Shortcuts first. An app that holds a hotkey without exclusivity loses it to Launcher while Launcher runs.
+
+The file starts with a `#:schema` line. Editors that read it, such as those using Taplo or the Even Better TOML extension, check and complete the file as you type.
+
+## Top level
+
+| Setting | Default | Does |
+|---------|---------|------|
+| `hotkey` | `"alt+space"` | Opens the panel. |
+| `menu_bar` | `false` | Shows a menu bar item to open the panel or the settings file, reload the settings, switch launch at login and quit. It takes about 2 MB, so it's off by default. |
+
+## Hotkeys
+
+A hotkey is modifiers and a key joined by `+`, with no spaces, such as `"ctrl+alt+left"`.
+
+- Modifiers: `ctrl`, `alt` (or `opt`), `cmd` and `shift`, in any order. Each hotkey needs `ctrl`, `alt` or `cmd`, so that it doesn't take over typing.
+- Keys: a lowercase letter, a digit, `left`, `right`, `up`, `down`, `return`, `delete` or `space`. A letter or digit names the key in its place on an American keyboard, whatever your layout prints on it.
+
+No two settings can use the same hotkey.
+
+## `[plugins]`
+
+Each plugin is on unless set to `false`.
+
+| Setting | Plugin |
+|---------|--------|
+| `calculator` | [Calculator](plugins/calculator/_index.md): arithmetic, units, currencies and dates |
+| `jwt` | [JSON Web Tokens](plugins/jwt.md) |
+| `cron` | [Cron schedules](plugins/cron.md) |
+| `apps` | [Apps](plugins/apps-and-settings.md#apps) |
+| `system_settings` | [System Settings](plugins/apps-and-settings.md#system-settings) panes and settings |
+| `kagi` | [Kagi web search](plugins/kagi.md) |
+
+## `[kagi]`
+
+| Setting | Default | Does |
+|---------|---------|------|
+| `prefix` | `"k"` | Starts a Kagi search when followed by a space. One word, with no spaces. |
+| `pause_ms` | `400` | How long typing must pause, in milliseconds, before a search goes to Kagi's API. From 100 to 5000. |
+
+## `[window]`
+
+Each [window action](window-management.md) has a hotkey. Set one to `"none"` to turn it off.
+
+| Setting | Default |
+|---------|---------|
+| `left_half` | `"ctrl+alt+left"` |
+| `right_half` | `"ctrl+alt+right"` |
+| `top_half` | `"ctrl+alt+up"` |
+| `bottom_half` | `"ctrl+alt+down"` |
+| `top_left` | `"ctrl+alt+u"` |
+| `top_right` | `"ctrl+alt+i"` |
+| `bottom_left` | `"ctrl+alt+j"` |
+| `bottom_right` | `"ctrl+alt+k"` |
+| `first_third` | `"ctrl+alt+d"` |
+| `centre_third` | `"ctrl+alt+f"` |
+| `last_third` | `"ctrl+alt+g"` |
+| `maximise` | `"ctrl+alt+return"` |
+| `centre` | `"ctrl+alt+c"` |
+| `restore` | `"ctrl+alt+delete"` |
+| `next_display` | `"ctrl+alt+cmd+right"` |
+| `previous_display` | `"ctrl+alt+cmd+left"` |
+
+## Where Launcher keeps things
+
+| Path | Holds |
+|------|-------|
+| `~/.config/launcher/config.toml` | The settings. |
+| `~/.config/launcher/frecency` | How often and how recently you opened each app. |
+| `~/Library/Caches/dev.dewet.launcher` | Exchange rates, which Launcher downloads again if they're gone. |
+| The login keychain, service `dev.dewet.launcher` | The Kagi API token. |
+
+To keep the settings and frecency somewhere else, set `LAUNCHER_CONFIG_DIR` to a folder. See the [command line](command-line.md#environment-variables).
+
+Launch at login isn't in the file, because macOS keeps it. See [Open at login](installation.md#open-at-login).
