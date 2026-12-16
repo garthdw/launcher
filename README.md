@@ -14,7 +14,7 @@ calculation without its unit or to full precision.
 |---|---|
 | Apps and System Settings panes, fuzzy matched | <a href="docs/screenshots/search.png"><img src="docs/screenshots/search.png" width="320" alt="Searching bluetooth lists System Settings panes and an app"></a> |
 | Unit conversion | <a href="docs/screenshots/units.png"><img src="docs/screenshots/units.png" width="320" alt="100 N to lbf gives 22.4809 lbf"></a> |
-| Currency conversion with ECB rates | <a href="docs/screenshots/currency.png"><img src="docs/screenshots/currency.png" width="320" alt="250 usd in eur gives €232.47"></a> |
+| Currency conversion with ECB rates | <a href="docs/screenshots/currency.png"><img src="docs/screenshots/currency.png" width="320" alt="250 usd in eur gives €232.93, from ECB rates 17 hours old"></a> |
 | Dates relative to now | <a href="docs/screenshots/date.png"><img src="docs/screenshots/date.png" width="320" alt="now + 90 days gives a date in March"></a> |
 | Cron schedules, with their next runs | <a href="docs/screenshots/cron.png"><img src="docs/screenshots/cron.png" width="320" alt="A cron schedule's description and next runs in UTC and local time"></a> |
 | JSON Web Tokens, decoded | <a href="docs/screenshots/jwt.png"><img src="docs/screenshots/jwt.png" width="320" alt="A decoded token's header, payload and times"></a> |

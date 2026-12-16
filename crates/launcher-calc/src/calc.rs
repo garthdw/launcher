@@ -7,10 +7,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::Duration;
 
-use jiff::ZonedDateTime;
-use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use launcher_core::{Action, Icon, Item, Plugin, ResultsChanged, Section, log};
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
+use launcher_core::{Action, Icon, Item, Plugin, ResultsChanged, Section, log, short_duration};
 
 use expression::{Answer, Environment, Reading};
 use units::{Error, Money, Quantity, Rates};
@@ -41,7 +40,8 @@ pub struct Calc {
 enum ExchangeRates {
     Loading,
     Unavailable,
-    Loaded(Box<Rates>, Date),
+    /// The rates, and when the ECB fixed them.
+    Loaded(Box<Rates>, Timestamp),
 }
 
 /// Only the thread keeping rates current writes them, assigning whole values, so a panic while
@@ -100,7 +100,7 @@ fn keep_rates_current(directory: &Path, rates: &Weak<Mutex<ExchangeRates>>, chan
                 deliver(
                     rates,
                     changed,
-                    ExchangeRates::Loaded(Box::new(current), date),
+                    ExchangeRates::Loaded(Box::new(current), rates::fixed_at(date)),
                 )
             }
             // Only before any loaded: older rates beat none.
@@ -178,8 +178,10 @@ impl Plugin for Calc {
             Err(notice) => return notice.into_iter().collect(),
         };
         let subtitle = match (&*exchange_rates, &answer) {
-            (ExchangeRates::Loaded(_, date), Answer::Quantity(quantity)) if quantity.is_money() => {
-                format!("ECB rates of {}", date.strftime("%-d %b"))
+            (ExchangeRates::Loaded(_, fixed), Answer::Quantity(quantity))
+                if quantity.is_money() =>
+            {
+                rates_age(*fixed, Timestamp::now())
             }
             (_, Answer::Quantity(quantity)) => expression::unix_time(quantity)
                 .map(|time| format!("Unix time · {}", time.strftime("%a %-d %b %Y, %H:%M:%S %Z")))
@@ -211,6 +213,18 @@ impl Plugin for Calc {
                 let precise = in_full(quantity);
                 if precise != shown(&answer).1 {
                     detail.push(Section::mono("Full precision", precise));
+                }
+                if let ExchangeRates::Loaded(_, fixed) = &*exchange_rates
+                    && quantity.is_money()
+                {
+                    let local = fixed.to_zoned_datetime(TimeZone::system());
+                    detail.push(Section::mono(
+                        "Exchange rates",
+                        format!(
+                            "ECB reference rates, fixed {}",
+                            local.strftime("%a %-d %b %Y, %H:%M %Z")
+                        ),
+                    ));
                 }
                 if let Some(time) = expression::unix_time(quantity) {
                     detail.push(Section::mono("As a Unix time", local_and_utc(&time)));
@@ -250,6 +264,12 @@ impl Plugin for Calc {
         };
         forms.into_iter().map(Action::Copy).collect()
     }
+}
+
+/// How long ago the ECB fixed the rates. A clock behind the ECB's counts as no time.
+fn rates_age(fixed: Timestamp, now: Timestamp) -> String {
+    let age = now.duration_since(fixed).max(SignedDuration::ZERO);
+    format!("ECB rates from {} ago", short_duration(age.unsigned_abs()))
 }
 
 /// An answer as shown and as copied.
@@ -450,7 +470,7 @@ mod tests {
     fn with_rates() -> Calc {
         let calc = Calc::new();
         if let Some((rates, date)) = rates::parse(ECB_XML) {
-            *lock(&calc.rates) = ExchangeRates::Loaded(Box::new(rates), date);
+            *lock(&calc.rates) = ExchangeRates::Loaded(Box::new(rates), rates::fixed_at(date));
         }
         calc
     }
@@ -952,10 +972,7 @@ mod tests {
             ("1 EUR / 1 USD", "1.25"),
             ("100 CHF to EUR", ""),
         ]);
-        assert_eq!(
-            shown(&mut with_rates(), "100 USD to EUR"),
-            [("€80.00".into(), "ECB rates of 21 Nov".into())]
-        );
+        assert_dated(&mut with_rates());
         let items = with_rates().query("1000000 USD / 3 to EUR");
         assert_eq!(
             items
@@ -1021,10 +1038,7 @@ mod tests {
             }),
         );
         wait.recv_timeout(Duration::from_secs(10))?;
-        assert_eq!(
-            shown(&mut calc, "100 USD to EUR"),
-            [("€80.00".into(), "ECB rates of 21 Nov".into())]
-        );
+        assert_dated(&mut calc);
         Ok(())
     }
 
@@ -1036,10 +1050,59 @@ mod tests {
             panic!("panicking with the rates locked");
         });
         assert!(held.is_err() && calc.rates.is_poisoned());
+        assert_dated(&mut calc);
+    }
+
+    /// The test's rates answer in euros, saying how old they are, which depends on today.
+    fn assert_dated(calc: &mut Calc) {
+        let fixed = rates::fixed_at(jiff::civil::date(2026, 11, 21));
         assert_eq!(
-            shown(&mut calc, "100 USD to EUR"),
-            [("€80.00".into(), "ECB rates of 21 Nov".into())]
+            shown(calc, "100 USD to EUR"),
+            [("€80.00".into(), rates_age(fixed, jiff::Timestamp::now()))]
         );
+    }
+
+    #[test]
+    fn money_says_how_old_its_rates_are() -> Result<(), jiff::Error> {
+        let fixed = rates::fixed_at(jiff::civil::date(2026, 11, 21));
+        assert_eq!(
+            fixed,
+            "2026-11-21T13:10:00Z".parse()?,
+            "14:10 in Frankfurt, in winter"
+        );
+        assert_eq!(
+            rates::fixed_at(jiff::civil::date(2026, 7, 1)),
+            "2026-07-01T12:10:00Z".parse()?,
+            "and in summer"
+        );
+        let after = |hours| fixed + jiff::SignedDuration::from_hours(hours);
+        assert_eq!(rates_age(fixed, after(18)), "ECB rates from 18 h ago");
+        assert_eq!(rates_age(fixed, after(72)), "ECB rates from 3 d ago");
+        assert_eq!(
+            rates_age(fixed, after(-1)),
+            "ECB rates from 0 s ago",
+            "a clock behind the ECB's"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn money_details_when_its_rates_were_fixed() {
+        let section = |query| {
+            sections(query)
+                .into_iter()
+                .find(|section| section.title == "Exchange rates")
+                .map(|section| section.text)
+        };
+        let fixed = rates::fixed_at(jiff::civil::date(2026, 11, 21))
+            .to_zoned_datetime(TimeZone::system())
+            .strftime("%a %-d %b %Y, %H:%M %Z")
+            .to_string();
+        assert_eq!(
+            section("100 USD to EUR"),
+            Some(format!("ECB reference rates, fixed {fixed}"))
+        );
+        assert_eq!(section("2 m"), None);
     }
 
     #[test]
