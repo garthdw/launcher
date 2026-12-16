@@ -5,6 +5,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::time::Duration;
 
 pub mod fuzzy;
 pub mod markdown;
@@ -195,6 +196,20 @@ pub enum Action {
     OpenUrl(String),
     /// The item only says something, such as that work is under way; the shell draws it muted.
     Nothing,
+}
+
+/// A duration in its largest whole unit, as in "3 h" or "12 min".
+pub fn short_duration(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    if seconds < 60 {
+        format!("{seconds} s")
+    } else if seconds < 3_600 {
+        format!("{} min", seconds / 60)
+    } else if seconds < 86_400 {
+        format!("{} h", seconds / 3_600)
+    } else {
+        format!("{} d", seconds / 86_400)
+    }
 }
 
 /// A global key combination, named by key position on a US layout, which the shell registers.
