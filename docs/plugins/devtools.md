@@ -1,6 +1,6 @@
 ---
 title: Developer tools
-description: Encode and decode base64 and URLs, reformat JSON, hash text and make UUIDs, in the panel.
+description: Encode and decode base64 and URLs, reformat JSON, hash text, make UUIDs and convert colours, in the panel.
 page_type: concept
 weight: 45
 ---
@@ -90,5 +90,23 @@ Type `uuid` to get two new UUIDs, written in lowercase with hyphens:
 - **UUID v7** starts with the current time, so UUIDs made later sort after it.
 
 Each time the query changes, the panel makes new ones. ↵ copies the one shown.
+
+## Colours
+
+Paste or type a colour as CSS writes it, to see it in the other forms, each row with a swatch of the colour:
+
+```text
+#ff8800
+rgb(255, 136, 0)      RGB
+hsl(32, 100%, 50%)    HSL
+```
+
+Launcher reads:
+
+- hex with a `#`: `#f80`, `#ff8800`, and either with alpha, such as `#ff880080`;
+- `rgb()` and `rgba()`, with values from 0 to 255 or percentages;
+- `hsl()` and `hsla()`, with the hue in degrees.
+
+Write the values with commas, as in `rgb(255, 136, 0, 0.5)`, or with spaces and a `/` before the alpha, as in `rgb(255 136 0 / 50%)`. Launcher writes them with commas, which every tool reads, and adds the alpha only when the colour isn't opaque. A value out of range, such as `rgb(256, 0, 0)`, shows nothing.
 
 To turn the developer tools off, set `devtools = false` under `[plugins]` in the [settings file](../configuration.md).

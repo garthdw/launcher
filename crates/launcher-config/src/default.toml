@@ -28,7 +28,8 @@
 #cron = true
 # Developer tools: "encode a b" and "decode YSBi" in base64 and URL encoding; "hash a b", or
 # "md5", "sha1" or "sha256" with text; "uuid" for new UUIDs; pasted base64 or URL encoding
-# decodes, and pasted JSON shows pretty-printed and minified.
+# decodes, pasted JSON shows pretty-printed and minified, and a colour such as "#ff8800" shows
+# in its other forms.
 #devtools = true
 # Finds and opens apps.
 #apps = true

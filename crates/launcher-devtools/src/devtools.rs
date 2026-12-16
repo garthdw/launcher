@@ -1,9 +1,12 @@
+mod colour;
+
 use std::collections::HashMap;
 
 use base64::Engine;
 use base64::engine::general_purpose::{
     STANDARD, STANDARD_PAD_INDIFFERENT, URL_SAFE_PAD_INDIFFERENT,
 };
+use colour::Colour;
 use launcher_core::{Action, Icon, Item, Plugin, Section};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use serde::de::IgnoredAny;
@@ -37,7 +40,7 @@ impl Plugin for DevTools {
 /// `encode <text>` shows the text in each encoding, `decode <text>` what it decodes to in each
 /// it can be, and `hash <text>` each hash of it, or one hash's keyword, such as `md5 <text>`, that
 /// hash. `uuid` alone shows a new v4 and v7. Pasted text, with no keyword, decodes only where it
-/// can't be anything else.
+/// can't be anything else, and a colour shows in its other forms.
 fn answers(query: &str) -> Vec<Answer> {
     if query.eq_ignore_ascii_case("uuid") {
         return [("UUID v4", Uuid::new_v4()), ("UUID v7", Uuid::now_v7())]
@@ -77,6 +80,7 @@ fn answers(query: &str) -> Vec<Answer> {
             .filter(|encoding| (encoding.unmistakable)(query))
             .filter_map(|encoding| encoding.decoded(query, encoding.pasted_relevance))
             .chain(json(query))
+            .chain(colour(query))
             .collect()
     }
 }
@@ -88,6 +92,7 @@ struct Answer {
     text: String,
     /// What the tool did, such as "Base64 decoded".
     what: String,
+    icon: Icon,
     relevance: u8,
 }
 
@@ -98,6 +103,7 @@ impl Answer {
             title: text.clone(),
             text,
             what,
+            icon: Icon::Code,
             relevance,
         }
     }
@@ -106,7 +112,7 @@ impl Answer {
         Item {
             title: self.title.clone(),
             subtitle: self.what.clone(),
-            icon: Icon::Code,
+            icon: self.icon.clone(),
             action: Action::Copy(self.text.clone()),
             has_detail: true,
             relevance: self.relevance,
@@ -274,6 +280,33 @@ fn json(query: &str) -> Vec<Answer> {
         .into_iter()
         .filter(|answer| answer.text != query)
         .collect()
+}
+
+/// A colour in hex, RGB and HSL, leaving out the form it's already in, each row showing a
+/// swatch.
+fn colour(query: &str) -> Vec<Answer> {
+    let Some(colour) = Colour::parse(query) else {
+        return Vec::new();
+    };
+    let [red, green, blue, alpha] = colour.bytes();
+    let icon = Icon::Colour {
+        red,
+        green,
+        blue,
+        alpha,
+    };
+    [
+        (colour.hex(), "Hex"),
+        (colour.rgb(), "RGB"),
+        (colour.hsl(), "HSL"),
+    ]
+    .into_iter()
+    .filter(|(text, _)| text != query)
+    .map(|(text, what)| Answer {
+        icon: icon.clone(),
+        ..Answer::new(text, what.into(), 100)
+    })
+    .collect()
 }
 
 /// Such as "Object · 2 keys" or "Array · 1 item".
@@ -526,6 +559,46 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_colour_shows_its_other_forms_with_a_swatch() {
+        assert_eq!(
+            rows("#ff8800"),
+            row_pair(
+                ("rgb(255, 136, 0)", "RGB"),
+                ("hsl(32, 100%, 50%)", "HSL"),
+                100
+            )
+        );
+        assert_eq!(
+            rows("rgb(255 136 0)"),
+            [
+                ("#ff8800".into(), "Hex".into(), 100),
+                ("rgb(255, 136, 0)".into(), "RGB".into(), 100),
+                ("hsl(32, 100%, 50%)".into(), "HSL".into(), 100),
+            ],
+            "the comma form, when written without commas"
+        );
+        let icons: Vec<Icon> = DevTools
+            .query("#ff880080")
+            .into_iter()
+            .map(|item| item.icon)
+            .collect();
+        let half_orange = Icon::Colour {
+            red: 255,
+            green: 136,
+            blue: 0,
+            alpha: 128,
+        };
+        assert_eq!(icons, [half_orange.clone(), half_orange]);
+    }
+
+    #[test]
+    fn leaves_what_only_looks_like_a_colour() {
+        for query in ["#hashtag", "#1", "deadbeef", "rgb", "#ff8800 is orange"] {
+            assert_eq!(rows(query), [], "{query}");
+        }
     }
 
     #[test]

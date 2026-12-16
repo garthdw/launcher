@@ -39,7 +39,7 @@ To keep macOS from asking again for the Accessibility permission after each buil
 - [Calculator](plugins/calculator/_index.md): arithmetic, units, currencies and dates, with every [unit](plugins/calculator/units.md) it knows.
 - [Apps and System Settings](plugins/apps-and-settings.md): what Launcher finds, and how it ranks it.
 - [Cron schedules](plugins/cron.md) and [JSON Web Tokens](plugins/jwt.md): paste one to read it.
-- [Developer tools](plugins/devtools.md): encode and decode base64 and URLs, reformat JSON, hash text and make UUIDs.
+- [Developer tools](plugins/devtools.md): encode and decode base64 and URLs, reformat JSON, hash text, make UUIDs and convert colours.
 - [Search the web with Kagi](plugins/kagi.md): in the browser, or in the panel with an API token.
 
 ## Reference
