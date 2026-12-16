@@ -1,0 +1,108 @@
+---
+title: External plugins
+description: Add your own plugins with a manifest and an executable that speaks JSON Lines.
+page_type: reference
+weight: 80
+---
+
+# External plugins
+
+An external plugin is a folder under `~/.config/launcher/plugins/` with a `plugin.toml` manifest and an executable in any language. Launcher sends requests as JSON Lines on stdin and reads answers as JSON Lines on stdout.
+
+External plugins run with your permissions and without a sandbox. Add a plugin only if you trust its code. Loading a manifest runs nothing: executables run only when you invoke a row or pause typing for a dynamic query.
+
+Press ⌘R in the panel to rescan `~/.config/launcher/plugins/` and restart persistent plugins.
+
+## Manifest
+
+Each plugin folder holds a `plugin.toml` file. Run `Launcher plugin schema` to print its JSON schema for editor validation.
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `name` | | Unique plugin name, also used to toggle it under `[plugins]` in `config.toml`. |
+| `title` | `name` | Group header shown in the panel. |
+| `description` | None | What the plugin does. |
+| `exec` | | Executable name or path, found in the plugin folder first and then on your login shell's `PATH`. |
+| `requires` | `[]` | Commands that must exist on your login shell's `PATH`, or the plugin stays hidden. |
+| `mode` | `oneshot` | `oneshot` runs the executable per request; `persistent` starts it on first use and keeps it running. |
+| `timeout_ms` | `5000` | Request timeout in milliseconds (100 to 120000). |
+| `pause_ms` | `250` | Typing pause in milliseconds before dynamic queries run (50 to 5000). |
+| `command` | `[]` | Static commands in `[[command]]` tables, fuzzy-matched without running the executable. |
+| `prefix` | `[]` | Prefix rows in `[[prefix]]` tables. |
+| `provider` | `[]` | Search sources in `[[provider]]` tables. |
+
+### Commands
+
+A `[[command]]` row fuzzy-matches against what you type. Each sets either `fill` or `invoke`.
+
+| Setting | Description |
+|---------|-------------|
+| `id` | Unique command identifier. |
+| `title` | Row title. |
+| `subtitle` | Optional row subtitle. |
+| `icon` | Optional icon name or table. |
+| `fill` | Text placed in the query field without running the plugin. |
+| `invoke` | Contribution sent to the plugin when you press Return. |
+| `busy` | Status text shown while `invoke` runs. Defaults to `Running…`. |
+| `timeout_ms` | Optional timeout override. |
+
+### Prefixes
+
+A `[[prefix]]` matches queries starting with `prefix`. In `title`, `{arg}` becomes the trimmed text after `prefix`.
+
+| Setting | Description |
+|---------|-------------|
+| `id` | Unique prefix identifier. |
+| `prefix` | Text that starts the query, such as `"gh "`. |
+| `title` | Row title. |
+| `subtitle` | Optional row subtitle. |
+| `icon` | Optional icon name or table. |
+| `dynamic` | When `true`, sends a debounced `query` with `{arg}` instead of invoking on Return. Defaults to `false`. |
+| `min_chars` | Minimum `{arg}` length for a dynamic query. Defaults to `0`. |
+| `busy` | Status text shown while a non-dynamic `invoke` runs. Defaults to `Running…`. |
+| `timeout_ms` | Optional timeout override. |
+
+### Providers
+
+A `[[provider]]` receives a debounced `query` once you type at least `min_chars` characters (default `2`).
+
+## Protocol
+
+Launcher sends one JSON object per line on stdin:
+
+```json
+{"v":1,"id":1,"method":"query","contribution":"pr","query":"fix","context":{"platform":"macos"}}
+{"v":1,"id":2,"method":"invoke","contribution":"run","arg":"now","context":{"platform":"macos"}}
+{"v":1,"id":2,"method":"cancel"}
+```
+
+A plugin answers with one JSON object per line on stdout, repeating `id`. Launcher skips non-JSON lines on stdout and shows the last line of stderr if the process exits without answering.
+
+```json
+{"id":1,"items":[{"title":"Result","subtitle":"Details","icon":"search","relevance":90,"action":{"copy":"value"}}]}
+{"id":2,"action":{"copy":"copied text"}}
+{"id":2,"error":"Something went wrong"}
+```
+
+### Items
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `title` | | Row title. |
+| `subtitle` | `""` | Row subtitle. |
+| `icon` | `"plugin"` | `"calculator"`, `"token"`, `"clock"`, `"search"`, `"warning"`, `"code"`, `"plugin"`, `{"file":"/path"}` or `{"colour":"#ff8800"}`. |
+| `relevance` | `80` | Score from `0` to `100`. |
+| `action` | `"nothing"` | Primary action on Return. |
+| `actions` | `[]` | Extra actions shown in the ⌘K menu. |
+| `detail` | `[]` | Detail sections: `{"title":"…","format":"mono"\|"markdown","text":"…"}`. |
+| `data` | `null` | Arbitrary JSON echoed back when `action` is `{"invoke":"…"}`. |
+
+### Actions
+
+- `{"copy": "text"}`: copies text to the clipboard.
+- `{"open": "/path"}`: opens a file or folder.
+- `{"reveal": "/path"}`: shows a file in Finder.
+- `{"open_url": "https://…"}`: opens a web address.
+- `{"fill": "text"}`: sets the query field and keeps the panel open.
+- `{"invoke": "contribution"}`: invokes the plugin on Return.
+- `"nothing"`: draws the row muted, or closes the panel when returned by `invoke`.

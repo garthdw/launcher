@@ -27,7 +27,7 @@ centre = "none"
 If the file has a mistake, Launcher keeps the settings it had and shows an alert that names the line, such as:
 
 ```text
-~/.config/launcher/config.toml: line 9: unknown field `calculater`, expected one of `calculator`, `jwt`, `cron`, `devtools`, `apps`, `system_settings`, `kagi`
+~/.config/launcher/config.toml: line 9: invalid type: string "no", expected a boolean
 ```
 
 At launch, a file with a mistake gives the defaults, with the same alert.
@@ -66,6 +66,8 @@ Each plugin is on unless set to `false`.
 | `system_settings` | [System Settings](plugins/apps-and-settings.md#system-settings) panes and settings |
 | `kagi` | [Kagi web search](plugins/kagi.md) |
 
+You can also disable an [external plugin](plugins/external.md) here by setting its `name` to `false`.
+
 ## `[kagi]`
 
 | Setting | Default | Does |
@@ -101,6 +103,7 @@ Each [window action](window-management.md) has a hotkey. Set one to `"none"` to 
 | Path | Holds |
 |------|-------|
 | `~/.config/launcher/config.toml` | The settings. |
+| `~/.config/launcher/plugins/` | [External plugins](plugins/external.md), one folder per plugin. |
 | `~/.config/launcher/frecency` | How often and how recently you opened each app. |
 | `~/Library/Caches/dev.dewet.launcher` | Exchange rates, which Launcher downloads again if they're gone. |
 | The login keychain, service `dev.dewet.launcher` | The Kagi API token. |
