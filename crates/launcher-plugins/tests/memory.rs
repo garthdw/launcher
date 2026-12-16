@@ -58,6 +58,7 @@ fn type_script(plugins: &mut Plugins) {
         "hash hello world",
         "sha256 hello world",
         "uuid",
+        "hsl(32 100% 50% / 0.5)",
         "visual studio code",
     ] {
         for (end, _) in text.char_indices().skip(1).chain([(text.len(), ' ')]) {

@@ -80,3 +80,4 @@ shoot currency '250 usd in eur' right
 shoot date 'now + 90 days' right
 shoot cron '*/15 9-17 * * 1-5' right right
 shoot jwt "$token" right right
+shoot colour '#ff8800' right
