@@ -1,0 +1,220 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Launcher external plugin manifest",
+  "description": "Manifest for an external plugin under ~/.config/launcher/plugins/<name>/plugin.toml.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "exec"],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Unique plugin identifier, also used to toggle the plugin under [plugins] in config.toml."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Group header shown in the panel; defaults to name."
+    },
+    "description": {
+      "type": "string",
+      "description": "What the plugin does."
+    },
+    "exec": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Executable name or path, resolved in the plugin folder first and then on the login shell's PATH."
+    },
+    "requires": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "default": [],
+      "description": "Commands that must exist on the login shell's PATH, or the plugin stays hidden."
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["oneshot", "persistent"],
+      "default": "oneshot",
+      "description": "oneshot runs the executable per request; persistent starts it on first use and keeps it running."
+    },
+    "timeout_ms": {
+      "type": "integer",
+      "minimum": 100,
+      "maximum": 120000,
+      "default": 5000,
+      "description": "Default request timeout in milliseconds."
+    },
+    "pause_ms": {
+      "type": "integer",
+      "minimum": 50,
+      "maximum": 5000,
+      "default": 250,
+      "description": "Typing pause in milliseconds before dynamic queries run."
+    },
+    "command": {
+      "type": "array",
+      "default": [],
+      "description": "Static commands fuzzy-matched without running the plugin.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title"],
+        "oneOf": [
+          { "required": ["fill"] },
+          { "required": ["invoke"] }
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Unique command identifier."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Row title."
+          },
+          "subtitle": {
+            "type": "string",
+            "description": "Optional row subtitle."
+          },
+          "icon": {
+            "$ref": "#/$defs/icon"
+          },
+          "fill": {
+            "type": "string",
+            "description": "Text placed in the query field without running the plugin."
+          },
+          "invoke": {
+            "type": "string",
+            "description": "Contribution sent to the plugin on Return."
+          },
+          "busy": {
+            "type": "string",
+            "description": "Status text shown while invoke runs."
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 120000
+          }
+        }
+      }
+    },
+    "prefix": {
+      "type": "array",
+      "default": [],
+      "description": "Rows offered when the query starts with prefix.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "prefix", "title"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Unique prefix identifier."
+          },
+          "prefix": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Text that starts the query, such as \"gh \"."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Row title; {arg} becomes the trimmed text after prefix."
+          },
+          "subtitle": {
+            "type": "string",
+            "description": "Optional row subtitle."
+          },
+          "icon": {
+            "$ref": "#/$defs/icon"
+          },
+          "dynamic": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, sends a debounced query with {arg} instead of invoking on Return."
+          },
+          "min_chars": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0,
+            "description": "Minimum {arg} length for a dynamic query."
+          },
+          "busy": {
+            "type": "string",
+            "description": "Status text shown while a non-dynamic invoke runs."
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 120000
+          }
+        }
+      }
+    },
+    "provider": {
+      "type": "array",
+      "default": [],
+      "description": "Search sources queried once typing pauses.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Unique provider identifier."
+          },
+          "min_chars": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 2,
+            "description": "Minimum query length before the provider is asked."
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 120000
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "icon": {
+      "description": "Icon shown beside a row.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": ["calculator", "token", "clock", "search", "warning", "code", "plugin"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["file"],
+          "properties": {
+            "file": { "type": "string" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["colour"],
+          "properties": {
+            "colour": {
+              "type": "string",
+              "pattern": "^#?[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

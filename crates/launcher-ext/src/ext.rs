@@ -1,0 +1,1084 @@
+//! External plugins: folders under `~/.config/launcher/plugins/` with a `plugin.toml` manifest
+//! and an executable speaking JSON Lines on stdin/stdout.
+
+pub mod manifest;
+pub mod process;
+pub mod protocol;
+
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+use launcher_core::fuzzy::Matcher;
+use launcher_core::{Action, Icon, Item, Plugin, ResultsChanged, Section, log};
+use serde_json::Value;
+
+use crate::manifest::{MANIFEST_FILE, Manifest, Mode};
+use crate::process::{
+    Cancel, PersistentRunner, call_oneshot, find_executable, has_all_requires, resolve_login_path,
+};
+use crate::protocol::{Request, Response, Row, WireAction};
+
+const PREFIX_RELEVANCE: u8 = 95;
+const COMMAND_MIN_RELEVANCE: u8 = 50;
+
+/// JSON Schema for `plugin.toml`, printed by `Launcher plugin schema`.
+pub const SCHEMA: &str = include_str!("../plugin.schema.json");
+
+/// Runs `plugin` CLI subcommands before the shell starts its UI: `None` when `arguments` aren't
+/// one, else the exit status.
+#[expect(
+    clippy::disallowed_macros,
+    reason = "a command's messages go to its terminal, not the log"
+)]
+pub fn run_command(arguments: &[String]) -> Option<i32> {
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let ["plugin", command @ ..] = arguments.as_slice() else {
+        return None;
+    };
+    if command != ["schema"] {
+        eprintln!("usage: plugin schema\n  prints the JSON schema for plugin.toml manifests");
+        return Some(64);
+    }
+    print!("{SCHEMA}");
+    Some(0)
+}
+
+/// A discovered external plugin whose `plugin.toml` parsed and validated.
+#[derive(Clone, Debug)]
+pub struct Discovered {
+    pub manifest: Manifest,
+    pub directory: PathBuf,
+}
+
+/// Scans `plugins_dir` for `<subdir>/plugin.toml`, returning valid plugins sorted by folder name
+/// and a list of human-readable problems for manifests that failed to parse or validate.
+pub fn discover(plugins_dir: &Path) -> (Vec<Discovered>, Vec<String>) {
+    let entries = match fs::read_dir(plugins_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return (Vec::new(), Vec::new());
+        }
+        Err(error) => {
+            return (
+                Vec::new(),
+                vec![format!("can't read {}: {error}", plugins_dir.display())],
+            );
+        }
+    };
+
+    let mut subdirectories: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.is_dir())
+        .collect();
+    subdirectories.sort();
+
+    let mut discovered = Vec::new();
+    let mut problems = Vec::new();
+    let mut seen_names = std::collections::HashSet::new();
+
+    for directory in subdirectories {
+        let manifest_path = directory.join(MANIFEST_FILE);
+        if !manifest_path.exists() {
+            continue;
+        }
+        let text = match fs::read_to_string(&manifest_path) {
+            Ok(text) => text,
+            Err(error) => {
+                problems.push(format!("can't read {}: {error}", manifest_path.display()));
+                continue;
+            }
+        };
+        match manifest::parse(&text) {
+            Ok(manifest) => {
+                if !seen_names.insert(manifest.name.clone()) {
+                    problems.push(format!(
+                        "{}: duplicate external plugin `{}`",
+                        manifest_path.display(),
+                        manifest.name
+                    ));
+                    continue;
+                }
+                discovered.push(Discovered {
+                    manifest,
+                    directory,
+                });
+            }
+            Err(error) => {
+                problems.push(format!("{}: {error}", manifest_path.display()));
+            }
+        }
+    }
+
+    (discovered, problems)
+}
+
+/// Login-shell `PATH` shared across all external plugins, resolved once on a background thread.
+#[derive(Clone, Default)]
+pub struct SharedEnv {
+    path: Arc<OnceLock<OsString>>,
+}
+
+impl SharedEnv {
+    /// Starts resolving the login-shell `PATH` in the background and calls `changed` once ready.
+    pub fn resolve_in_background(changed: ResultsChanged) -> Self {
+        let env = Self::default();
+        let target = env.path.clone();
+        let spawned = thread::Builder::new()
+            .name("launcher-ext env".into())
+            .spawn(move || {
+                let resolved = resolve_login_path();
+                if target.set(resolved).is_ok() {
+                    changed();
+                }
+            });
+        if let Err(error) = spawned {
+            log!("can't spawn login-shell PATH resolver: {error}");
+            let _already_set = env.path.set(std::env::var_os("PATH").unwrap_or_default());
+        }
+        env
+    }
+
+    /// Creates an already-resolved environment, useful in tests.
+    pub fn with_path(path: impl Into<OsString>) -> Self {
+        let env = Self::default();
+        let _already_set = env.path.set(path.into());
+        env
+    }
+
+    fn path(&self) -> Option<&OsString> {
+        self.path.get()
+    }
+}
+
+/// An external plugin wired into `launcher_core::Plugin`.
+pub struct ExternalPlugin {
+    manifest: Arc<Manifest>,
+    directory: Arc<PathBuf>,
+    env: SharedEnv,
+    shared: Arc<Shared>,
+    next_id: Arc<AtomicU64>,
+    runner: Arc<PersistentRunner>,
+    /// Static and dynamic rows currently shown for the latest query, for `detail`, `actions`,
+    /// and `invoke` lookups.
+    last_rows: Vec<ShownRow>,
+    last_query: String,
+}
+
+#[derive(Clone)]
+struct ShownRow {
+    item: Item,
+    detail: Vec<Section>,
+    actions: Vec<Action>,
+    invoke: Option<InvokeTarget>,
+}
+
+#[derive(Clone)]
+struct InvokeTarget {
+    contribution: String,
+    arg: Option<String>,
+    data: Option<Value>,
+    busy: String,
+    timeout: Duration,
+}
+
+struct Shared {
+    state: Mutex<WorkerState>,
+    wake: Condvar,
+    changed: ResultsChanged,
+}
+
+#[derive(Default)]
+struct WorkerState {
+    /// Dynamic query requested once typing pauses: `(contribution_id, query_text, timeout)`.
+    wanted: Option<QueryJob>,
+    typed: u64,
+    /// Latest completed or in-flight dynamic query.
+    queried: Option<(QueryKey, QueryProgress)>,
+    working: bool,
+    stopped: bool,
+    /// In-flight query cancellation token, cancelled when typing changes or the panel hides.
+    active_query_cancel: Option<Cancel>,
+    /// In-flight or recently failed `invoke` state.
+    invoke_status: InvokeStatus,
+    /// Action produced by a finished `invoke`, waiting for `take_action`.
+    pending_action: Option<Action>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct QueryKey {
+    contribution: String,
+    query: String,
+}
+
+#[derive(Clone)]
+struct QueryJob {
+    key: QueryKey,
+    timeout: Duration,
+    default_icon: Icon,
+}
+
+enum QueryProgress {
+    Pending,
+    Answered(Vec<Row>),
+    Failed(String),
+}
+
+#[derive(Default)]
+enum InvokeStatus {
+    #[default]
+    Idle,
+    Busy {
+        query: String,
+        message: String,
+        cancel: Cancel,
+    },
+    Failed {
+        query: String,
+        message: String,
+    },
+}
+
+impl ExternalPlugin {
+    pub fn new(discovered: Discovered, env: SharedEnv, changed: ResultsChanged) -> Self {
+        Self {
+            manifest: Arc::new(discovered.manifest),
+            directory: Arc::new(discovered.directory),
+            env,
+            shared: Arc::new(Shared {
+                state: Mutex::default(),
+                wake: Condvar::new(),
+                changed,
+            }),
+            next_id: Arc::new(AtomicU64::new(1)),
+            runner: Arc::new(PersistentRunner::default()),
+            last_rows: Vec::new(),
+            last_query: String::new(),
+        }
+    }
+
+    fn available(&self) -> bool {
+        let Some(path) = self.env.path() else {
+            return false;
+        };
+        has_all_requires(&self.manifest.requires, path)
+            && find_executable(&self.manifest.exec, &self.directory, path).is_some()
+    }
+
+    fn want_query(&mut self, job: Option<QueryJob>) -> Option<QueryProgressSnapshot> {
+        let mut state = lock(&self.shared.state);
+        let wanted_key = job.as_ref().map(|job| &job.key);
+
+        let latest = state
+            .queried
+            .as_ref()
+            .filter(|(key, _)| Some(key) == wanted_key)
+            .map(|(_, progress)| progress);
+
+        let (snapshot, settled) = match latest {
+            None => (None, false),
+            Some(QueryProgress::Pending) => (Some(QueryProgressSnapshot::Pending), true),
+            Some(QueryProgress::Answered(rows)) => {
+                (Some(QueryProgressSnapshot::Answered(rows.clone())), true)
+            }
+            Some(QueryProgress::Failed(message)) => {
+                (Some(QueryProgressSnapshot::Failed(message.clone())), true)
+            }
+        };
+
+        let next_wanted = job.filter(|_| !settled);
+        let changed =
+            state.wanted.as_ref().map(|job| &job.key) != next_wanted.as_ref().map(|job| &job.key);
+        if changed {
+            if let Some(cancel) = state.active_query_cancel.take() {
+                cancel.cancel();
+            }
+            state.wanted = next_wanted;
+            state.typed += 1;
+            self.shared.wake.notify_one();
+        }
+
+        if state.wanted.is_some() && !state.working {
+            let shared = self.shared.clone();
+            let manifest = self.manifest.clone();
+            let directory = self.directory.clone();
+            let env = self.env.clone();
+            let next_id = self.next_id.clone();
+            let runner = self.runner.clone();
+            match thread::Builder::new()
+                .name(format!("ext query {}", manifest.name))
+                .spawn(move || {
+                    query_worker(&shared, &manifest, &directory, &env, &next_id, &runner)
+                }) {
+                Ok(_) => state.working = true,
+                Err(error) => {
+                    log!(
+                        "can't spawn query worker for {}: {error}",
+                        self.manifest.name
+                    );
+                }
+            }
+        }
+        snapshot
+    }
+
+    fn cancel_in_flight(&mut self) {
+        let mut state = lock(&self.shared.state);
+        state.wanted = None;
+        state.typed += 1;
+        if let Some(cancel) = state.active_query_cancel.take() {
+            cancel.cancel();
+        }
+        if let InvokeStatus::Busy { cancel, .. } =
+            std::mem::replace(&mut state.invoke_status, InvokeStatus::Idle)
+        {
+            cancel.cancel();
+        }
+        self.shared.wake.notify_one();
+    }
+}
+
+enum QueryProgressSnapshot {
+    Pending,
+    Answered(Vec<Row>),
+    Failed(String),
+}
+
+impl Drop for ExternalPlugin {
+    fn drop(&mut self) {
+        {
+            let mut state = lock(&self.shared.state);
+            state.stopped = true;
+            state.wanted = None;
+            if let Some(cancel) = state.active_query_cancel.take() {
+                cancel.cancel();
+            }
+            if let InvokeStatus::Busy { cancel, .. } =
+                std::mem::replace(&mut state.invoke_status, InvokeStatus::Idle)
+            {
+                cancel.cancel();
+            }
+            self.shared.wake.notify_one();
+        }
+        self.runner.shutdown();
+    }
+}
+
+impl Plugin for ExternalPlugin {
+    fn name(&self) -> &str {
+        self.manifest.display_name()
+    }
+
+    fn query(&mut self, query: &str) -> Vec<Item> {
+        self.last_rows.clear();
+        if query != self.last_query {
+            let mut state = lock(&self.shared.state);
+            match &state.invoke_status {
+                InvokeStatus::Busy {
+                    query: busy_query, ..
+                } if busy_query != query => {
+                    if let InvokeStatus::Busy { cancel, .. } =
+                        std::mem::replace(&mut state.invoke_status, InvokeStatus::Idle)
+                    {
+                        cancel.cancel();
+                    }
+                }
+                InvokeStatus::Failed {
+                    query: failed_query,
+                    ..
+                } if failed_query != query => {
+                    state.invoke_status = InvokeStatus::Idle;
+                }
+                _ => {}
+            }
+            query.clone_into(&mut self.last_query);
+        }
+
+        if query.is_empty() {
+            self.want_query(None);
+            return Vec::new();
+        }
+
+        if !self.available() {
+            self.want_query(None);
+            return Vec::new();
+        }
+
+        // If an invoke is busy or just failed for this query, show that status row.
+        {
+            let state = lock(&self.shared.state);
+            match &state.invoke_status {
+                InvokeStatus::Busy {
+                    query: busy_query,
+                    message,
+                    ..
+                } if busy_query == query => {
+                    return vec![Item::notice(message, "Esc cancels", Icon::Plugin, 100)];
+                }
+                InvokeStatus::Failed {
+                    query: failed_query,
+                    message,
+                } if failed_query == query => {
+                    return vec![Item::notice(message, "", Icon::Warning, 100)];
+                }
+                _ => {}
+            }
+        }
+
+        let mut rows: Vec<ShownRow> = Vec::new();
+        let mut dynamic_job: Option<QueryJob> = None;
+
+        // 1. Prefix contributions.
+        for prefix in &self.manifest.prefixes {
+            if let Some(rest) = match_prefix(query, &prefix.prefix) {
+                let arg = rest.trim();
+                let icon = prefix
+                    .icon
+                    .as_ref()
+                    .map_or(Icon::Plugin, |icon| icon.to_core());
+                if prefix.dynamic {
+                    if arg.chars().count() >= prefix.min_chars {
+                        dynamic_job = Some(QueryJob {
+                            key: QueryKey {
+                                contribution: prefix.id.clone(),
+                                query: arg.to_owned(),
+                            },
+                            timeout: self.manifest.timeout(prefix.timeout_ms),
+                            default_icon: icon.clone(),
+                        });
+                    } else {
+                        let title = prefix.title.replace("{arg}", arg);
+                        rows.push(ShownRow {
+                            item: Item::notice(
+                                &title,
+                                prefix.subtitle.as_deref().unwrap_or(""),
+                                icon,
+                                PREFIX_RELEVANCE,
+                            ),
+                            detail: Vec::new(),
+                            actions: Vec::new(),
+                            invoke: None,
+                        });
+                    }
+                } else {
+                    let title = prefix.title.replace("{arg}", arg);
+                    let item = Item {
+                        title,
+                        subtitle: prefix.subtitle.clone().unwrap_or_default(),
+                        icon,
+                        action: Action::Invoke,
+                        has_detail: false,
+                        relevance: PREFIX_RELEVANCE,
+                    };
+                    rows.push(ShownRow {
+                        item,
+                        detail: Vec::new(),
+                        actions: Vec::new(),
+                        invoke: Some(InvokeTarget {
+                            contribution: prefix.id.clone(),
+                            arg: Some(arg.to_owned()),
+                            data: None,
+                            busy: prefix.busy.clone().unwrap_or_else(|| "Running…".into()),
+                            timeout: self.manifest.timeout(prefix.timeout_ms),
+                        }),
+                    });
+                }
+                break;
+            }
+        }
+
+        // 2. Static command contributions (fuzzy matched via Matcher, zero spawn).
+        if dynamic_job.is_none() && !self.manifest.commands.is_empty() {
+            let mut matcher = Matcher::new(query);
+            let mut matched_commands: Vec<(u8, ShownRow)> = Vec::new();
+            for command in &self.manifest.commands {
+                let Some(score) = matcher.score(&command.title) else {
+                    continue;
+                };
+                let relevance = matcher.relevance(score);
+                if relevance < COMMAND_MIN_RELEVANCE {
+                    continue;
+                }
+                let icon = command
+                    .icon
+                    .as_ref()
+                    .map_or(Icon::Plugin, |icon| icon.to_core());
+                let (action, invoke) = if let Some(fill) = &command.fill {
+                    (Action::Fill(fill.clone()), None)
+                } else if let Some(contribution) = &command.invoke {
+                    (
+                        Action::Invoke,
+                        Some(InvokeTarget {
+                            contribution: contribution.clone(),
+                            arg: None,
+                            data: None,
+                            busy: command.busy.clone().unwrap_or_else(|| "Running…".into()),
+                            timeout: self.manifest.timeout(command.timeout_ms),
+                        }),
+                    )
+                } else {
+                    continue;
+                };
+                let item = Item {
+                    title: command.title.clone(),
+                    subtitle: command.subtitle.clone().unwrap_or_default(),
+                    icon,
+                    action,
+                    has_detail: false,
+                    relevance,
+                };
+                matched_commands.push((
+                    relevance,
+                    ShownRow {
+                        item,
+                        detail: Vec::new(),
+                        actions: Vec::new(),
+                        invoke,
+                    },
+                ));
+            }
+            matched_commands.sort_by_key(|(relevance, _)| std::cmp::Reverse(*relevance));
+            rows.extend(matched_commands.into_iter().map(|(_, row)| row));
+        }
+
+        // 3. Provider contributions (if no dynamic prefix claimed the query).
+        if dynamic_job.is_none()
+            && let Some(provider) = self
+                .manifest
+                .providers
+                .iter()
+                .find(|provider| query.chars().count() >= provider.min_chars)
+        {
+            dynamic_job = Some(QueryJob {
+                key: QueryKey {
+                    contribution: provider.id.clone(),
+                    query: query.to_owned(),
+                },
+                timeout: self.manifest.timeout(provider.timeout_ms),
+                default_icon: Icon::Plugin,
+            });
+        }
+
+        // 4. Schedule or read dynamic query results.
+        let timeout = self.manifest.timeout(None);
+        match self.want_query(dynamic_job) {
+            Some(QueryProgressSnapshot::Answered(dynamic_rows)) => {
+                for row in dynamic_rows {
+                    let invoke = row.invoke_contribution.map(|contribution| InvokeTarget {
+                        contribution,
+                        arg: None,
+                        data: row.data,
+                        busy: "Running…".into(),
+                        timeout,
+                    });
+                    rows.push(ShownRow {
+                        item: row.item,
+                        detail: row.detail,
+                        actions: row.actions,
+                        invoke,
+                    });
+                }
+            }
+            Some(QueryProgressSnapshot::Failed(message)) => {
+                rows.push(ShownRow {
+                    item: Item::notice(&message, "", Icon::Warning, 40),
+                    detail: Vec::new(),
+                    actions: Vec::new(),
+                    invoke: None,
+                });
+            }
+            Some(QueryProgressSnapshot::Pending) | None => {}
+        }
+
+        let items = rows.iter().map(|row| row.item.clone()).collect();
+        self.last_rows = rows;
+        items
+    }
+
+    fn detail(&mut self, _query: &str, item: &Item) -> Vec<Section> {
+        self.last_rows
+            .iter()
+            .find(|row| row.item == *item)
+            .map(|row| row.detail.clone())
+            .unwrap_or_default()
+    }
+
+    fn actions(&mut self, _query: &str, item: &Item) -> Vec<Action> {
+        self.last_rows
+            .iter()
+            .find(|row| row.item == *item)
+            .map(|row| row.actions.clone())
+            .unwrap_or_default()
+    }
+
+    fn invoke(&mut self, query: &str, item: &Item) {
+        let Some(target) = self
+            .last_rows
+            .iter()
+            .find(|row| row.item == *item)
+            .and_then(|row| row.invoke.clone())
+        else {
+            return;
+        };
+        let Some(path_env) = self.env.path().cloned() else {
+            return;
+        };
+        let Some(executable) = find_executable(&self.manifest.exec, &self.directory, &path_env)
+        else {
+            let mut state = lock(&self.shared.state);
+            state.invoke_status = InvokeStatus::Failed {
+                query: query.to_owned(),
+                message: format!("Executable `{}` not found", self.manifest.exec),
+            };
+            drop(state);
+            (self.shared.changed)();
+            return;
+        };
+
+        let cancel = Cancel::new();
+        {
+            let mut state = lock(&self.shared.state);
+            if let InvokeStatus::Busy {
+                cancel: previous, ..
+            } = std::mem::replace(
+                &mut state.invoke_status,
+                InvokeStatus::Busy {
+                    query: query.to_owned(),
+                    message: target.busy.clone(),
+                    cancel: cancel.clone(),
+                },
+            ) {
+                previous.cancel();
+            }
+        }
+
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let request = Request::invoke(id, target.contribution, target.arg, target.data);
+        let mode = self.manifest.mode;
+        let directory = self.directory.clone();
+        let shared = self.shared.clone();
+        let runner = self.runner.clone();
+        let query_owned = query.to_owned();
+        let timeout = target.timeout;
+
+        let spawned = thread::Builder::new()
+            .name(format!("ext invoke {}", self.manifest.name))
+            .spawn(move || {
+                let outcome = match mode {
+                    Mode::Oneshot => call_oneshot(
+                        &executable,
+                        &directory,
+                        &path_env,
+                        &request,
+                        timeout,
+                        &cancel,
+                    ),
+                    Mode::Persistent => runner.call(
+                        &executable,
+                        &directory,
+                        &path_env,
+                        &request,
+                        timeout,
+                        &cancel,
+                    ),
+                };
+                if cancel.is_cancelled() {
+                    return;
+                }
+                let mut state = lock(&shared.state);
+                if state.stopped {
+                    return;
+                }
+                match outcome {
+                    Ok(Response {
+                        error: Some(message),
+                        ..
+                    }) => {
+                        state.invoke_status = InvokeStatus::Failed {
+                            query: query_owned,
+                            message,
+                        };
+                    }
+                    Ok(Response {
+                        action: Some(action),
+                        ..
+                    }) => {
+                        state.invoke_status = InvokeStatus::Idle;
+                        state.pending_action = Some(match action {
+                            WireAction::Invoke(_) => Action::Nothing,
+                            other => other.into_core(),
+                        });
+                    }
+                    Ok(_) => {
+                        state.invoke_status = InvokeStatus::Idle;
+                        state.pending_action = Some(Action::Nothing);
+                    }
+                    Err(message) => {
+                        state.invoke_status = InvokeStatus::Failed {
+                            query: query_owned,
+                            message,
+                        };
+                    }
+                }
+                drop(state);
+                (shared.changed)();
+            });
+        if let Err(error) = spawned {
+            log!(
+                "can't spawn invoke worker for {}: {error}",
+                self.manifest.name
+            );
+            let mut state = lock(&self.shared.state);
+            state.invoke_status = InvokeStatus::Failed {
+                query: query.to_owned(),
+                message: format!("Can't start plugin: {error}"),
+            };
+        }
+    }
+
+    fn take_action(&mut self) -> Option<Action> {
+        lock(&self.shared.state).pending_action.take()
+    }
+
+    fn hidden(&mut self) {
+        self.cancel_in_flight();
+    }
+}
+
+/// Matches `query` against `prefix`, also accepting the prefix without its trailing space
+/// when `query` equals `prefix.trim_end()`.
+fn match_prefix<'a>(query: &'a str, prefix: &str) -> Option<&'a str> {
+    if let Some(rest) = query.strip_prefix(prefix) {
+        return Some(rest);
+    }
+    let trimmed = prefix.trim_end();
+    if !trimmed.is_empty() && query == trimmed {
+        return Some("");
+    }
+    None
+}
+
+fn query_worker(
+    shared: &Shared,
+    manifest: &Manifest,
+    directory: &Path,
+    env: &SharedEnv,
+    next_id: &AtomicU64,
+    runner: &PersistentRunner,
+) {
+    let pause = manifest.pause();
+    while let Some((job, cancel)) = next_query_job(shared, pause) {
+        let Some(path_env) = env.path() else {
+            continue;
+        };
+        let Some(executable) = find_executable(&manifest.exec, directory, path_env) else {
+            finish_query(
+                shared,
+                job.key,
+                QueryProgress::Failed(format!("Executable `{}` not found", manifest.exec)),
+            );
+            continue;
+        };
+        let id = next_id.fetch_add(1, Ordering::Relaxed);
+        let request = Request::query(id, &job.key.contribution, &job.key.query);
+        let outcome = match manifest.mode {
+            Mode::Oneshot => call_oneshot(
+                &executable,
+                directory,
+                path_env,
+                &request,
+                job.timeout,
+                &cancel,
+            ),
+            Mode::Persistent => runner.call(
+                &executable,
+                directory,
+                path_env,
+                &request,
+                job.timeout,
+                &cancel,
+            ),
+        };
+        if cancel.is_cancelled() {
+            continue;
+        }
+        let progress = match outcome {
+            Ok(Response {
+                error: Some(message),
+                ..
+            }) => QueryProgress::Failed(message),
+            Ok(Response {
+                items: Some(items), ..
+            }) => QueryProgress::Answered(
+                items
+                    .into_iter()
+                    .map(|item| item.into_row(&job.default_icon))
+                    .collect(),
+            ),
+            Ok(_) => QueryProgress::Answered(Vec::new()),
+            Err(message) => QueryProgress::Failed(message),
+        };
+        finish_query(shared, job.key, progress);
+    }
+}
+
+fn next_query_job(shared: &Shared, pause: Duration) -> Option<(QueryJob, Cancel)> {
+    let mut state = lock(&shared.state);
+    loop {
+        if state.stopped || state.wanted.is_none() {
+            state.working = false;
+            return None;
+        }
+        let typed = state.typed;
+        let (paused, waited) = match shared
+            .wake
+            .wait_timeout_while(state, pause, |state| state.typed == typed && !state.stopped)
+        {
+            Ok(pair) => pair,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        state = paused;
+        if waited.timed_out()
+            && let Some(job) = state.wanted.take()
+        {
+            let cancel = Cancel::new();
+            state.active_query_cancel = Some(cancel.clone());
+            state.queried = Some((job.key.clone(), QueryProgress::Pending));
+            return Some((job, cancel));
+        }
+    }
+}
+
+fn finish_query(shared: &Shared, key: QueryKey, progress: QueryProgress) {
+    let mut state = lock(&shared.state);
+    if state.stopped {
+        return;
+    }
+    state.active_query_cancel = None;
+    state.queried = Some((key, progress));
+    drop(state);
+    (shared.changed)();
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::mpsc;
+
+    use super::*;
+
+    fn write_script(dir: &Path, name: &str, body: &str) -> Result<PathBuf, std::io::Error> {
+        let path = dir.join(name);
+        fs::write(&path, body)?;
+        let mut permissions = fs::metadata(&path)?.permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&path, permissions)?;
+        Ok(path)
+    }
+
+    fn make_plugin(
+        dir: &Path,
+        manifest_toml: &str,
+        script_name: &str,
+        script_body: &str,
+    ) -> Result<(ExternalPlugin, mpsc::Receiver<()>), Box<dyn std::error::Error>> {
+        write_script(dir, script_name, script_body)?;
+        let manifest = manifest::parse(manifest_toml)?;
+        let (sender, receiver) = mpsc::channel();
+        let env = SharedEnv::with_path(std::env::var_os("PATH").unwrap_or_default());
+        let plugin = ExternalPlugin::new(
+            Discovered {
+                manifest,
+                directory: dir.to_path_buf(),
+            },
+            env,
+            Arc::new(move || {
+                let _send_failed = sender.send(());
+            }),
+        );
+        Ok((plugin, receiver))
+    }
+
+    #[test]
+    fn static_command_matches_without_spawning() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (mut plugin, _rx) = make_plugin(
+            folder.path(),
+            r#"
+            name = "demo"
+            title = "Demo"
+            exec = "run.sh"
+
+            [[command]]
+            id = "open"
+            title = "Open Demo Search"
+            subtitle = "Starts demo search"
+            fill = "demo "
+            "#,
+            "run.sh",
+            "#!/bin/sh\nexit 99\n",
+        )?;
+        assert_eq!(plugin.name(), "Demo");
+        let items = plugin.query("open demo");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "Open Demo Search");
+        assert_eq!(items[0].action, Action::Fill("demo ".into()));
+        Ok(())
+    }
+
+    #[test]
+    fn oneshot_dynamic_prefix_and_invoke_round_trip() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let script = r#"#!/bin/sh
+read -r line
+id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+case "$line" in
+  *'"method":"query"'*)
+    printf '{"id":%s,"items":[{"title":"Result item","subtitle":"sub","relevance":92,"action":{"copy":"copied!"},"detail":[{"title":"Info","text":"hello"}]}]}\n' "$id"
+    ;;
+  *'"method":"invoke"'*)
+    printf '{"id":%s,"action":{"copy":"invoked!"}}\n' "$id"
+    ;;
+esac
+"#;
+        let (mut plugin, rx) = make_plugin(
+            folder.path(),
+            r#"
+            name = "echo"
+            exec = "echo.sh"
+            pause_ms = 50
+
+            [[prefix]]
+            id = "search"
+            prefix = "e "
+            title = "Search {arg}"
+            dynamic = true
+
+            [[prefix]]
+            id = "run"
+            prefix = "r "
+            title = "Run {arg}"
+            busy = "Working…"
+            "#,
+            "echo.sh",
+            script,
+        )?;
+
+        // Dynamic prefix query.
+        assert!(plugin.query("e hi").is_empty());
+        rx.recv_timeout(Duration::from_secs(2))?;
+        let items = plugin.query("e hi");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "Result item");
+        assert_eq!(items[0].action, Action::Copy("copied!".into()));
+        assert!(items[0].has_detail);
+        assert_eq!(plugin.detail("e hi", &items[0]).len(), 1);
+
+        // Non-dynamic prefix invoke.
+        let run_items = plugin.query("r now");
+        assert_eq!(run_items.len(), 1);
+        assert_eq!(run_items[0].action, Action::Invoke);
+        plugin.invoke("r now", &run_items[0]);
+        let busy = plugin.query("r now");
+        assert_eq!(busy[0].title, "Working…");
+        assert_eq!(busy[0].action, Action::Nothing);
+        rx.recv_timeout(Duration::from_secs(2))?;
+        assert_eq!(plugin.take_action(), Some(Action::Copy("invoked!".into())));
+        assert_eq!(plugin.take_action(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn persistent_plugin_answers_multiple_queries() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let script = r#"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"query"'*)
+      printf '{"id":%s,"items":[{"title":"Got %s","action":{"copy":"ok"}}]}\n' "$id" "$id"
+      ;;
+  esac
+done
+"#;
+        let (mut plugin, rx) = make_plugin(
+            folder.path(),
+            r#"
+            name = "persist"
+            exec = "persist.sh"
+            mode = "persistent"
+            pause_ms = 50
+
+            [[provider]]
+            id = "search"
+            min_chars = 2
+            "#,
+            "persist.sh",
+            script,
+        )?;
+
+        assert!(plugin.query("ab").is_empty());
+        rx.recv_timeout(Duration::from_secs(2))?;
+        let first = plugin.query("ab");
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].title, "Got 1");
+
+        let _ = plugin.query("abc");
+        rx.recv_timeout(Duration::from_secs(2))?;
+        let second = plugin.query("abc");
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0].title, "Got 2");
+        Ok(())
+    }
+
+    #[test]
+    fn discover_reports_bad_manifests_and_keeps_good_ones() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let folder = tempfile::tempdir()?;
+        fs::create_dir(folder.path().join("good"))?;
+        fs::write(
+            folder.path().join("good/plugin.toml"),
+            "name = \"good\"\nexec = \"good\"\n[[provider]]\nid = \"p\"\n",
+        )?;
+        fs::create_dir(folder.path().join("bad"))?;
+        fs::write(folder.path().join("bad/plugin.toml"), "name = \"bad\"\n")?;
+
+        let (found, problems) = discover(folder.path());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].manifest.name, "good");
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].contains("bad/plugin.toml"));
+        Ok(())
+    }
+
+    #[test]
+    fn schema_is_valid_json_and_matches_manifest_defaults() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let schema: Value = serde_json::from_str(SCHEMA)?;
+        assert_eq!(schema["properties"]["mode"]["default"], "oneshot");
+        assert_eq!(schema["properties"]["timeout_ms"]["default"], 5_000);
+        assert_eq!(schema["properties"]["pause_ms"]["default"], 250);
+        assert_eq!(
+            schema["properties"]["provider"]["items"]["properties"]["min_chars"]["default"],
+            2
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn plugin_cli_command_handles_schema_and_usage() {
+        assert_eq!(run_command(&[]), None);
+        assert_eq!(run_command(&["config".into(), "init".into()]), None);
+        assert_eq!(run_command(&["plugin".into(), "schema".into()]), Some(0));
+        assert_eq!(run_command(&["plugin".into()]), Some(64));
+        assert_eq!(run_command(&["plugin".into(), "other".into()]), Some(64));
+    }
+}
