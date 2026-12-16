@@ -66,6 +66,12 @@ Each plugin is on unless set to `false`.
 | `system_settings` | [System Settings](plugins/apps-and-settings.md#system-settings) panes and settings |
 | `kagi` | [Kagi web search](plugins/kagi.md) |
 
+## `[calculator]`
+
+| Setting | Default | Does |
+|---------|---------|------|
+| `currency` | `"auto"` | Currency that bare foreign amounts (`$50`) and trailing conversions (`$50 + $20 in`) convert to. `"auto"` uses your Mac's region currency when the ECB publishes rates for it, `"none"` turns auto-conversion off, or use an ECB currency code such as `"EUR"`. |
+
 ## `[kagi]`
 
 | Setting | Default | Does |

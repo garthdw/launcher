@@ -597,11 +597,20 @@ pub(crate) const CURRENCIES: &[Currency] = &[
 
 /// An amount of one currency, and how it's written.
 pub(crate) struct Money {
+    pub(crate) code: &'static str,
     pub(crate) symbol: &'static str,
     /// Whether the symbol goes before the number, as in `$5.00`, rather than a code after it.
     pub(crate) symbol_first: bool,
     /// Digits after the point.
     pub(crate) decimals: usize,
+}
+
+/// The canonical ISO 4217 code for a supported currency, matched ignoring case.
+pub(crate) fn currency_code(code: &str) -> Option<&'static str> {
+    CURRENCIES
+        .iter()
+        .find(|currency| currency.code.eq_ignore_ascii_case(code))
+        .map(|currency| currency.code)
 }
 
 /// Where `code` sits in `CURRENCIES`, and so in `Rates`.
@@ -817,6 +826,7 @@ impl Quantity {
             currency.symbol == Some(factor.symbol) || currency.code == factor.symbol
         })?;
         Some(Money {
+            code: currency.code,
             symbol: factor.symbol,
             symbol_first: currency.symbol.is_some(),
             decimals: currency.decimals,

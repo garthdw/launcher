@@ -15,6 +15,62 @@ use expression::{Answer, Environment, Reading};
 use units::{Error, Money, Quantity, Rates};
 
 pub const NAME: &str = "Calculator";
+
+/// The canonical ISO 4217 code for a supported currency, matched ignoring case.
+pub fn currency_code(code: &str) -> Option<&'static str> {
+    units::currency_code(code)
+}
+
+/// Every currency the calculator supports, as ISO 4217 codes.
+pub fn currency_codes() -> impl Iterator<Item = &'static str> {
+    units::CURRENCIES.iter().map(|currency| currency.code)
+}
+
+/// The system locale's currency, when it's one of the supported ECB currencies.
+pub fn system_currency() -> Option<&'static str> {
+    let code = os_currency()?;
+    currency_code(&code)
+}
+
+#[cfg(target_os = "macos")]
+fn os_currency() -> Option<String> {
+    use objc2_core_foundation::{CFLocale, CFString, kCFLocaleCurrencyCode};
+
+    let locale = CFLocale::current()?;
+    // SAFETY: `kCFLocaleCurrencyCode` is CoreFoundation's own key.
+    let value = unsafe { CFLocale::value(&locale, kCFLocaleCurrencyCode) }?;
+    value
+        .downcast::<CFString>()
+        .ok()
+        .map(|code| code.to_string())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn os_currency() -> Option<String> {
+    // SAFETY: `newlocale` and `uselocale` only affect this thread, and `previous` is restored
+    // before `freelocale` frees `locale`.
+    unsafe {
+        let locale = libc::newlocale(libc::LC_MONETARY_MASK, c"".as_ptr(), std::ptr::null_mut());
+        if locale.is_null() {
+            return None;
+        }
+        let previous = libc::uselocale(locale);
+        let code = libc::localeconv()
+            .as_ref()
+            .filter(|conv| !conv.int_curr_symbol.is_null())
+            .and_then(|conv| std::ffi::CStr::from_ptr(conv.int_curr_symbol).to_str().ok())
+            .map(|code| code.trim().to_owned())
+            .filter(|code| !code.is_empty());
+        libc::uselocale(previous);
+        libc::freelocale(locale);
+        code
+    }
+}
+
+#[cfg(not(unix))]
+fn os_currency() -> Option<String> {
+    None
+}
 /// How often to check whether the cached rates are a day old. Hourly rather than sleeping a
 /// day, since a sleeping Mac doesn't advance a thread's sleep.
 const RATES_CHECK: Duration = Duration::from_secs(60 * 60);
@@ -34,6 +90,7 @@ const DIGIT_SEPARATOR: char = '\u{202f}';
 
 pub struct Calc {
     rates: Arc<Mutex<ExchangeRates>>,
+    currency: Option<&'static str>,
 }
 
 /// What the calculator has of exchange rates.
@@ -57,17 +114,23 @@ impl Default for Calc {
 }
 
 impl Calc {
-    /// A calculator without exchange rates: currencies say rates are loading.
+    /// A calculator without exchange rates or a default currency: currencies say rates are loading.
     pub fn new() -> Self {
         Self {
             rates: Arc::new(Mutex::new(ExchangeRates::Loading)),
+            currency: None,
         }
     }
 
     /// Loads exchange rates in the background, from the cache in `directory` or the ECB, and
     /// keeps them a day old at most. Calls `changed` whenever the answers change.
-    pub fn start(directory: PathBuf, changed: ResultsChanged) -> Self {
-        let calc = Self::new();
+    pub fn start(
+        directory: PathBuf,
+        currency: Option<&'static str>,
+        changed: ResultsChanged,
+    ) -> Self {
+        let mut calc = Self::new();
+        calc.currency = currency;
         let rates = Arc::downgrade(&calc.rates);
         thread::spawn(move || keep_rates_current(&directory, &rates, &*changed));
         calc
@@ -130,6 +193,7 @@ fn notice(title: &str) -> Item {
 /// instead, if there is one.
 fn calculate<'query>(
     exchange_rates: &ExchangeRates,
+    currency: Option<&'static str>,
     query: &'query str,
 ) -> Result<(Reading<'query>, Answer, u8), Option<Item>> {
     let has_number = query.chars().any(|character| character.is_ascii_digit());
@@ -141,18 +205,17 @@ fn calculate<'query>(
         ExchangeRates::Loaded(rates, _) => Some(&**rates),
         ExchangeRates::Loading | ExchangeRates::Unavailable => None,
     };
-    let environment = Environment::new(rates);
-    let (reading, answer) =
-        match expression::read(query).and_then(|reading| reading.resolve(&environment)) {
-            Ok(answer) => answer,
-            Err(Error::RatesMissing) if has_number => {
-                return Err(Some(notice(match exchange_rates {
-                    ExchangeRates::Unavailable => "Exchange rates unavailable",
-                    _ => "Loading exchange rates…",
-                })));
-            }
-            Err(_) => return Err(None),
-        };
+    let environment = Environment::new(rates, currency);
+    let (reading, answer) = match expression::resolve(query, &environment) {
+        Ok(answer) => answer,
+        Err(Error::RatesMissing) if has_number => {
+            return Err(Some(notice(match exchange_rates {
+                ExchangeRates::Unavailable => "Exchange rates unavailable",
+                _ => "Loading exchange rates…",
+            })));
+        }
+        Err(_) => return Err(None),
+    };
     // Bare words such as an app name are often units ("m", "day"), but echoing them back as
     // "1 m" is noise in a launcher. Only a plain number, as `pi` is, says something.
     let relevance = match &answer {
@@ -173,7 +236,7 @@ impl Plugin for Calc {
     fn query(&mut self, query: &str) -> Vec<Item> {
         // Held for the query; the thread keeping rates current writes them once a day.
         let exchange_rates = lock(&self.rates);
-        let (_, answer, relevance) = match calculate(&exchange_rates, query) {
+        let (_, answer, relevance) = match calculate(&exchange_rates, self.currency, query) {
             Ok(calculated) => calculated,
             Err(notice) => return notice.into_iter().collect(),
         };
@@ -204,7 +267,7 @@ impl Plugin for Calc {
     /// again, as most answers are never opened.
     fn detail(&mut self, query: &str, _item: &Item) -> Vec<Section> {
         let exchange_rates = lock(&self.rates);
-        let Ok((reading, answer, _)) = calculate(&exchange_rates, query) else {
+        let Ok((reading, answer, _)) = calculate(&exchange_rates, self.currency, query) else {
             return Vec::new();
         };
         let mut detail = vec![Section::mono("Input", reading.to_string())];
@@ -240,7 +303,7 @@ impl Plugin for Calc {
     /// precision, a Unix time as a time and a time as a Unix time, and a date as it's shown.
     fn actions(&mut self, query: &str, _item: &Item) -> Vec<Action> {
         let exchange_rates = lock(&self.rates);
-        let Ok((_, answer, _)) = calculate(&exchange_rates, query) else {
+        let Ok((_, answer, _)) = calculate(&exchange_rates, self.currency, query) else {
             return Vec::new();
         };
         let forms = match &answer {
@@ -1033,6 +1096,7 @@ mod tests {
         let (loaded, wait) = std::sync::mpsc::channel();
         let mut calc = Calc::start(
             cache.path().to_path_buf(),
+            None,
             Arc::new(move || {
                 loaded.send(()).ok();
             }),
@@ -1103,6 +1167,68 @@ mod tests {
             Some(format!("ECB reference rates, fixed {fixed}"))
         );
         assert_eq!(section("2 m"), None);
+    }
+
+    #[test]
+    fn bare_foreign_amounts_and_trailing_conversions_use_the_default_currency() {
+        let mut calc = with_rates();
+        calc.currency = Some("EUR");
+        let answer = |calc: &mut Calc, query| {
+            calc.query(query)
+                .into_iter()
+                .map(|item| item.title)
+                .collect::<Vec<_>>()
+        };
+        let input = |calc: &mut Calc, query| {
+            let item = calc.query(query).into_iter().next();
+            item.and_then(|item| {
+                calc.detail(query, &item)
+                    .into_iter()
+                    .find(|section| section.title == "Input")
+                    .map(|section| section.text)
+            })
+        };
+
+        // Bare foreign amounts convert to EUR.
+        assert_eq!(answer(&mut calc, "$100"), ["€80.00"]);
+        assert_eq!(input(&mut calc, "$100"), Some("$ 100 ➞ EUR".into()));
+        assert_eq!(answer(&mut calc, "100 usd"), ["€80.00"]);
+        assert_eq!(answer(&mut calc, "-$100"), ["-€80.00"]);
+        assert_eq!(answer(&mut calc, "-100 usd"), ["-€80.00"]);
+
+        // Bare amounts already in the default currency stay as they are.
+        assert_eq!(answer(&mut calc, "€50"), ["€50.00"]);
+        assert_eq!(input(&mut calc, "€50"), Some("€ 50".into()));
+
+        // Arithmetic stays in the input currency unless converted.
+        assert_eq!(answer(&mut calc, "$50 + $50"), ["$100.00"]);
+        assert_eq!(answer(&mut calc, "2 * $50"), ["$100.00"]);
+
+        // Trailing conversions convert any money expression to the default currency.
+        assert_eq!(answer(&mut calc, "$100 in"), ["€80.00"]);
+        assert_eq!(input(&mut calc, "$100 in"), Some("$ 100 ➞ EUR".into()));
+        assert_eq!(answer(&mut calc, "100 usd to"), ["€80.00"]);
+        assert_eq!(answer(&mut calc, "100 usd as"), ["€80.00"]);
+        assert_eq!(answer(&mut calc, "100 usd ->"), ["€80.00"]);
+        assert_eq!(answer(&mut calc, "$50 + $50 in"), ["€80.00"]);
+        assert_eq!(
+            input(&mut calc, "$50 + $50 in"),
+            Some("$ 50 + $ 50 ➞ EUR".into())
+        );
+        assert_eq!(answer(&mut calc, "2 * $50 to"), ["€80.00"]);
+
+        // Explicit targets still win, and inches still read as inches.
+        assert_eq!(answer(&mut calc, "$100 in gbp"), ["£64.00"]);
+        assert_eq!(answer(&mut calc, "5 in"), ["5 in"]);
+        assert_eq!(answer(&mut calc, "5 ft 11 in"), ["5.91667 ft"]);
+        assert_eq!(answer(&mut calc, "1 m in in"), ["39.3701 in"]);
+        assert_eq!(answer(&mut calc, "100 km to"), Vec::<String>::new());
+
+        // Without rates, a bare EUR amount needing conversion to USD says rates are loading.
+        let mut loading = Calc::new();
+        loading.currency = Some("USD");
+        assert_eq!(loading.query("€50"), [notice("Loading exchange rates…")]);
+        assert_eq!(loading.query("€50 in"), [notice("Loading exchange rates…")]);
     }
 
     #[test]
