@@ -738,6 +738,8 @@ dependencies = [
  "attohttpc",
  "jiff",
  "launcher-core",
+ "libc",
+ "objc2-core-foundation",
  "tempfile",
 ]
 
@@ -745,6 +747,7 @@ dependencies = [
 name = "launcher-config"
 version = "0.1.0"
 dependencies = [
+ "launcher-calc",
  "launcher-core",
  "launcher-window",
  "serde",

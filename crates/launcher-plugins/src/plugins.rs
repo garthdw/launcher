@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use launcher_apps::Apps;
 use launcher_calc::Calc;
-use launcher_config::Config;
+use launcher_config::{Config, DefaultCurrency};
 use launcher_core::{
     Group, Plugin, Plugins, ResultsChanged, Selection, cache_directory, config_directory, log,
     log_panics_without_their_messages,
@@ -55,7 +55,7 @@ const PLACES: [Place; 7] = [
 /// restarts whenever any of it changes.
 #[derive(PartialEq)]
 enum PluginSettings {
-    Calculator,
+    Calculator(launcher_config::Calculator),
     Jwt,
     Cron,
     DevTools,
@@ -91,7 +91,9 @@ impl Place {
     fn settings(self, config: &Config) -> Option<PluginSettings> {
         let enabled = &config.plugins;
         match self {
-            Self::Calculator => enabled.calculator.then_some(PluginSettings::Calculator),
+            Self::Calculator => enabled
+                .calculator
+                .then_some(PluginSettings::Calculator(config.calculator)),
             Self::Jwt => enabled.jwt.then_some(PluginSettings::Jwt),
             Self::Cron => enabled.cron.then_some(PluginSettings::Cron),
             Self::DevTools => enabled.devtools.then_some(PluginSettings::DevTools),
@@ -111,12 +113,17 @@ impl PluginSettings {
     /// changed the results.
     fn start(self, changed: &ResultsChanged) -> Box<dyn Plugin + Send> {
         match self {
-            Self::Calculator => {
+            Self::Calculator(settings) => {
                 let rates_directory = cache_directory().unwrap_or_else(|| {
                     log!("no home folder, so exchange rates are cached in the temporary folder");
                     std::env::temp_dir()
                 });
-                Box::new(Calc::start(rates_directory, changed.clone()))
+                let currency = match settings.currency {
+                    DefaultCurrency::Auto => launcher_calc::system_currency(),
+                    DefaultCurrency::None => None,
+                    DefaultCurrency::Code(code) => Some(code),
+                };
+                Box::new(Calc::start(rates_directory, currency, changed.clone()))
             }
             Self::Jwt => Box::new(Jwt),
             Self::Cron => Box::new(Cron),

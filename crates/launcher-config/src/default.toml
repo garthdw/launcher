@@ -40,6 +40,13 @@
 # External plugins in ~/.config/launcher/plugins/ can also be turned off here by name, e.g.:
 # my-plugin = false
 
+# Calculator settings.
+[calculator]
+# Currency that bare foreign amounts (such as "$50") and trailing conversions ("$50 in")
+# convert to. "auto" uses the system region's currency, "none" turns auto-conversion off,
+# or use an ECB currency code such as "EUR".
+#currency = "auto"
+
 # Kagi web search. A query that starts with the prefix and a space, such as "k rust", offers to
 # search kagi.com in the browser. With an API token it also shows Kagi's results once typing
 # pauses, at Kagi's price per search. Store the token with `Launcher secret set kagi`, which reads

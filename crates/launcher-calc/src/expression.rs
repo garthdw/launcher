@@ -209,6 +209,8 @@ enum Expression<'query> {
 #[derive(Clone, Debug, PartialEq)]
 enum Target<'query> {
     Unit(Expression<'query>),
+    /// A trailing conversion such as `$50 to` or `$50 in`, resolved to the default currency.
+    DefaultCurrency,
     Radix(u32),
     /// Seconds, or milliseconds, since 1970 began in UTC.
     Unix {
@@ -336,6 +338,7 @@ impl<'query> Parser<'query> {
                     self.position = self.tokens.len();
                     target
                 }
+                None if self.peek().is_none() => Target::DefaultCurrency,
                 None => Target::Unit(self.sum()?),
             })
         } else {
@@ -463,12 +466,45 @@ impl<'query> Parser<'query> {
     }
 }
 
-pub(crate) fn read(query: &str) -> Result<Reading<'_>, Error> {
+#[cfg(test)]
+fn read(query: &str) -> Result<Reading<'_>, Error> {
     Parser {
         tokens: tokens(query)?,
         position: 0,
     }
     .reading()
+}
+
+/// Reads and evaluates `query`. A trailing `in` converts money to the default currency, leaving
+/// `5 in` and `5 ft 11 in` as inches.
+pub(crate) fn resolve<'query>(
+    query: &'query str,
+    environment: &Environment,
+) -> Result<(Reading<'query>, Answer), Error> {
+    let tokens = tokens(query)?;
+    if environment.default_currency.is_some()
+        && let Some((Token::Name("in"), prefix)) = tokens.split_last()
+        && !prefix.is_empty()
+        && let Ok(mut reading) = (Parser {
+            tokens: prefix.to_vec(),
+            position: 0,
+        })
+        .reading()
+        && reading.target.is_none()
+    {
+        reading.target = Some(Target::DefaultCurrency);
+        match reading.resolve(environment) {
+            Ok(resolved) => return Ok(resolved),
+            Err(Error::RatesMissing) => return Err(Error::RatesMissing),
+            Err(_) => {}
+        }
+    }
+    Parser {
+        tokens,
+        position: 0,
+    }
+    .reading()?
+    .resolve(environment)
 }
 
 /// What a calculation comes to.
@@ -484,6 +520,7 @@ pub(crate) enum Answer {
 /// What names mean while evaluating.
 pub(crate) struct Environment<'rates> {
     rates: Option<&'rates Rates>,
+    default_currency: Option<&'static str>,
     /// Read only when a query names it, as the first read loads the time zone.
     now: OnceCell<ZonedDateTime>,
     /// Names that meant nothing as typed and were read in another case, as `kb` is kilobytes,
@@ -492,9 +529,13 @@ pub(crate) struct Environment<'rates> {
 }
 
 impl<'rates> Environment<'rates> {
-    pub(crate) fn new(rates: Option<&'rates Rates>) -> Self {
+    pub(crate) fn new(
+        rates: Option<&'rates Rates>,
+        default_currency: Option<&'static str>,
+    ) -> Self {
         Self {
             rates,
+            default_currency,
             now: OnceCell::new(),
             recased: RefCell::default(),
         }
@@ -524,7 +565,7 @@ impl<'query> Reading<'query> {
         match self.evaluate(environment) {
             Ok(answer) => {
                 self.show_recased(environment);
-                return Ok((self, answer));
+                return self.finish(answer, environment);
             }
             Err(Error::Mismatch) => {}
             Err(error) => return Err(error),
@@ -570,7 +611,7 @@ impl<'query> Reading<'query> {
             candidate.respell(&chosen);
             if let Ok(answer) = candidate.evaluate(environment) {
                 candidate.show_recased(environment);
-                return Ok((candidate, answer));
+                return candidate.finish(answer, environment);
             }
         }
         Err(Error::Mismatch)
@@ -594,6 +635,36 @@ impl<'query> Reading<'query> {
         self.respell(&chosen);
     }
 
+    /// Names the default currency on a trailing conversion, and converts a bare foreign amount
+    /// such as `$50` into it.
+    fn finish(
+        mut self,
+        answer: Answer,
+        environment: &Environment,
+    ) -> Result<(Self, Answer), Error> {
+        if let Some(default_currency) = environment.default_currency {
+            if matches!(self.target, Some(Target::DefaultCurrency)) {
+                self.target = Some(Target::Unit(Expression::Name(default_currency)));
+            } else if self.target.is_none()
+                && self.expression.is_bare_amount()
+                && let Answer::Quantity(quantity) = &answer
+                && quantity
+                    .as_money()
+                    .is_some_and(|money| money.code != default_currency)
+            {
+                match convert_to_currency(quantity, default_currency, environment) {
+                    Ok(converted) => {
+                        self.target = Some(Target::Unit(Expression::Name(default_currency)));
+                        return Ok((self, Answer::Quantity(converted)));
+                    }
+                    Err(Error::RatesMissing) => return Err(Error::RatesMissing),
+                    Err(_) => {}
+                }
+            }
+        }
+        Ok((self, answer))
+    }
+
     fn evaluate(&self, environment: &Environment) -> Result<Answer, Error> {
         let value = value(&self.expression, environment)?;
         if let Some(Target::Unix { milliseconds }) = self.target {
@@ -611,6 +682,13 @@ impl<'query> Reading<'query> {
                 let target = evaluate(target, environment)?;
                 Ok(Answer::Quantity(value.convert(&target)?))
             }
+            Some(Target::DefaultCurrency) => {
+                if value.as_money().is_none() {
+                    return Err(Error::Invalid);
+                }
+                let default_currency = environment.default_currency.ok_or(Error::Invalid)?;
+                convert_to_currency(&value, default_currency, environment).map(Answer::Quantity)
+            }
             Some(Target::Radix(radix)) => {
                 if !value.is_plain() {
                     return Err(Error::Invalid);
@@ -620,6 +698,18 @@ impl<'query> Reading<'query> {
             Some(Target::Unix { .. }) => Err(Error::Invalid),
         }
     }
+}
+
+fn convert_to_currency(
+    quantity: &Quantity,
+    code: &str,
+    environment: &Environment,
+) -> Result<Quantity, Error> {
+    let target = Quantity {
+        magnitude: 1.0,
+        unit: units::lookup(code, environment.rates)?,
+    };
+    quantity.convert(&target)
 }
 
 fn evaluate(expression: &Expression, environment: &Environment) -> Result<Quantity, Error> {
@@ -1002,6 +1092,28 @@ impl<'query> Expression<'query> {
         }
     }
 
+    /// Whether this is a single signed number with one unit, such as `$50`, `-50 usd` or `-$50`,
+    /// rather than arithmetic such as `$50 + $20` or `3 * $50`.
+    fn is_bare_amount(&self) -> bool {
+        fn unsigned<'a, 'query>(term: &'a Expression<'query>) -> &'a Expression<'query> {
+            match term {
+                Expression::Negate(inner) => inner,
+                _ => term,
+            }
+        }
+        let Self::Juxtaposed(terms) = unsigned(self) else {
+            return false;
+        };
+        matches!(
+            terms.as_slice(),
+            [first, second]
+                if (matches!(unsigned(first), Self::Number(_))
+                    && matches!(second, Self::Name(_) | Self::Unit(_)))
+                    || (matches!(unsigned(first), Self::Name(_) | Self::Unit(_))
+                        && matches!(second, Self::Number(_)))
+        )
+    }
+
     /// Whether a name, such as a unit or a constant, appears anywhere in the expression.
     fn has_name(&self) -> bool {
         match self {
@@ -1085,6 +1197,7 @@ impl fmt::Display for Reading<'_> {
         match &self.target {
             None => Ok(()),
             Some(Target::Unit(target)) => write!(formatter, " ➞ {target}"),
+            Some(Target::DefaultCurrency) => formatter.write_str(" ➞"),
             Some(Target::Radix(radix)) => {
                 let name = RADIXES
                     .iter()

@@ -9,6 +9,7 @@ publish.workspace = true
 path = "src/config.rs"
 
 [dependencies]
+launcher-calc.workspace = true
 launcher-core.workspace = true
 launcher-window.workspace = true
 serde.workspace = true

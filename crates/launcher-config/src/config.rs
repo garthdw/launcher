@@ -25,6 +25,7 @@ pub struct Config {
     /// launch at login and quit. Off by default, since showing it takes about 2 MB.
     pub menu_bar: bool,
     pub plugins: EnabledPlugins,
+    pub calculator: Calculator,
     pub kagi: Kagi,
     /// The window actions with a hotkey, in `DEFAULT_BINDINGS`' order.
     #[serde(deserialize_with = "window_bindings")]
@@ -43,6 +44,7 @@ impl Default for Config {
             },
             menu_bar: false,
             plugins: EnabledPlugins::default(),
+            calculator: Calculator::default(),
             kagi: Kagi::default(),
             window: DEFAULT_BINDINGS.to_vec(),
         }
@@ -120,6 +122,58 @@ impl Default for EnabledPlugins {
             external: BTreeMap::new(),
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DefaultCurrency {
+    /// Use the system locale's currency, when supported.
+    #[default]
+    Auto,
+    /// Don't convert currencies automatically.
+    None,
+    /// Convert to this supported ISO 4217 currency code.
+    Code(&'static str),
+}
+
+#[cfg(test)]
+impl serde::Serialize for DefaultCurrency {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Auto => "auto",
+            Self::None => "none",
+            Self::Code(code) => code,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(default, deny_unknown_fields)]
+pub struct Calculator {
+    /// Currency that bare foreign amounts and trailing conversions convert to: `"auto"`,
+    /// `"none"`, or a supported ISO 4217 code.
+    #[serde(deserialize_with = "default_currency")]
+    pub currency: DefaultCurrency,
+}
+
+fn default_currency<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<DefaultCurrency, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    if text == "auto" {
+        return Ok(DefaultCurrency::Auto);
+    }
+    if text == "none" {
+        return Ok(DefaultCurrency::None);
+    }
+    if let Some(code) = launcher_calc::currency_code(&text) {
+        return Ok(DefaultCurrency::Code(code));
+    }
+    let codes: Vec<&str> = launcher_calc::currency_codes().collect();
+    Err(de::Error::custom(format!(
+        "unknown currency `{text}`: use auto, none or {}",
+        codes.join(", ")
+    )))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -434,6 +488,8 @@ mod tests {
             [plugins]
             jwt = false
             gh-prs = false
+            [calculator]
+            currency = "eur"
             [kagi]
             prefix = "kagi"
             pause_ms = 1000
@@ -462,6 +518,12 @@ mod tests {
         );
         assert!(!config.plugins.is_external_enabled("gh-prs"));
         assert!(config.plugins.is_external_enabled("other"));
+        assert_eq!(
+            config.calculator,
+            Calculator {
+                currency: DefaultCurrency::Code("EUR"),
+            }
+        );
         assert_eq!(
             config.kagi,
             Kagi {
@@ -507,6 +569,17 @@ mod tests {
         assert!(message.starts_with("line 2: invalid type"), "{message}");
         let message = error("[plugins]\ngh-prs = \"no\"\n");
         assert!(message.starts_with("line 2: invalid type"), "{message}");
+        assert!(parse("[calculator]\ncurrency = \"none\"\n").is_ok());
+        assert_eq!(
+            parse("[calculator]\ncurrency = \"none\"\n")
+                .ok()
+                .map(|config| config.calculator.currency),
+            Some(DefaultCurrency::None)
+        );
+        assert!(
+            error("[calculator]\ncurrency = \"XYZ\"\n")
+                .starts_with("line 2: unknown currency `XYZ`: use auto, none or EUR, USD, ")
+        );
         assert_eq!(
             error("[kagi]\nprefix = \"k g\"\n"),
             "line 2: `k g` isn't one word: a prefix needs at least a character and no spaces"
@@ -610,6 +683,7 @@ mod tests {
             "hotkey": config.hotkey.to_string(),
             "menu_bar": config.menu_bar,
             "plugins": serde_json::to_value(config.plugins)?,
+            "calculator": serde_json::to_value(config.calculator)?,
             "kagi": serde_json::to_value(&config.kagi)?,
             "window": window,
         });
@@ -635,6 +709,20 @@ mod tests {
             keys.join("|")
         );
         assert_eq!(schema()?["$defs"]["hotkey"]["pattern"], pattern);
+        Ok(())
+    }
+
+    #[test]
+    fn the_schema_lists_every_currency() -> Result<(), Box<dyn std::error::Error>> {
+        let expected: Vec<Value> = ["auto", "none"]
+            .into_iter()
+            .chain(launcher_calc::currency_codes())
+            .map(Value::from)
+            .collect();
+        assert_eq!(
+            schema()?["properties"]["calculator"]["properties"]["currency"]["enum"],
+            Value::Array(expected)
+        );
         Ok(())
     }
 

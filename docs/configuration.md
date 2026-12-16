@@ -68,6 +68,12 @@ Each plugin is on unless set to `false`.
 
 You can also disable an [external plugin](external-plugins/_index.md) here by setting its `name` to `false`.
 
+## `[calculator]`
+
+| Setting | Default | Does |
+|---------|---------|------|
+| `currency` | `"auto"` | Currency that bare foreign amounts (`$50`) and trailing conversions (`$50 + $20 in`) convert to. `"auto"` uses your Mac's region currency when the ECB publishes rates for it, `"none"` turns auto-conversion off, or use an ECB currency code such as `"EUR"`. |
+
 ## `[kagi]`
 
 | Setting | Default | Does |
