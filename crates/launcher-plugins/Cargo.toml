@@ -15,6 +15,7 @@ launcher-config.workspace = true
 launcher-core.workspace = true
 launcher-cron.workspace = true
 launcher-devtools.workspace = true
+launcher-ext.workspace = true
 launcher-jwt.workspace = true
 launcher-kagi.workspace = true
 launcher-system-settings.workspace = true

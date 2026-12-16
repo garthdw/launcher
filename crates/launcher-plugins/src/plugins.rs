@@ -7,11 +7,12 @@ use launcher_apps::Apps;
 use launcher_calc::Calc;
 use launcher_config::Config;
 use launcher_core::{
-    Group, Plugin, Plugins, ResultsChanged, Selection, cache_directory, log,
+    Group, Plugin, Plugins, ResultsChanged, Selection, cache_directory, config_directory, log,
     log_panics_without_their_messages,
 };
 use launcher_cron::Cron;
 use launcher_devtools::DevTools;
+use launcher_ext::{ExternalPlugin, SharedEnv};
 use launcher_jwt::Jwt;
 use launcher_kagi::Kagi;
 use launcher_system_settings::SystemSettings;
@@ -24,6 +25,7 @@ const SECRETS: [&str; 1] = [launcher_kagi::SECRET];
 pub fn run_command(arguments: &[String]) -> Option<i32> {
     launcher_config::run_command(arguments)
         .or_else(|| launcher_secret::run_command(arguments, &SECRETS))
+        .or_else(|| launcher_ext::run_command(arguments))
 }
 
 /// The plugins, in the order their results show when equally relevant; each has a place in
@@ -87,7 +89,7 @@ impl Place {
 
     /// What the plugin in this place reads from `config`; `None` while it's off.
     fn settings(self, config: &Config) -> Option<PluginSettings> {
-        let enabled = config.plugins;
+        let enabled = &config.plugins;
         match self {
             Self::Calculator => enabled.calculator.then_some(PluginSettings::Calculator),
             Self::Jwt => enabled.jwt.then_some(PluginSettings::Jwt),
@@ -136,18 +138,21 @@ pub struct Launcher {
     plugins: Plugins,
     selection: Selection,
     config: Config,
-    /// Why the config file can't be used; `config` is then the settings from before, or the
-    /// defaults.
+    /// Why the config file or an external plugin manifest can't be used; `config` is then the
+    /// settings from before, or the defaults.
     problem: Option<String>,
+    config_problem: Option<String>,
+    external_problems: Vec<String>,
     /// Handed to plugins restarted when the settings change.
     results_changed: ResultsChanged,
 }
 
 impl Launcher {
-    /// Starts the plugins the config file turns on. The file is read again only on `reload`.
+    /// Starts the plugins the config file turns on, plus any external plugins in
+    /// `~/.config/launcher/plugins/`. The files are read again only on `reload`.
     pub fn start(results_changed: ResultsChanged) -> Self {
         log_panics_without_their_messages();
-        let (config, problem) = match launcher_config::load() {
+        let (config, config_problem) = match launcher_config::load() {
             Ok(config) => (config, None),
             Err(problem) => (Config::default(), Some(problem)),
         };
@@ -155,7 +160,17 @@ impl Launcher {
         for (index, place) in PLACES.into_iter().enumerate() {
             place.start(&mut plugins, index, &config, &results_changed);
         }
-        Self::with(plugins, config, problem, results_changed)
+        let external_problems = start_external_plugins(&mut plugins, &config, &results_changed);
+        let problem = combine_problems(config_problem.as_deref(), &external_problems);
+        Self {
+            plugins,
+            selection: Selection::default(),
+            config,
+            problem,
+            config_problem,
+            external_problems,
+            results_changed,
+        }
     }
 
     pub fn with(
@@ -168,6 +183,8 @@ impl Launcher {
             plugins,
             selection: Selection::default(),
             config,
+            config_problem: problem.clone(),
+            external_problems: Vec::new(),
             problem,
             results_changed,
         }
@@ -208,21 +225,34 @@ impl Launcher {
         self.problem.as_deref()
     }
 
-    /// Reads the config file again, and restarts plugins that crashed; whether the settings or
-    /// their problem changed.
+    /// Reads the config file and external plugin manifests again, restarting crashed built-ins
+    /// and all external plugins; returns whether the settings or their problems changed.
     pub fn reload(&mut self) -> bool {
-        self.apply(launcher_config::load())
+        let config_changed = self.apply(launcher_config::load());
+        let external_changed = self.reload_external();
+        config_changed || external_changed
+    }
+
+    fn reload_external(&mut self) -> bool {
+        self.plugins.truncate(PLACES.len());
+        let previous_problems = std::mem::take(&mut self.external_problems);
+        self.external_problems =
+            start_external_plugins(&mut self.plugins, &self.config, &self.results_changed);
+        self.problem = combine_problems(self.config_problem.as_deref(), &self.external_problems);
+        (self.results_changed)();
+        !self.external_problems.is_empty() || !previous_problems.is_empty()
     }
 
     /// Takes `loaded` settings, starting or dropping only the plugins they turn on or off, or
     /// whose settings they change, and restarting those that crashed. On a problem, keeps the
     /// settings from before; the problem always counts as a change, so the shell says it again.
     fn apply(&mut self, loaded: Result<Config, String>) -> bool {
-        let (config, problem) = match loaded {
+        let (config, config_problem) = match loaded {
             Ok(config) => (config, None),
             Err(problem) => (self.config.clone(), Some(problem)),
         };
-        let changed = problem.is_some() || self.problem.is_some() || config != self.config;
+        let changed =
+            config_problem.is_some() || self.config_problem.is_some() || config != self.config;
         let mut restarted = false;
         for (index, place) in PLACES.into_iter().enumerate() {
             if place.settings(&config) != place.settings(&self.config)
@@ -236,9 +266,55 @@ impl Launcher {
             (self.results_changed)();
         }
         self.config = config;
-        self.problem = problem;
+        self.config_problem = config_problem;
+        self.problem = combine_problems(self.config_problem.as_deref(), &self.external_problems);
         changed
     }
+}
+
+fn start_external_plugins(
+    plugins: &mut Plugins,
+    config: &Config,
+    results_changed: &ResultsChanged,
+) -> Vec<String> {
+    let Some(directory) = config_directory().map(|dir| dir.join("plugins")) else {
+        return Vec::new();
+    };
+    let (discovered, problems) = launcher_ext::discover(&directory);
+    for configured in config.plugins.external.keys() {
+        if !discovered
+            .iter()
+            .any(|plugin| plugin.manifest.name == *configured)
+        {
+            log!("unknown plugin `{configured}` in [plugins]");
+        }
+    }
+    let enabled: Vec<_> = discovered
+        .into_iter()
+        .filter(|plugin| config.plugins.is_external_enabled(&plugin.manifest.name))
+        .collect();
+    if enabled.is_empty() {
+        return problems;
+    }
+    let env = SharedEnv::resolve_in_background(results_changed.clone());
+    for entry in enabled {
+        let name = entry.manifest.display_name().to_owned();
+        let env = env.clone();
+        let changed = results_changed.clone();
+        plugins.push_start(&name, move || {
+            Box::new(ExternalPlugin::new(entry, env, changed))
+        });
+    }
+    problems
+}
+
+fn combine_problems(config_problem: Option<&str>, external_problems: &[String]) -> Option<String> {
+    let mut all: Vec<&str> = Vec::new();
+    if let Some(problem) = config_problem {
+        all.push(problem);
+    }
+    all.extend(external_problems.iter().map(String::as_str));
+    (!all.is_empty()).then(|| all.join("\n"))
 }
 
 #[cfg(test)]
@@ -254,7 +330,7 @@ mod tests {
     struct Echo;
 
     impl Plugin for Echo {
-        fn name(&self) -> &'static str {
+        fn name(&self) -> &str {
             "Echo"
         }
 
@@ -370,7 +446,7 @@ mod tests {
     struct Panicking;
 
     impl Plugin for Panicking {
-        fn name(&self) -> &'static str {
+        fn name(&self) -> &str {
             "Panicking"
         }
 
