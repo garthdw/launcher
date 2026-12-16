@@ -2,7 +2,7 @@
 title: External plugins
 description: Add your own plugins with a manifest and an executable in any language.
 page_type: overview
-weight: 80
+weight: 75
 ---
 
 # External plugins
@@ -11,7 +11,7 @@ External plugins add rows to the panel: static commands, prefix queries and sear
 
 Launcher looks for external plugins, and the programs listed in `requires`, when it starts. After you add or edit a plugin, or install a program it needs, press ⌘R in the panel to load it again.
 
-To turn an external plugin off, set its name to `false` under `[plugins]` in the [settings file](../../configuration.md#plugins), then press ⌘R:
+To turn an external plugin off, set its name to `false` under `[plugins]` in the [settings file](../configuration.md#plugins), then press ⌘R:
 
 ```toml
 [plugins]

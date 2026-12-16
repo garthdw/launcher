@@ -44,6 +44,7 @@ To keep macOS from asking again for the Accessibility permission after each buil
 
 ## Reference
 
+- [External plugins](external-plugins/_index.md): write your own plugins in any language.
 - [Configuration](configuration.md): every setting, and how to write a hotkey.
 - [Command line](command-line.md): commands and environment variables.
 
