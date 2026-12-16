@@ -8,6 +8,7 @@ use launcher_core::{Action, Icon, Item, Plugin, Section};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use serde::de::IgnoredAny;
 use sha2::Digest;
+use uuid::Uuid;
 
 pub const NAME: &str = "Developer tools";
 
@@ -35,8 +36,15 @@ impl Plugin for DevTools {
 
 /// `encode <text>` shows the text in each encoding, `decode <text>` what it decodes to in each
 /// it can be, and `hash <text>` each hash of it, or one hash's keyword, such as `md5 <text>`, that
-/// hash. Pasted text, with no keyword, decodes only where it can't be anything else.
+/// hash. `uuid` alone shows a new v4 and v7. Pasted text, with no keyword, decodes only where it
+/// can't be anything else.
 fn answers(query: &str) -> Vec<Answer> {
+    if query.eq_ignore_ascii_case("uuid") {
+        return [("UUID v4", Uuid::new_v4()), ("UUID v7", Uuid::now_v7())]
+            .into_iter()
+            .map(|(what, uuid)| Answer::new(uuid.to_string(), what.into(), 100))
+            .collect();
+    }
     if let Some(text) = argument(query, "hash") {
         return HASHES.iter().map(|hash| hash.answer(text)).collect();
     }
@@ -474,6 +482,53 @@ mod tests {
     }
 
     #[test]
+    fn uuid_shows_a_new_v4_and_v7() {
+        let versions = |query| {
+            copies(query)
+                .into_iter()
+                .map(|(what, text)| {
+                    let uuid = Uuid::parse_str(&text).ok()?;
+                    (uuid.hyphenated().to_string() == text).then(|| (what, uuid.get_version_num()))
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            versions("uuid"),
+            [Some(("UUID v4".into(), 4)), Some(("UUID v7".into(), 7))],
+            "lowercase and hyphenated"
+        );
+        assert_eq!(versions("UUID").len(), 2);
+        assert_ne!(copies("uuid"), copies("uuid"), "new ones every time");
+        for query in ["uuid x", "uuids", "uui"] {
+            assert_eq!(rows(query), [], "{query}");
+        }
+    }
+
+    #[test]
+    fn a_uuids_detail_is_the_one_it_shows() {
+        let mut devtools = DevTools;
+        let items = devtools.query("uuid");
+        assert_eq!(items.len(), 2);
+        let detail: Vec<(String, String)> = items
+            .iter()
+            .flat_map(|item| devtools.detail("uuid", item))
+            .map(|section| (section.title.clone(), plain_text(&section.blocks())))
+            .collect();
+        assert_eq!(detail, copies_of(&items));
+    }
+
+    /// The subtitle of each item and the text it copies.
+    fn copies_of(items: &[Item]) -> Vec<(String, String)> {
+        items
+            .iter()
+            .filter_map(|item| match &item.action {
+                Action::Copy(text) => Some((item.subtitle.clone(), text.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
     fn decodes_base64() {
         assert_eq!(
             rows("aGVsbG8gd29ybGQ="),
@@ -592,14 +647,7 @@ mod tests {
 
     /// The subtitle of each row for `query`, and the text it copies.
     fn copies(query: &str) -> Vec<(String, String)> {
-        DevTools
-            .query(query)
-            .into_iter()
-            .filter_map(|item| match item.action {
-                Action::Copy(text) => Some((item.subtitle, text)),
-                _ => None,
-            })
-            .collect()
+        copies_of(&DevTools.query(query))
     }
 
     fn copy_pair(pretty: &str, minified: &str) -> Vec<(String, String)> {

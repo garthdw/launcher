@@ -1,6 +1,6 @@
 ---
 title: Developer tools
-description: Encode and decode base64 and URLs, reformat JSON and hash text, in the panel.
+description: Encode and decode base64 and URLs, reformat JSON, hash text and make UUIDs, in the panel.
 page_type: concept
 weight: 45
 ---
@@ -81,5 +81,14 @@ ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad    SHA-256
 ```
 
 For one hash, type its name instead of `hash`: `md5`, `sha1` or `sha256`. The hash is of the text's UTF-8 bytes, from its first character to its last: spaces before or after the text aren't part of it.
+
+## UUIDs
+
+Type `uuid` to get two new UUIDs, written in lowercase with hyphens:
+
+- **UUID v4** is random.
+- **UUID v7** starts with the current time, so UUIDs made later sort after it.
+
+Each time the query changes, the panel makes new ones. ↵ copies the one shown.
 
 To turn the developer tools off, set `devtools = false` under `[plugins]` in the [settings file](../configuration.md).
