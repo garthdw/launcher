@@ -1,21 +1,23 @@
 ---
-title: External plugins
-description: Add your own plugins with a manifest and an executable that speaks JSON Lines.
+title: Plugin reference
+description: The manifest format, JSON Lines protocol, actions and process lifecycle for external plugins.
 page_type: reference
-weight: 80
+weight: 20
 ---
 
-# External plugins
+# Plugin reference
 
-An external plugin is a folder under `~/.config/launcher/plugins/` with a `plugin.toml` manifest and an executable in any language. Launcher sends requests as JSON Lines on stdin and reads answers as JSON Lines on stdout.
+## Where Launcher finds plugins
 
-External plugins run with your permissions and without a sandbox. Add a plugin only if you trust its code. Loading a manifest runs nothing: executables run only when you invoke a row or pause typing for a dynamic query.
+Launcher scans `~/.config/launcher/plugins/` (or `$LAUNCHER_CONFIG_DIR/plugins/` when you set `LAUNCHER_CONFIG_DIR`) at start and on ⌘R. Launcher loads each immediate subfolder holding a `plugin.toml` file as one plugin.
 
-Press ⌘R in the panel to rescan `~/.config/launcher/plugins/` and restart persistent plugins.
+- Setting a plugin's `name` to `false` under `[plugins]` in `config.toml` keeps it off.
+- A plugin whose `requires` lists a command missing from your login shell's `PATH` stays hidden.
+- A broken manifest reports its error in the settings alert without blocking other plugins.
 
 ## Manifest
 
-Each plugin folder holds a `plugin.toml` file. Run `Launcher plugin schema` to print its JSON schema for editor validation.
+Run `Launcher plugin schema` to print the JSON schema for `plugin.toml`.
 
 | Setting | Default | Description |
 |---------|---------|-------------|
@@ -42,7 +44,7 @@ A `[[command]]` row fuzzy-matches against what you type. Each sets either `fill`
 | `subtitle` | Optional row subtitle. |
 | `icon` | Optional icon name or table. |
 | `fill` | Text placed in the query field without running the plugin. |
-| `invoke` | Contribution sent to the plugin when you press Return. |
+| `invoke` | Contribution sent to the plugin when you press ↵. |
 | `busy` | Status text shown while `invoke` runs. Defaults to `Running…`. |
 | `timeout_ms` | Optional timeout override. |
 
@@ -57,7 +59,7 @@ A `[[prefix]]` matches queries starting with `prefix`. In `title`, `{arg}` becom
 | `title` | Row title. |
 | `subtitle` | Optional row subtitle. |
 | `icon` | Optional icon name or table. |
-| `dynamic` | When `true`, sends a debounced `query` with `{arg}` instead of invoking on Return. Defaults to `false`. |
+| `dynamic` | When `true`, sends a debounced `query` with `{arg}` instead of invoking on ↵. Defaults to `false`. |
 | `min_chars` | Minimum `{arg}` length for a dynamic query. Defaults to `0`. |
 | `busy` | Status text shown while a non-dynamic `invoke` runs. Defaults to `Running…`. |
 | `timeout_ms` | Optional timeout override. |
@@ -66,23 +68,41 @@ A `[[prefix]]` matches queries starting with `prefix`. In `title`, `{arg}` becom
 
 A `[[provider]]` receives a debounced `query` once you type at least `min_chars` characters (default `2`).
 
+| Setting | Description |
+|---------|-------------|
+| `id` | Unique provider identifier. |
+| `min_chars` | Minimum query length before sending a `query`. Defaults to `2`. |
+| `timeout_ms` | Optional timeout override. |
+
 ## Protocol
 
-Launcher sends one JSON object per line on stdin:
+Launcher and the plugin exchange one JSON object per line over stdin and stdout.
+
+### Requests
+
+Launcher sends one request per line on stdin:
 
 ```json
-{"v":1,"id":1,"method":"query","contribution":"pr","query":"fix","context":{"platform":"macos"}}
-{"v":1,"id":2,"method":"invoke","contribution":"run","arg":"now","context":{"platform":"macos"}}
+{"v":1,"id":1,"method":"query","contribution":"repos","query":"launcher","context":{"platform":"macos"}}
+{"v":1,"id":2,"method":"invoke","contribution":"run","arg":"now","data":{"key":"value"},"context":{"platform":"macos"}}
 {"v":1,"id":2,"method":"cancel"}
 ```
 
-A plugin answers with one JSON object per line on stdout, repeating `id`. Launcher skips non-JSON lines on stdout and shows the last line of stderr if the process exits without answering.
+- `query`: asks a dynamic `[[prefix]]` or `[[provider]]` for items.
+- `invoke`: runs a `[[command]]`, a non-dynamic `[[prefix]]` or an item whose action is `{"invoke": "..."}`. Includes `arg` for prefixes and `data` when the item provided it.
+- `cancel`: sent to a `persistent` plugin when the user types again, hides the panel or the request times out.
+
+### Answers
+
+A plugin writes one JSON object per line on stdout, repeating `id`:
 
 ```json
 {"id":1,"items":[{"title":"Result","subtitle":"Details","icon":"search","relevance":90,"action":{"copy":"value"}}]}
 {"id":2,"action":{"copy":"copied text"}}
 {"id":2,"error":"Something went wrong"}
 ```
+
+Launcher skips non-JSON lines on stdout and shows the last line of stderr if the process exits without answering.
 
 ### Items
 
@@ -92,7 +112,7 @@ A plugin answers with one JSON object per line on stdout, repeating `id`. Launch
 | `subtitle` | `""` | Row subtitle. |
 | `icon` | `"plugin"` | `"calculator"`, `"token"`, `"clock"`, `"search"`, `"warning"`, `"code"`, `"plugin"`, `{"file":"/path"}` or `{"colour":"#ff8800"}`. |
 | `relevance` | `80` | Score from `0` to `100`. |
-| `action` | `"nothing"` | Primary action on Return. |
+| `action` | `"nothing"` | Primary action on ↵. |
 | `actions` | `[]` | Extra actions shown in the ⌘K menu. |
 | `detail` | `[]` | Detail sections: `{"title":"…","format":"mono"\|"markdown","text":"…"}`. |
 | `data` | `null` | Arbitrary JSON echoed back when `action` is `{"invoke":"…"}`. |
@@ -104,5 +124,11 @@ A plugin answers with one JSON object per line on stdout, repeating `id`. Launch
 - `{"reveal": "/path"}`: shows a file in Finder.
 - `{"open_url": "https://…"}`: opens a web address.
 - `{"fill": "text"}`: sets the query field and keeps the panel open.
-- `{"invoke": "contribution"}`: invokes the plugin on Return.
+- `{"invoke": "contribution"}`: invokes the plugin on ↵.
 - `"nothing"`: draws the row muted, or closes the panel when returned by `invoke`.
+
+## Processes
+
+- Launcher resolves your login shell's `PATH` once in the background and passes it to plugin processes, with the plugin folder as the working directory.
+- `oneshot` starts the executable for each request, writes one JSON line, closes stdin and kills the process on cancel or timeout.
+- `persistent` starts the executable on first use and sends one JSON line per request without closing stdin. It sends `cancel` when a newer request replaces an older one, and restarts on ⌘R or after a crash.

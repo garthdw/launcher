@@ -29,4 +29,4 @@ A plugin that's off takes no memory and does no work in the background.
 
 [Window management](../window-management.md) isn't a plugin: it answers hotkeys, not queries.
 
-To add your own plugin in any language without rebuilding Launcher, see [External plugins](external.md). To build a native plugin into Launcher, see [Add a plugin](../contributing/adding-a-plugin.md).
+To add your own plugin in any language without rebuilding Launcher, see [External plugins](external/_index.md). To build a native plugin into Launcher, see [Add a plugin](../contributing/adding-a-plugin.md).
