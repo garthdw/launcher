@@ -67,6 +67,6 @@ Paste a JSON object or array to get two rows: the JSON pretty-printed, with two 
 {"b":[1,2.50,1e3],"a":{}}
 ```
 
-The pretty-printed row fits its JSON on one line; → shows it with its line breaks. Launcher changes only the whitespace, so keys keep their order and numbers keep their digits, such as `2.50` and `1e3`. JSON that's already in one of the forms shows only the other.
+The pretty-printed row says what the JSON holds, such as `Object · 2 keys`, and → shows the JSON with its line breaks. Launcher changes only the whitespace, so keys keep their order and numbers keep their digits, such as `2.50` and `1e3`. JSON that's already in one of the forms shows only the other.
 
 To turn the developer tools off, set `devtools = false` under `[plugins]` in the [settings file](../configuration.md).

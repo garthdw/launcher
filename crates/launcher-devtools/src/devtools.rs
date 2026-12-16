@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use base64::Engine;
 use base64::engine::general_purpose::{
     STANDARD, STANDARD_PAD_INDIFFERENT, URL_SAFE_PAD_INDIFFERENT,
@@ -40,10 +42,12 @@ fn answers(query: &str) -> Vec<Answer> {
     if let Some(text) = argument(query, "encode") {
         ENCODINGS
             .iter()
-            .map(|encoding| Answer {
-                text: (encoding.encode)(text),
-                what: format!("{} encoded", encoding.name),
-                relevance: 100,
+            .map(|encoding| {
+                Answer::new(
+                    (encoding.encode)(text),
+                    format!("{} encoded", encoding.name),
+                    100,
+                )
             })
             .filter(|answer| answer.text != text)
             .collect()
@@ -64,6 +68,8 @@ fn answers(query: &str) -> Vec<Answer> {
 
 /// Text a tool made from the query, which ↵ copies.
 struct Answer {
+    /// What the row shows: the text, or a summary of text too long for one line.
+    title: String,
     text: String,
     /// What the tool did, such as "Base64 decoded".
     what: String,
@@ -71,9 +77,19 @@ struct Answer {
 }
 
 impl Answer {
+    /// An answer whose row shows its text.
+    fn new(text: String, what: String, relevance: u8) -> Self {
+        Self {
+            title: text.clone(),
+            text,
+            what,
+            relevance,
+        }
+    }
+
     fn item(&self) -> Item {
         Item {
-            title: self.text.clone(),
+            title: self.title.clone(),
             subtitle: self.what.clone(),
             icon: Icon::Code,
             action: Action::Copy(self.text.clone()),
@@ -124,11 +140,8 @@ impl Encoding {
     /// What `encoded` holds, when it's text other than `encoded` itself.
     fn decoded(&self, encoded: &str, relevance: u8) -> Option<Answer> {
         let text = (self.decode)(encoded)?;
-        (text != encoded && is_text(&text)).then(|| Answer {
-            text,
-            what: format!("{} decoded", self.name),
-            relevance,
-        })
+        (text != encoded && is_text(&text))
+            .then(|| Answer::new(text, format!("{} decoded", self.name), relevance))
     }
 }
 
@@ -185,24 +198,34 @@ fn unmistakable_url(query: &str) -> bool {
 }
 
 /// A pasted JSON object or array, pretty-printed and minified, leaving out the form it's
-/// already in.
+/// already in. The pretty-printed row says what the JSON holds, as its lines don't fit one.
 fn json(query: &str) -> Vec<Answer> {
     // Scalars, such as `12`, are for the calculator.
-    if !query.starts_with(['{', '[']) || serde_json::from_str::<IgnoredAny>(query).is_err() {
+    let summary = match query.chars().next() {
+        Some('{') => serde_json::from_str::<HashMap<String, IgnoredAny>>(query)
+            .map(|object| count(object.len(), "Object", "key")),
+        Some('[') => serde_json::from_str::<Vec<IgnoredAny>>(query)
+            .map(|array| count(array.len(), "Array", "item")),
+        _ => return Vec::new(),
+    };
+    let Ok(summary) = summary else {
         return Vec::new();
-    }
-    [
-        (reformat(query, true), "JSON pretty-printed"),
-        (reformat(query, false), "JSON minified"),
-    ]
-    .into_iter()
-    .filter(|(text, _)| text != query)
-    .map(|(text, what)| Answer {
-        text,
-        what: what.into(),
-        relevance: 100,
-    })
-    .collect()
+    };
+    let pretty = Answer {
+        title: summary,
+        ..Answer::new(reformat(query, true), "JSON pretty-printed".into(), 100)
+    };
+    let minified = Answer::new(reformat(query, false), "JSON minified".into(), 100);
+    [pretty, minified]
+        .into_iter()
+        .filter(|answer| answer.text != query)
+        .collect()
+}
+
+/// Such as "Object · 2 keys" or "Array · 1 item".
+fn count(entries: usize, kind: &str, entry: &str) -> String {
+    let plural = if entries == 1 { "" } else { "s" };
+    format!("{kind} · {entries} {entry}{plural}")
 }
 
 /// Valid `json` with its whitespace replaced: two spaces of indent when `pretty`, none
@@ -475,42 +498,69 @@ mod tests {
         }
     }
 
+    /// The subtitle of each row for `query`, and the text it copies.
+    fn copies(query: &str) -> Vec<(String, String)> {
+        DevTools
+            .query(query)
+            .into_iter()
+            .filter_map(|item| match item.action {
+                Action::Copy(text) => Some((item.subtitle, text)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn copy_pair(pretty: &str, minified: &str) -> Vec<(String, String)> {
+        vec![
+            ("JSON pretty-printed".into(), pretty.into()),
+            ("JSON minified".into(), minified.into()),
+        ]
+    }
+
     #[test]
     fn pasted_json_shows_pretty_printed_and_minified() {
         let pretty = "{\n  \"b\": [1, 2.50, 1e3],\n  \"a\": {}\n}";
         assert_eq!(
-            rows(r#"{"b":[1,2.50,1e3],  "a":{ }}"#),
-            row_pair(
-                (
-                    "{\n  \"b\": [\n    1,\n    2.50,\n    1e3\n  ],\n  \"a\": {}\n}",
-                    "JSON pretty-printed"
-                ),
-                (r#"{"b":[1,2.50,1e3],"a":{}}"#, "JSON minified"),
-                100
+            copies(r#"{"b":[1,2.50,1e3],  "a":{ }}"#),
+            copy_pair(
+                "{\n  \"b\": [\n    1,\n    2.50,\n    1e3\n  ],\n  \"a\": {}\n}",
+                r#"{"b":[1,2.50,1e3],"a":{}}"#
             ),
             "numbers keep their text, keys their order, and empty containers stay together"
         );
         assert_eq!(
-            rows(pretty).last(),
+            copies(pretty).last(),
             Some(&(
-                r#"{"b":[1,2.50,1e3],"a":{}}"#.into(),
                 "JSON minified".into(),
-                100
+                r#"{"b":[1,2.50,1e3],"a":{}}"#.into()
             ))
+        );
+    }
+
+    #[test]
+    fn the_pretty_printed_row_summarises_the_json() {
+        assert_eq!(
+            rows(r#"{"b":[1,2.50,1e3],  "a":{ }}"#),
+            row_pair(
+                ("Object · 2 keys", "JSON pretty-printed"),
+                (r#"{"b":[1,2.50,1e3],"a":{}}"#, "JSON minified"),
+                100
+            ),
+            "the minified row shows the JSON itself, which fits one line"
+        );
+        assert_eq!(
+            rows(r#"[ {"a": 1} ]"#).first(),
+            Some(&("Array · 1 item".into(), "JSON pretty-printed".into(), 100))
         );
     }
 
     #[test]
     fn json_strings_keep_their_spaces_and_escapes() {
         assert_eq!(
-            rows(r#"[ "a , b", "say \"hi\" : \\" ]"#),
-            row_pair(
-                (
-                    "[\n  \"a , b\",\n  \"say \\\"hi\\\" : \\\\\"\n]",
-                    "JSON pretty-printed"
-                ),
-                (r#"["a , b","say \"hi\" : \\"]"#, "JSON minified"),
-                100
+            copies(r#"[ "a , b", "say \"hi\" : \\" ]"#),
+            copy_pair(
+                "[\n  \"a , b\",\n  \"say \\\"hi\\\" : \\\\\"\n]",
+                r#"["a , b","say \"hi\" : \\"]"#
             )
         );
     }
@@ -518,12 +568,15 @@ mod tests {
     #[test]
     fn json_already_in_a_form_shows_only_the_other() {
         assert_eq!(
-            rows("[1,2]"),
-            row("[\n  1,\n  2\n]", "JSON pretty-printed", 100)
+            copies("[1,2]"),
+            [("JSON pretty-printed".into(), "[\n  1,\n  2\n]".into())]
         );
         assert_eq!(
-            rows("[18446744073709551616]"),
-            row("[\n  18446744073709551616\n]", "JSON pretty-printed", 100),
+            copies("[18446744073709551616]"),
+            [(
+                "JSON pretty-printed".into(),
+                "[\n  18446744073709551616\n]".into()
+            )],
             "an integer past 2⁶⁴ keeps every digit"
         );
         assert_eq!(rows("[]"), [], "nothing to reformat");
