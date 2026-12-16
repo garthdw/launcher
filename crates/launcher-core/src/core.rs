@@ -58,6 +58,13 @@ pub enum Icon {
     Warning,
     /// Text in a developer's format, such as base64.
     Code,
+    /// A swatch of an sRGB colour, each channel and alpha from 0 to 255.
+    Colour {
+        red: u8,
+        green: u8,
+        blue: u8,
+        alpha: u8,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -107,13 +107,21 @@ impl From<launcher_core::Block> for Block {
 
 #[derive(uniffi::Enum)]
 pub enum Icon {
-    File { path: String },
+    File {
+        path: String,
+    },
     Calculator,
     Token,
     Clock,
     Search,
     Warning,
     Code,
+    Colour {
+        red: u8,
+        green: u8,
+        blue: u8,
+        alpha: u8,
+    },
 }
 
 impl From<launcher_core::Icon> for Icon {
@@ -128,6 +136,17 @@ impl From<launcher_core::Icon> for Icon {
             launcher_core::Icon::Search => Self::Search,
             launcher_core::Icon::Warning => Self::Warning,
             launcher_core::Icon::Code => Self::Code,
+            launcher_core::Icon::Colour {
+                red,
+                green,
+                blue,
+                alpha,
+            } => Self::Colour {
+                red,
+                green,
+                blue,
+                alpha,
+            },
         }
     }
 }

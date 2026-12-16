@@ -1077,7 +1077,8 @@ func showAlert(_ message: String, _ detail: String, buttons: [String] = []) -> N
 }
 
 extension Icon {
-    /// A file's own icon, or an SF Symbol for the kinds the core names, shown `side` points square.
+    /// A file's own icon, a colour's swatch, or an SF Symbol for the other kinds the core names,
+    /// shown `side` points square.
     @MainActor
     func image(side: CGFloat) -> NSImage {
         switch self {
@@ -1088,6 +1089,23 @@ extension Icon {
         case .search: symbol("magnifyingglass")
         case .warning: symbol("exclamationmark.triangle")
         case .code: symbol("chevron.left.forwardslash.chevron.right")
+        case let .colour(red, green, blue, alpha):
+            swatch(NSColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255,
+                           blue: CGFloat(blue) / 255, alpha: CGFloat(alpha) / 255), side: side)
+        }
+    }
+
+    /// A rounded square the size of a symbol, its border keeping white and clear colours in view.
+    /// Drawn when shown, so the border follows light and dark mode.
+    private func swatch(_ colour: NSColor, side: CGFloat) -> NSImage {
+        NSImage(size: NSSize(width: side, height: side), flipped: false) { bounds in
+            let square = NSBezierPath(roundedRect: bounds.insetBy(dx: 4.5, dy: 4.5), xRadius: 5, yRadius: 5)
+            colour.setFill()
+            square.fill()
+            NSColor.separatorColor.setStroke()
+            square.lineWidth = 1
+            square.stroke()
+            return true
         }
     }
 
