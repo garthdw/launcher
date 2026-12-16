@@ -113,6 +113,7 @@ pub enum Icon {
     Clock,
     Search,
     Warning,
+    Code,
 }
 
 impl From<launcher_core::Icon> for Icon {
@@ -126,6 +127,7 @@ impl From<launcher_core::Icon> for Icon {
             launcher_core::Icon::Clock => Self::Clock,
             launcher_core::Icon::Search => Self::Search,
             launcher_core::Icon::Warning => Self::Warning,
+            launcher_core::Icon::Code => Self::Code,
         }
     }
 }

@@ -1087,6 +1087,7 @@ extension Icon {
         case .clock: symbol("clock")
         case .search: symbol("magnifyingglass")
         case .warning: symbol("exclamationmark.triangle")
+        case .code: symbol("chevron.left.forwardslash.chevron.right")
         }
     }
 
