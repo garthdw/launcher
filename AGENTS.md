@@ -24,6 +24,8 @@ scripts/screenshots                          # bundle, then retake the README's 
 scripts/measure                              # bundle, then check memory and summon time against the budget over 6 launches
 footprint "$(pgrep -x Launcher)"             # memory, as Activity Monitor reports it
 cargo build --profile profiling              # release with full symbols, for samply or xctrace
+scripts/docs                                 # lint the docs with Vale, check links and diagrams, build the site
+scripts/docs serve                           # preview the docs site at http://localhost:1313
 ```
 
 `scripts/bundle` signs with the identity in `MAC_APP_SIGN`, or ad hoc without one, in which case macOS asks again for the Accessibility permission after every build, and may ask again for access to the keychain item holding the Kagi token. It writes the UniFFI bindings into `macos/Sources/launcher_ffiFFI` and `macos/Sources/Launcher/Generated` (both ignored), so run it before `swift build --package-path macos`.
@@ -74,3 +76,7 @@ Memory is the main constraint: prefer work done on demand over state kept reside
 ## Verifying changes
 
 A change is done when it works in the real app, not just when tests pass. Run it with `just run '<query>'`, check the `summon to focus` line it logs, then drive the panel with `scripts/press` (real key presses, including ⌥Space) and check the screen (`scripts/shot panel.png` saves the open panel) and clipboard. A PR with a visible change includes screenshots: see the `pr` skill (`.claude/skills/pr/SKILL.md`). The `drive-app` skill (`.claude/skills/drive-app/SKILL.md`) walks through it and the traps that look like app bugs. `scripts/press` needs the Accessibility permission for the terminal.
+
+## Docs
+
+`docs/` holds the user and contributor docs, which `docs-site/` (Hugo, Hextra theme) publishes to GitHub Pages from `main`. When a change makes a page wrong or incomplete, update the page in the same change. `docs/contributing/writing-docs.md` has the page types and style; `scripts/docs` must pass with no warnings.

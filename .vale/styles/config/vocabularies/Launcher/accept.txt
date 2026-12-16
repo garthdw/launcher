@@ -1,0 +1,16 @@
+[Ll]auncher
+[Kk]agi
+[Cc]ron
+[Cc]rontab
+[Ff]recency
+Rust
+Swift
+AppKit
+UniFFI
+Xcode
+Markdown
+JSON Web Tokens?
+TOML
+Taplo
+AWS
+System Settings

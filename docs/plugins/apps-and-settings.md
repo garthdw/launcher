@@ -1,0 +1,51 @@
+---
+title: Apps and System Settings
+description: How Launcher finds apps and the panes and settings of System Settings, and how it ranks them.
+page_type: concept
+weight: 20
+---
+
+# Apps and System Settings
+
+Type part of an app's name and press ↵ to open it. The same goes for the panes of System Settings, and many of the settings in them.
+
+## Apps
+
+Launcher finds apps in these folders, and in the folders one level inside them:
+
+- `/Applications`
+- `/System/Applications`
+- `/System/Applications/Utilities`
+- `~/Applications`
+
+Apps show under the names Finder gives them, in your Mac's language. When you install or remove an app, the list catches up within a few seconds.
+
+### Matching
+
+The letters you type must appear in the app's name in order, but not next to each other: `vsc` finds Visual Studio Code. Letters at the start of a word, and letters next to each other, count for more. Case doesn't matter.
+
+The panel lists up to 8 apps.
+
+### Apps you open often
+
+Launcher counts how often you open each app from the panel, and when you last did. Between apps that match a query about as well, the one you open more, and more recently, comes first. An app you opened in the last hour gets the biggest lift.
+
+Opening an app never lifts it above a better answer from another plugin, such as the calculator's.
+
+Launcher keeps the counts in `~/.config/launcher/frecency`. To start the counts again, delete the file.
+
+## System Settings
+
+Type the name of a pane, such as `displays` or `disp`, to open it. Type the words of a setting, such as `night shift`, to open its pane at that setting.
+
+![Searching bluetooth lists System Settings panes and an app](../screenshots/search.png)
+
+- A setting matches when each word you type starts a word in its name, or is one of the words macOS lists for it in search. Settings need a word of at least 3 letters.
+- Panes come before settings. Settings in Accessibility come last, as they often repeat a setting found elsewhere.
+- The panel lists up to 5 panes and settings.
+
+Launcher reads the panes and their settings from macOS once, at launch. They match what System Settings' own search finds, in your Mac's language.
+
+## Turn them off
+
+To turn either off, set `apps = false` or `system_settings = false` under `[plugins]` in the [settings file](../configuration.md).

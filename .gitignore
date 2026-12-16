@@ -1,4 +1,7 @@
 /target
+/docs-site/.hugo_build.lock
+/docs-site/public
+/docs-site/resources
 # Written by `scripts/bundle` from the Rust library.
 /macos/.build
 /macos/Sources/launcher_ffiFFI
