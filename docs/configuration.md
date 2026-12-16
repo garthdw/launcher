@@ -61,7 +61,7 @@ Each plugin is on unless set to `false`.
 | `calculator` | [Calculator](plugins/calculator/_index.md): arithmetic, units, currencies and dates |
 | `jwt` | [JSON Web Tokens](plugins/jwt.md) |
 | `cron` | [Cron schedules](plugins/cron.md) |
-| `devtools` | [Developer tools](plugins/devtools.md): base64, URL encoding and JSON |
+| `devtools` | [Developer tools](plugins/devtools.md): base64, URL encoding, JSON and hashes |
 | `apps` | [Apps](plugins/apps-and-settings.md#apps) |
 | `system_settings` | [System Settings](plugins/apps-and-settings.md#system-settings) panes and settings |
 | `kagi` | [Kagi web search](plugins/kagi.md) |

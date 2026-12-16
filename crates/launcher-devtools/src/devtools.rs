@@ -7,6 +7,7 @@ use base64::engine::general_purpose::{
 use launcher_core::{Action, Icon, Item, Plugin, Section};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use serde::de::IgnoredAny;
+use sha2::Digest;
 
 pub const NAME: &str = "Developer tools";
 
@@ -36,9 +37,19 @@ impl Plugin for DevTools {
     }
 }
 
-/// `encode <text>` shows the text in each encoding, and `decode <text>` what it decodes to in
-/// each it can be. Pasted text, with neither, decodes only where it can't be anything else.
+/// `encode <text>` shows the text in each encoding, `decode <text>` what it decodes to in each
+/// it can be, and `hash <text>` each hash of it, or one hash's keyword, such as `md5 <text>`, that
+/// hash. Pasted text, with no keyword, decodes only where it can't be anything else.
 fn answers(query: &str) -> Vec<Answer> {
+    if let Some(text) = argument(query, "hash") {
+        return HASHES.iter().map(|hash| hash.answer(text)).collect();
+    }
+    if let Some(answer) = HASHES
+        .iter()
+        .find_map(|hash| Some(hash.answer(argument(query, hash.keyword)?)))
+    {
+        return vec![answer];
+    }
     if let Some(text) = argument(query, "encode") {
         ENCODINGS
             .iter()
@@ -195,6 +206,45 @@ fn unmistakable_url(query: &str) -> bool {
         matches!(window, [b'%', high, low] if high.is_ascii_hexdigit() && low.is_ascii_hexdigit())
     });
     escapes && !query.contains(char::is_whitespace)
+}
+
+/// A digest of text's UTF-8 bytes, such as SHA-256.
+struct Hash {
+    name: &'static str,
+    keyword: &'static str,
+    /// The digest in lowercase hex.
+    digest: fn(&str) -> String,
+}
+
+const HASHES: [Hash; 3] = [
+    Hash {
+        name: "MD5",
+        keyword: "md5",
+        digest: hex_digest::<md5::Md5>,
+    },
+    Hash {
+        name: "SHA-1",
+        keyword: "sha1",
+        digest: hex_digest::<sha1::Sha1>,
+    },
+    Hash {
+        name: "SHA-256",
+        keyword: "sha256",
+        digest: hex_digest::<sha2::Sha256>,
+    },
+];
+
+impl Hash {
+    fn answer(&self, text: &str) -> Answer {
+        Answer::new((self.digest)(text), self.name.into(), 100)
+    }
+}
+
+fn hex_digest<D: Digest>(text: &str) -> String {
+    D::digest(text)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// A pasted JSON object or array, pretty-printed and minified, leaving out the form it's
@@ -377,6 +427,52 @@ mod tests {
             "encodex hello",
             "base64 hello",
         ] {
+            assert_eq!(rows(query), [], "{query}");
+        }
+    }
+
+    #[test]
+    fn hash_shows_each_hash() {
+        assert_eq!(
+            copies("hash abc"),
+            [
+                ("MD5".into(), "900150983cd24fb0d6963f7d28e17f72".into()),
+                (
+                    "SHA-1".into(),
+                    "a9993e364706816aba3e25717850c26c9cd0d89d".into()
+                ),
+                (
+                    "SHA-256".into(),
+                    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into()
+                ),
+            ]
+        );
+        assert_eq!(
+            copies("Hash  hello world").first(),
+            Some(&("MD5".into(), "5eb63bbbe01eeed093cb22bb8f5acdc3".into())),
+            "the text from its first character"
+        );
+    }
+
+    #[test]
+    fn a_hash_keyword_shows_that_hash() {
+        assert_eq!(
+            rows("md5 abc"),
+            row("900150983cd24fb0d6963f7d28e17f72", "MD5", 100)
+        );
+        assert_eq!(
+            rows("SHA1 abc"),
+            row("a9993e364706816aba3e25717850c26c9cd0d89d", "SHA-1", 100)
+        );
+        assert_eq!(
+            rows("sha256 abc"),
+            row(
+                "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                "SHA-256",
+                100
+            )
+        );
+        for query in ["hash", "md5", "sha256 ", "sha-256 abc", "hashes abc"] {
             assert_eq!(rows(query), [], "{query}");
         }
     }

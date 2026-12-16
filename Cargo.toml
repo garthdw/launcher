@@ -26,6 +26,7 @@ base64 = "0.23.1"
 croner = { version = "5.0.2", default-features = false, features = ["std", "jiff"] }
 jiff = "1.1.1"
 libc = "0.2.191"
+md-5 = { version = "0.11.0", default-features = false }
 notify = "9.0.0"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFError", "CFString", "CFURL"] }
 objc2-security = { version = "0.3.2", default-features = false, features = ["SecBase", "SecItem"] }
@@ -35,6 +36,8 @@ pulldown-cmark = { version = "0.13.6", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 # `preserve_order`, so a decoded JWT shows its claims in the token's order.
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
+sha1 = { version = "0.11.0", default-features = false }
+sha2 = { version = "0.11.3", default-features = false }
 tempfile = "3.27.0"
 # Reading only: `display` would add the writer.
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }

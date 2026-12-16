@@ -55,6 +55,8 @@ fn type_script(plugins: &mut Plugins) {
         "cron(0 10 * * ? *)",
         "encode hello world",
         "decode a%20b&c",
+        "hash hello world",
+        "sha256 hello world",
         "visual studio code",
     ] {
         for (end, _) in text.char_indices().skip(1).chain([(text.len(), ' ')]) {

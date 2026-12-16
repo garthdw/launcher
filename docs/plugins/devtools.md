@@ -1,6 +1,6 @@
 ---
 title: Developer tools
-description: Encode and decode base64 and URLs, and reformat JSON, in the panel.
+description: Encode and decode base64 and URLs, reformat JSON and hash text, in the panel.
 page_type: concept
 weight: 45
 ---
@@ -68,5 +68,18 @@ Paste a JSON object or array to get two rows: the JSON pretty-printed, with two 
 ```
 
 The pretty-printed row says what the JSON holds, such as `Object · 2 keys`, and → shows the JSON with its line breaks. Launcher changes only the whitespace, so keys keep their order and numbers keep their digits, such as `2.50` and `1e3`. JSON that's already in one of the forms shows only the other.
+
+## Hashes
+
+Type `hash` and the text, to see its MD5, SHA-1 and SHA-256 hashes in lowercase hex:
+
+```text
+hash abc
+900150983cd24fb0d6963f7d28e17f72                                    MD5
+a9993e364706816aba3e25717850c26c9cd0d89d                            SHA-1
+ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad    SHA-256
+```
+
+For one hash, type its name instead of `hash`: `md5`, `sha1` or `sha256`. The hash is of the text's UTF-8 bytes, from its first character to its last: spaces before or after the text aren't part of it.
 
 To turn the developer tools off, set `devtools = false` under `[plugins]` in the [settings file](../configuration.md).
