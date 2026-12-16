@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import PanelLayout
+import QuartzCore
 import ServiceManagement
 
 let started = CFAbsoluteTimeGetCurrent()
@@ -40,6 +41,75 @@ final class Panel: NSPanel {
         }
         guard let action else { return super.performKeyEquivalent(with: event) }
         return NSApp.sendAction(action, to: nil, from: self)
+    }
+}
+
+/// A thin hairline whose highlight glides side to side while a plugin is loading.
+final class LoadingBar: NSView {
+    private let glow = CAGradientLayer()
+    var isLoading = false {
+        didSet {
+            guard isLoading != oldValue else { return }
+            isHidden = !isLoading
+            if isLoading {
+                startAnimating()
+            } else {
+                glow.removeAllAnimations()
+            }
+        }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        isHidden = true
+        layer?.masksToBounds = true
+        glow.startPoint = CGPoint(x: 0, y: 0.5)
+        glow.endPoint = CGPoint(x: 1, y: 0.5)
+        glow.locations = [0, 0.5, 1]
+        layer?.addSublayer(glow)
+        updateColours()
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        let glowWidth = bounds.width * 0.45
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        glow.frame = CGRect(x: 0, y: 0, width: glowWidth, height: bounds.height)
+        CATransaction.commit()
+        if isLoading { startAnimating() }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateColours()
+    }
+
+    private func updateColours() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let accent = NSColor.controlAccentColor
+            let edge = accent.withAlphaComponent(0).cgColor
+            let centre = accent.withAlphaComponent(0.9).cgColor
+            glow.colors = [edge, centre, edge]
+        }
+    }
+
+    private func startAnimating() {
+        guard bounds.width > 0 else { return }
+        glow.removeAllAnimations()
+        let half = glow.bounds.width / 2
+        let slide = CABasicAnimation(keyPath: "position.x")
+        slide.fromValue = half * 0.25
+        slide.toValue = bounds.width - half * 0.25
+        slide.duration = 0.9
+        slide.autoreverses = true
+        slide.repeatCount = .infinity
+        slide.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        glow.add(slide, forKey: "phase")
     }
 }
 
@@ -481,6 +551,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     )
     let content = NSVisualEffectView()
     let field = NSTextField()
+    let loadingBar = LoadingBar()
     /// The scrolled content of `results`.
     let list = FlippedView()
     lazy var results = scrollView(holding: list)
@@ -555,6 +626,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         results.autoresizingMask = [.width]
         content.addSubview(field)
         content.addSubview(results)
+        content.addSubview(loadingBar)
         resize()
     }
 
@@ -728,6 +800,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     }
 
     func hide() {
+        loadingBar.isLoading = false
         closeDetail()
         panel.orderOut(nil)
         launcher.hidden()
@@ -802,6 +875,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     func refresh() {
         resultsStale = false
         let shown = launcher.query(query: field.stringValue)
+        loadingBar.isLoading = shown.loading && detail == nil
         let groups = shown.groups
         items = groups.flatMap(\.items)
         rows = []
@@ -883,6 +957,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         field.frame = NSRect(x: 18, y: height - Metrics.headerHeight + 16, width: Metrics.width - 36, height: 26)
         field.isHidden = detail != nil
         results.isHidden = detail != nil
+        loadingBar.frame = NSRect(x: 0, y: height - Metrics.headerHeight, width: Metrics.width, height: 2)
+        if detail != nil { loadingBar.isLoading = false }
         detail?.frame = NSRect(x: 0, y: 0, width: Metrics.width, height: height)
     }
 

@@ -35,6 +35,8 @@ pub struct Results {
     pub groups: Vec<Group>,
     /// Counted across the groups' items.
     pub picked: u32,
+    /// True while any plugin has background work in flight for this query.
+    pub loading: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -497,6 +499,7 @@ impl Launcher {
             return Results::default();
         };
         let (groups, picked) = launcher.query(&query);
+        let loading = launcher.plugins().loading();
         let query: Arc<str> = query.into();
         Results {
             groups: groups
@@ -504,6 +507,7 @@ impl Launcher {
                 .map(|group| Group::new(group, &query))
                 .collect(),
             picked: to_u32(picked),
+            loading,
         }
     }
 

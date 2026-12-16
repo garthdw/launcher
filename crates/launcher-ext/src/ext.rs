@@ -167,6 +167,10 @@ pub struct ExternalPlugin {
     /// and `invoke` lookups.
     last_rows: Vec<ShownRow>,
     last_query: String,
+    /// Last answered dynamic rows for a contribution, filtered in place while a refined query loads.
+    last_answered: Option<(String, Vec<Row>)>,
+    /// True while a dynamic prefix query is debouncing or waiting for its answer.
+    pending_prefix: bool,
 }
 
 #[derive(Clone)]
@@ -258,6 +262,8 @@ impl ExternalPlugin {
             runner: Arc::new(PersistentRunner::default()),
             last_rows: Vec::new(),
             last_query: String::new(),
+            last_answered: None,
+            pending_prefix: false,
         }
     }
 
@@ -400,11 +406,15 @@ impl Plugin for ExternalPlugin {
 
         if query.is_empty() {
             self.want_query(None);
+            self.last_answered = None;
+            self.pending_prefix = false;
             return Vec::new();
         }
 
         if !self.available() {
             self.want_query(None);
+            self.last_answered = None;
+            self.pending_prefix = false;
             return Vec::new();
         }
 
@@ -431,6 +441,7 @@ impl Plugin for ExternalPlugin {
 
         let mut rows: Vec<ShownRow> = Vec::new();
         let mut dynamic_job: Option<QueryJob> = None;
+        let mut is_dynamic_prefix = false;
 
         // 1. Prefix contributions.
         for prefix in &self.manifest.prefixes {
@@ -442,13 +453,14 @@ impl Plugin for ExternalPlugin {
                     .map_or(Icon::Plugin, |icon| icon.to_core());
                 if prefix.dynamic {
                     if arg.chars().count() >= prefix.min_chars {
+                        is_dynamic_prefix = true;
                         dynamic_job = Some(QueryJob {
                             key: QueryKey {
                                 contribution: prefix.id.clone(),
                                 query: arg.to_owned(),
                             },
                             timeout: self.manifest.timeout(prefix.timeout_ms),
-                            default_icon: icon.clone(),
+                            default_icon: icon,
                         });
                     } else {
                         let title = prefix.title.replace("{arg}", arg);
@@ -565,25 +577,20 @@ impl Plugin for ExternalPlugin {
 
         // 4. Schedule or read dynamic query results.
         let timeout = self.manifest.timeout(None);
+        let job_key = dynamic_job.as_ref().map(|job| job.key.clone());
+        if job_key.is_none() {
+            self.last_answered = None;
+        }
+        self.pending_prefix = false;
         match self.want_query(dynamic_job) {
             Some(QueryProgressSnapshot::Answered(dynamic_rows)) => {
-                for row in dynamic_rows {
-                    let invoke = row.invoke_contribution.map(|contribution| InvokeTarget {
-                        contribution,
-                        arg: None,
-                        data: row.data,
-                        busy: "Running…".into(),
-                        timeout,
-                    });
-                    rows.push(ShownRow {
-                        item: row.item,
-                        detail: row.detail,
-                        actions: row.actions,
-                        invoke,
-                    });
+                if let Some(key) = job_key {
+                    self.last_answered = Some((key.contribution, dynamic_rows.clone()));
                 }
+                push_dynamic_rows(&mut rows, dynamic_rows, timeout);
             }
             Some(QueryProgressSnapshot::Failed(message)) => {
+                self.last_answered = None;
                 rows.push(ShownRow {
                     item: Item::notice(&message, "", Icon::Warning, 40),
                     detail: Vec::new(),
@@ -591,7 +598,24 @@ impl Plugin for ExternalPlugin {
                     invoke: None,
                 });
             }
-            Some(QueryProgressSnapshot::Pending) | None => {}
+            Some(QueryProgressSnapshot::Pending) | None => {
+                self.pending_prefix = is_dynamic_prefix;
+                if let (Some(key), Some((cached_contribution, cached_rows))) =
+                    (job_key, &self.last_answered)
+                    && *cached_contribution == key.contribution
+                {
+                    let mut matcher = Matcher::new(&key.query);
+                    let matching: Vec<Row> = cached_rows
+                        .iter()
+                        .filter(|row| {
+                            matcher.score(&row.item.title).is_some()
+                                || matcher.score(&row.item.subtitle).is_some()
+                        })
+                        .cloned()
+                        .collect();
+                    push_dynamic_rows(&mut rows, matching, timeout);
+                }
+            }
         }
 
         let items = rows.iter().map(|row| row.item.clone()).collect();
@@ -745,7 +769,36 @@ impl Plugin for ExternalPlugin {
     }
 
     fn hidden(&mut self) {
+        self.last_answered = None;
+        self.pending_prefix = false;
         self.cancel_in_flight();
+    }
+
+    fn loading(&self) -> bool {
+        if self.pending_prefix {
+            return true;
+        }
+        let state = lock(&self.shared.state);
+        matches!(state.queried, Some((_, QueryProgress::Pending)))
+            || matches!(state.invoke_status, InvokeStatus::Busy { .. })
+    }
+}
+
+fn push_dynamic_rows(rows: &mut Vec<ShownRow>, dynamic_rows: Vec<Row>, timeout: Duration) {
+    for row in dynamic_rows {
+        let invoke = row.invoke_contribution.map(|contribution| InvokeTarget {
+            contribution,
+            arg: None,
+            data: row.data,
+            busy: "Running…".into(),
+            timeout,
+        });
+        rows.push(ShownRow {
+            item: row.item,
+            detail: row.detail,
+            actions: row.actions,
+            invoke,
+        });
     }
 }
 
@@ -972,15 +1025,27 @@ esac
             script,
         )?;
 
-        // Dynamic prefix query.
+        // Dynamic prefix query reports loading while debouncing/in-flight, keeping results empty.
         assert!(plugin.query("e hi").is_empty());
+        assert!(plugin.loading());
         rx.recv_timeout(Duration::from_secs(2))?;
         let items = plugin.query("e hi");
+        assert!(!plugin.loading());
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].title, "Result item");
         assert_eq!(items[0].action, Action::Copy("copied!".into()));
         assert!(items[0].has_detail);
         assert_eq!(plugin.detail("e hi", &items[0]).len(), 1);
+
+        // Refining the query keeps matching rows visible while the new request loads,
+        // and drops rows that no longer match.
+        let kept = plugin.query("e res");
+        assert!(plugin.loading());
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].title, "Result item");
+        assert!(plugin.query("e zzz").is_empty());
+        assert!(plugin.loading());
+        rx.recv_timeout(Duration::from_secs(2))?;
 
         // Non-dynamic prefix invoke.
         let run_items = plugin.query("r now");

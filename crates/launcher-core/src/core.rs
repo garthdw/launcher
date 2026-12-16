@@ -502,6 +502,11 @@ pub trait Plugin {
 
     /// The panel hid, so work for the query it showed would go unseen.
     fn hidden(&mut self) {}
+
+    /// True while the plugin has background work in flight for the current query.
+    fn loading(&self) -> bool {
+        false
+    }
 }
 
 /// Which plugin produced an item. Only `Plugins::query` makes one, so it always names a plugin.
@@ -675,6 +680,16 @@ impl Plugins {
             }
         }
         None
+    }
+
+    /// True while any plugin has background work in flight for the current query.
+    pub fn loading(&mut self) -> bool {
+        for place in 0..self.0.len() {
+            if self.ask(place, |plugin| plugin.loading()) == Some(true) {
+                return true;
+            }
+        }
+        false
     }
 
     /// The shell ran `action` from an item `plugin` produced; only that plugin hears of it.
