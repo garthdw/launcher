@@ -58,6 +58,8 @@ pub enum Icon {
     Warning,
     /// Text in a developer's format, such as base64.
     Code,
+    /// An external plugin without a more specific icon.
+    Plugin,
     /// A swatch of an sRGB colour, each channel and alpha from 0 to 255.
     Colour {
         red: u8,
@@ -203,6 +205,10 @@ pub enum Action {
     Reveal(PathBuf),
     /// Opened in the browser, or in the app the address's scheme belongs to.
     OpenUrl(String),
+    /// Puts text in the query field and keeps the panel open.
+    Fill(String),
+    /// Runs the producing plugin asynchronously on Enter; the panel stays open until it finishes.
+    Invoke,
     /// The item only says something, such as that work is under way; the shell draws it muted.
     Nothing,
 }
@@ -465,7 +471,7 @@ pub type ResultsChanged = Arc<dyn Fn() + Send + Sync>;
 
 pub trait Plugin {
     /// Heads the plugin's results.
-    fn name(&self) -> &'static str;
+    fn name(&self) -> &str;
 
     /// Runs on the UI thread for every keystroke, so it must stay well under a frame. The query
     /// is trimmed, and empty once cleared.
@@ -482,6 +488,15 @@ pub trait Plugin {
         Vec::new()
     }
 
+    /// The user chose an `Action::Invoke` item that this plugin returned for `query`. Must return
+    /// immediately without blocking the UI thread; call `ResultsChanged` when done.
+    fn invoke(&mut self, _query: &str, _item: &Item) {}
+
+    /// An action produced by a finished `invoke`, ready for the shell to run once.
+    fn take_action(&mut self) -> Option<Action> {
+        None
+    }
+
     /// The shell ran `action` from one of this plugin's items, or from one's menu.
     fn ran(&mut self, _action: &Action) {}
 
@@ -496,7 +511,7 @@ pub struct PluginId(usize);
 /// One plugin's items for a query, in the plugin's order.
 pub struct Group {
     pub plugin: PluginId,
-    pub name: &'static str,
+    pub name: String,
     pub items: Vec<Item>,
 }
 
@@ -511,7 +526,7 @@ enum Slot {
     Off,
     On(Box<dyn Plugin + Send>),
     /// Turned off by a panic, until started again; it says so in place of its results.
-    Crashed(&'static str),
+    Crashed(String),
 }
 
 impl Plugins {
@@ -529,11 +544,28 @@ impl Plugins {
     pub fn start(
         &mut self,
         place: usize,
-        name: &'static str,
+        name: &str,
         start: impl FnOnce() -> Box<dyn Plugin + Send>,
     ) {
-        let started = catch_plugin_panic(name, start).map_or(Slot::Crashed(name), Slot::On);
+        let started =
+            catch_plugin_panic(name, start).map_or_else(|| Slot::Crashed(name.into()), Slot::On);
         self.put(place, started);
+    }
+
+    /// Appends a plugin made by `start`, named `name`, after the existing places.
+    pub fn push_start(&mut self, name: &str, start: impl FnOnce() -> Box<dyn Plugin + Send>) {
+        let started =
+            catch_plugin_panic(name, start).map_or_else(|| Slot::Crashed(name.into()), Slot::On);
+        self.0.push(started);
+    }
+
+    /// Drops every plugin from `len` onward, keeping earlier places and their ids intact.
+    pub fn truncate(&mut self, len: usize) {
+        while self.0.len() > len {
+            if let Some(slot) = self.0.pop() {
+                drop_plugin(slot);
+            }
+        }
     }
 
     /// Empties place `place`, dropping the plugin there.
@@ -560,10 +592,12 @@ impl Plugins {
         let query = query.trim();
         let mut groups: Vec<Group> = (0..self.0.len())
             .filter_map(|place| {
-                let answer = self.ask(place, |plugin| (plugin.name(), plugin.query(query)));
+                let answer = self.ask(place, |plugin| {
+                    (plugin.name().to_owned(), plugin.query(query))
+                });
                 let (name, mut items) = match (answer, self.0.get(place)) {
                     (Some(answer), _) => answer,
-                    (None, Some(&Slot::Crashed(name))) => (name, vec![crashed_notice()]),
+                    (None, Some(Slot::Crashed(name))) => (name.clone(), vec![crashed_notice()]),
                     (None, _) => return None,
                 };
                 for item in &mut items {
@@ -572,7 +606,7 @@ impl Plugins {
                 }
                 (!items.is_empty()).then_some(Group {
                     plugin: PluginId(place),
-                    name,
+                    name: (*name).into(),
                     items,
                 })
             })
@@ -605,7 +639,7 @@ impl Plugins {
     pub fn actions(&mut self, plugin: PluginId, query: &str, item: &Item) -> Vec<Action> {
         let shared = match &item.action {
             Action::Nothing => return Vec::new(),
-            Action::Copy(_) => Vec::new(),
+            Action::Copy(_) | Action::Fill(_) | Action::Invoke => Vec::new(),
             Action::Open(path) | Action::Reveal(path) => vec![
                 Action::Reveal(path.clone()),
                 Action::Copy(path.to_string_lossy().into_owned()),
@@ -622,6 +656,25 @@ impl Plugins {
             }
         }
         actions
+    }
+
+    /// The user chose an `Action::Invoke` item that `plugin` produced for `query`.
+    pub fn invoke(&mut self, plugin: PluginId, query: &str, item: &Item) {
+        if let Some(Slot::On(_)) = self.0.get(plugin.0) {
+            self.ask(plugin.0, |found| found.invoke(query.trim(), item));
+        } else {
+            log!("no plugin {} to invoke", plugin.0);
+        }
+    }
+
+    /// The first finished `invoke` action ready for the shell to run, if any.
+    pub fn take_action(&mut self) -> Option<Action> {
+        for place in 0..self.0.len() {
+            if let Some(Some(action)) = self.ask(place, |plugin| plugin.take_action()) {
+                return Some(action);
+            }
+        }
+        None
     }
 
     /// The shell ran `action` from an item `plugin` produced; only that plugin hears of it.
@@ -644,8 +697,8 @@ impl Plugins {
         let Some(Slot::On(plugin)) = self.0.get_mut(place) else {
             return None;
         };
-        let name = plugin.name();
-        let answer = catch_plugin_panic(name, || call(plugin.as_mut()));
+        let name = plugin.name().to_owned();
+        let answer = catch_plugin_panic(&name, || call(plugin.as_mut()));
         if answer.is_none() {
             self.put(place, Slot::Crashed(name));
         }
@@ -666,7 +719,8 @@ fn crashed_notice() -> Item {
 /// A plugin's `Drop` is its code too, so a panic there is caught as well.
 fn drop_plugin(slot: Slot) {
     if let Slot::On(plugin) = slot {
-        catch_plugin_panic(plugin.name(), || drop(plugin));
+        let name = plugin.name().to_owned();
+        catch_plugin_panic(&name, || drop(plugin));
     }
 }
 
@@ -784,7 +838,7 @@ mod tests {
     impl Recorder {
         fn new(name: &'static str, relevances: &[u8]) -> Self {
             Self {
-                name,
+                name: (*name).into(),
                 relevances: relevances.to_vec(),
                 ran: Ran::default(),
             }
@@ -792,7 +846,7 @@ mod tests {
     }
 
     impl Plugin for Recorder {
-        fn name(&self) -> &'static str {
+        fn name(&self) -> &str {
             self.name
         }
 
@@ -822,7 +876,7 @@ mod tests {
     struct Panicking;
 
     impl Plugin for Panicking {
-        fn name(&self) -> &'static str {
+        fn name(&self) -> &str {
             "panicking"
         }
 
@@ -857,8 +911,8 @@ mod tests {
                 assert_eq!(
                     shown(&mut plugins, query),
                     [
-                        ("calm", vec![format!("calm {query} 0")]),
-                        ("panicking", vec![CRASHED.into()])
+                        ("calm".into(), vec![format!("calm {query} 0")]),
+                        ("panicking".into(), vec![CRASHED.into()])
                     ]
                 );
             }
@@ -882,7 +936,7 @@ mod tests {
         plugins.start(0, "panicking", || panic!("a bug in start"));
         assert!(plugins.crashed(0));
         let crashed = vec![CRASHED.to_owned()];
-        assert_eq!(shown(&mut plugins, "a"), [("panicking", crashed)]);
+        assert_eq!(shown(&mut plugins, "a"), [("panicking".into(), crashed)]);
         assert_eq!(shown(&mut plugins, ""), []);
     }
 
@@ -894,7 +948,7 @@ mod tests {
         assert!(!plugins.crashed(0));
         assert_eq!(
             shown(&mut plugins, "a"),
-            [("calm", vec!["calm a 0".into()])]
+            [("calm".into(), vec!["calm a 0".into()])]
         );
         plugins.hidden();
         plugins.turn_off(0);
@@ -923,7 +977,7 @@ mod tests {
     }
 
     /// Each group's name and its items' titles, in the order shown.
-    fn shown(plugins: &mut Plugins, query: &str) -> Vec<(&'static str, Vec<String>)> {
+    fn shown(plugins: &mut Plugins, query: &str) -> Vec<(String, Vec<String>)> {
         plugins
             .query(query)
             .into_iter()
@@ -964,8 +1018,8 @@ mod tests {
         assert_eq!(
             shown(&mut plugins, "  2 + 3 "),
             [
-                ("first", vec!["first 2 + 3 0".to_owned()]),
-                ("second", vec!["second 2 + 3 0".to_owned()]),
+                ("first".into(), vec!["first 2 + 3 0".to_owned()]),
+                ("second".into(), vec!["second 2 + 3 0".to_owned()]),
             ]
         );
         assert!(plugins.query("   ").is_empty());
@@ -976,7 +1030,7 @@ mod tests {
     struct Listener(Arc<Mutex<Vec<String>>>);
 
     impl Plugin for Listener {
-        fn name(&self) -> &'static str {
+        fn name(&self) -> &str {
             "listener"
         }
 
@@ -1016,16 +1070,16 @@ mod tests {
             Box::new(Recorder::new("apps", &[40, 90, 20])),
             Box::new(Recorder::new("tied", &[90])),
         ]);
-        let order: Vec<(&str, Vec<String>)> = shown(&mut plugins, "q");
+        let order: Vec<(String, Vec<String>)> = shown(&mut plugins, "q");
         assert_eq!(
             order,
             [
                 (
-                    "apps",
+                    "apps".into(),
                     vec!["apps q 0".to_owned(), "apps q 1".into(), "apps q 2".into()]
                 ),
-                ("tied", vec!["tied q 0".to_owned()]),
-                ("calculator", vec!["calculator q 0".to_owned()]),
+                ("tied".into(), vec!["tied q 0".to_owned()]),
+                ("calculator".into(), vec!["calculator q 0".to_owned()]),
             ],
             "a plugin's own order stands, ties keep the plugins' order, and empty groups go"
         );
@@ -1058,7 +1112,7 @@ mod tests {
     }
 
     impl Plugin for Offering {
-        fn name(&self) -> &'static str {
+        fn name(&self) -> &str {
             "offering"
         }
 
@@ -1149,7 +1203,7 @@ mod tests {
     struct Echo(&'static str);
 
     impl Plugin for Echo {
-        fn name(&self) -> &'static str {
+        fn name(&self) -> &str {
             "echo"
         }
 
@@ -1177,7 +1231,7 @@ mod tests {
                         .position(|place| place == name)
                         .unwrap_or(2),
                 ),
-                name,
+                name: (*name).into(),
                 items: titles
                     .iter()
                     .map(|title| Item::notice(title, "", Icon::Calculator, 50))
@@ -1307,7 +1361,7 @@ mod tests {
         plugins.turn_off(0);
         assert_eq!(
             shown(&mut plugins, "again"),
-            [("second", vec!["second again 0".to_owned()])]
+            [("second".into(), vec!["second again 0".to_owned()])]
         );
         for group in &groups {
             for item in &group.items {

@@ -767,8 +767,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         }
     }
 
-    /// A plugin's background work finished, so the shown query may have other results now.
+    /// A plugin's background work finished, so the shown query may have other results now,
+    /// or an invoked plugin produced an action to run.
     func resultsChanged() {
+        if let action = launcher.takeAction() {
+            switch action {
+            case let .fill(text):
+                fill(text)
+                return
+            case .nothing:
+                clearAndHide()
+                return
+            case .copy, .open, .reveal, .openUrl:
+                clearAndHide()
+                run(action, choice: nil)
+                return
+            case .invoke:
+                break
+            }
+        }
         guard panel.isVisible, detail == nil else {
             resultsStale = true
             return
@@ -837,6 +854,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         case .copy: keys = "↵ copies"
         case .open, .openUrl: keys = "↵ opens"
         case .reveal: keys = "↵ shows in Finder"
+        case .fill: keys = "↵ fills"
+        case .invoke: keys = "↵ runs"
         case .nothing: row.titleColor = .secondaryLabelColor
         }
         row.subtitle.stringValue = ([item.subtitle, keys] + (item.hasDetail ? ["→ details"] : []))
@@ -908,10 +927,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     }
 
     func choose(_ index: Int) {
-        let item = items.indices.contains(index) ? items[index] : nil
-        if let item, case .nothing = item.action { return }
-        clearAndHide()
-        if let item { run(item.action, choice: item.choice) }
+        guard items.indices.contains(index) else {
+            clearAndHide()
+            return
+        }
+        activate(items[index].action, choice: items[index].choice)
+    }
+
+    func activate(_ action: Action, choice: Choice) {
+        switch action {
+        case .nothing:
+            return
+        case let .fill(text):
+            closeDetail()
+            fill(text)
+        case .invoke:
+            closeDetail()
+            launcher.invoke(choice: choice)
+            refresh()
+        case .copy, .open, .reveal, .openUrl:
+            clearAndHide()
+            run(action, choice: choice)
+        }
+    }
+
+    func fill(_ text: String) {
+        field.stringValue = text
+        panel.makeFirstResponder(field)
+        field.currentEditor()?.moveToEndOfDocument(nil)
+        refresh()
     }
 
     /// Hidden before an action runs, so plugins drop work for the query before an open, which
@@ -950,26 +994,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
 
     @objc func runMenuAction(_ sender: NSMenuItem) {
         guard let entry = sender.representedObject as? MenuAction else { return }
-        clearAndHide()
-        run(entry.action, choice: entry.choice)
+        activate(entry.action, choice: entry.choice)
     }
 
-    func run(_ action: Action, choice: Choice) {
+    func run(_ action: Action, choice: Choice?) {
         switch action {
         case let .copy(text):
-            if copyToPasteboard(text) { launcher.ran(choice: choice) }
+            if copyToPasteboard(text), let choice { launcher.ran(choice: choice) }
         case let .open(path):
-            open(URL(fileURLWithPath: path)) { self.launcher.ran(choice: choice) }
+            open(URL(fileURLWithPath: path)) { if let choice { self.launcher.ran(choice: choice) } }
         case let .reveal(path):
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-            launcher.ran(choice: choice)
+            if let choice { launcher.ran(choice: choice) }
         case let .openUrl(address):
             guard let url = URL(string: address) else {
                 log("can't open a malformed web address")
                 return
             }
-            open(url) { self.launcher.ran(choice: choice) }
-        case .nothing:
+            open(url) { if let choice { self.launcher.ran(choice: choice) } }
+        case .fill, .invoke, .nothing:
             break
         }
     }
@@ -1089,6 +1132,7 @@ extension Icon {
         case .search: symbol("magnifyingglass")
         case .warning: symbol("exclamationmark.triangle")
         case .code: symbol("chevron.left.forwardslash.chevron.right")
+        case .plugin: symbol("puzzlepiece.extension")
         case let .colour(red, green, blue, alpha):
             swatch(NSColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255,
                            blue: CGFloat(blue) / 255, alpha: CGFloat(alpha) / 255), side: side)
@@ -1136,6 +1180,8 @@ extension Action {
         case let .copy(text): "Copy “\(menuPreview(text))”"
         case .open, .openUrl: "Open"
         case .reveal: "Show in Finder"
+        case .fill: "Fill"
+        case .invoke: "Run"
         case .nothing: ""
         }
     }
