@@ -7,7 +7,8 @@
 #
 # Quits any running copy, which holds ⌥Space, and reopens it after. Pressing keys needs the
 # Accessibility permission for the terminal, as scripts/press does. Each launch takes the keyboard
-# for a few seconds: typing meanwhile reaches the panel or hides it and spoils the shot.
+# for a few seconds: typing meanwhile reaches the panel or hides it and spoils the shot. The panel
+# opens on the screen of the focused window, which must be a Retina one.
 set -eu
 
 # Unsigned, with made-up claims.
@@ -62,7 +63,13 @@ shoot() {
     wait_seconds 1.5
     "$root/scripts/press" "$@"
     wait_seconds 1
-    "$root/scripts/shot" "$output/$name.png"
+    "$root/scripts/shot" "$work/$name.png"
+    # A panel on a screen that isn't Retina is captured at 72 DPI, and looks blurred on one that is.
+    if ! sips -g dpiWidth "$work/$name.png" | awk '/dpiWidth/ { exit !($2 >= 144) }'; then
+        echo "$name: the panel opened on a screen that isn't Retina; focus a window on one and retry" >&2
+        exit 1
+    fi
+    mv "$work/$name.png" "$output/$name.png"
     echo "$output/$name.png"
 }
 
