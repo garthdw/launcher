@@ -15,7 +15,7 @@ const RUNS_SHOWN: usize = 5;
 pub struct Cron;
 
 impl Plugin for Cron {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         NAME
     }
 

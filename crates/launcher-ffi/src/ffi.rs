@@ -19,7 +19,7 @@ pub struct Group {
 impl Group {
     fn new(group: launcher_core::Group, query: &Arc<str>) -> Self {
         Self {
-            name: group.name.into(),
+            name: group.name,
             items: group
                 .items
                 .into_iter()
@@ -35,6 +35,8 @@ pub struct Results {
     pub groups: Vec<Group>,
     /// Counted across the groups' items.
     pub picked: u32,
+    /// True while any plugin has background work in flight for this query.
+    pub loading: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -116,6 +118,7 @@ pub enum Icon {
     Search,
     Warning,
     Code,
+    Plugin,
     Colour {
         red: u8,
         green: u8,
@@ -136,6 +139,7 @@ impl From<launcher_core::Icon> for Icon {
             launcher_core::Icon::Search => Self::Search,
             launcher_core::Icon::Warning => Self::Warning,
             launcher_core::Icon::Code => Self::Code,
+            launcher_core::Icon::Plugin => Self::Plugin,
             launcher_core::Icon::Colour {
                 red,
                 green,
@@ -157,6 +161,8 @@ pub enum Action {
     Open { path: String },
     Reveal { path: String },
     OpenUrl { url: String },
+    Fill { text: String },
+    Invoke,
     Nothing,
 }
 
@@ -171,6 +177,8 @@ impl From<&launcher_core::Action> for Action {
                 path: path.to_string_lossy().into_owned(),
             },
             launcher_core::Action::OpenUrl(url) => Self::OpenUrl { url: url.clone() },
+            launcher_core::Action::Fill(text) => Self::Fill { text: text.clone() },
+            launcher_core::Action::Invoke => Self::Invoke,
             launcher_core::Action::Nothing => Self::Nothing,
         }
     }
@@ -491,6 +499,7 @@ impl Launcher {
             return Results::default();
         };
         let (groups, picked) = launcher.query(&query);
+        let loading = launcher.plugins().loading();
         let query: Arc<str> = query.into();
         Results {
             groups: groups
@@ -498,6 +507,7 @@ impl Launcher {
                 .map(|group| Group::new(group, &query))
                 .collect(),
             picked: to_u32(picked),
+            loading,
         }
     }
 
@@ -562,6 +572,21 @@ impl Launcher {
             .collect()
     }
 
+    /// The user chose an `Action::Invoke` item; starts it asynchronously.
+    pub fn invoke(&self, choice: Arc<Choice>) {
+        if let Some(mut launcher) = self.lock() {
+            launcher
+                .plugins()
+                .invoke(choice.plugin, &choice.query, &choice.item);
+        }
+    }
+
+    /// An action produced by a finished `invoke`, ready for the shell to run once.
+    pub fn take_action(&self) -> Option<Action> {
+        let mut launcher = self.lock()?;
+        launcher.plugins().take_action().as_ref().map(Action::from)
+    }
+
     /// The shell ran an item's action, or an entry of its menu, successfully.
     pub fn ran(&self, choice: Arc<Choice>) {
         if let Some(mut launcher) = self.lock() {
@@ -581,7 +606,7 @@ mod tests {
     struct Pending;
 
     impl Plugin for Pending {
-        fn name(&self) -> &'static str {
+        fn name(&self) -> &str {
             "Pending"
         }
 
@@ -651,7 +676,7 @@ mod tests {
     struct Panicking;
 
     impl Plugin for Panicking {
-        fn name(&self) -> &'static str {
+        fn name(&self) -> &str {
             "Panicking"
         }
 

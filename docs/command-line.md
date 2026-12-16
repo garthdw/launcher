@@ -23,6 +23,7 @@ Without a command, the binary starts Launcher.
 | `login off` | Stops opening Launcher at login. |
 | `login status` | Prints `enabled`, `not registered`, `requires approval` or `not found`. |
 | `config init` | Writes the settings file, with every setting commented out at its default. Refuses to replace a file that exists. |
+| `plugin schema` | Prints the JSON schema for external plugins' `plugin.toml` manifests. |
 | `secret set kagi` | Stores the Kagi API token, read from the first line of standard input, in the login keychain. Replaces a token already stored. |
 | `secret remove kagi` | Removes the Kagi API token from the keychain. |
 

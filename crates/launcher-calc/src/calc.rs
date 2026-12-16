@@ -229,7 +229,7 @@ fn calculate<'query>(
 }
 
 impl Plugin for Calc {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         NAME
     }
 

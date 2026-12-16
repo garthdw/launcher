@@ -20,7 +20,7 @@ pub const NAME: &str = "Developer tools";
 pub struct DevTools;
 
 impl Plugin for DevTools {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         NAME
     }
 

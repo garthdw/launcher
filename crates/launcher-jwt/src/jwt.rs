@@ -13,7 +13,7 @@ pub const NAME: &str = "JSON Web Token";
 pub struct Jwt;
 
 impl Plugin for Jwt {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         NAME
     }
 

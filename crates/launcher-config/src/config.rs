@@ -1,7 +1,7 @@
 //! Settings from `~/.config/launcher/config.toml`: the hotkeys and which plugins run. Every shell
 //! reads them through here, so the file means the same on every platform.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -51,9 +51,8 @@ impl Default for Config {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(serde::Serialize))]
-#[serde(default, deny_unknown_fields)]
 pub struct EnabledPlugins {
     pub calculator: bool,
     pub jwt: bool,
@@ -62,6 +61,52 @@ pub struct EnabledPlugins {
     pub apps: bool,
     pub system_settings: bool,
     pub kagi: bool,
+    /// Toggles for external plugins in `~/.config/launcher/plugins/`, keyed by `name`.
+    #[cfg_attr(test, serde(flatten))]
+    pub external: BTreeMap<String, bool>,
+}
+
+impl<'de> Deserialize<'de> for EnabledPlugins {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+
+        impl<'de> de::Visitor<'de> for Visitor {
+            type Value = EnabledPlugins;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("a table of plugin toggles")
+            }
+
+            fn visit_map<M: de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+                let mut plugins = EnabledPlugins::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    let enabled: bool = map.next_value()?;
+                    match key.as_str() {
+                        "calculator" => plugins.calculator = enabled,
+                        "jwt" => plugins.jwt = enabled,
+                        "cron" => plugins.cron = enabled,
+                        "devtools" => plugins.devtools = enabled,
+                        "apps" => plugins.apps = enabled,
+                        "system_settings" => plugins.system_settings = enabled,
+                        "kagi" => plugins.kagi = enabled,
+                        _ => {
+                            plugins.external.insert(key, enabled);
+                        }
+                    }
+                }
+                Ok(plugins)
+            }
+        }
+
+        deserializer.deserialize_map(Visitor)
+    }
+}
+
+impl EnabledPlugins {
+    /// Whether an external plugin named `name` is enabled; defaults to `true`.
+    pub fn is_external_enabled(&self, name: &str) -> bool {
+        self.external.get(name).copied().unwrap_or(true)
+    }
 }
 
 impl Default for EnabledPlugins {
@@ -74,6 +119,7 @@ impl Default for EnabledPlugins {
             apps: true,
             system_settings: true,
             kagi: true,
+            external: BTreeMap::new(),
         }
     }
 }
@@ -441,6 +487,7 @@ mod tests {
             menu_bar = true
             [plugins]
             jwt = false
+            gh-prs = false
             [calculator]
             currency = "eur"
             [kagi]
@@ -466,8 +513,11 @@ mod tests {
                 apps: true,
                 system_settings: true,
                 kagi: true,
+                external: BTreeMap::from([("gh-prs".into(), false)]),
             }
         );
+        assert!(!config.plugins.is_external_enabled("gh-prs"));
+        assert!(config.plugins.is_external_enabled("other"));
         assert_eq!(
             config.calculator,
             Calculator {
@@ -515,10 +565,10 @@ mod tests {
             ),
             "{message}"
         );
-        assert_eq!(
-            error("[plugins]\ncalculater = false\n"),
-            "line 2: unknown field `calculater`, expected one of `calculator`, `jwt`, `cron`, `devtools`, `apps`, `system_settings`, `kagi`"
-        );
+        let message = error("[plugins]\ncalculator = \"no\"\n");
+        assert!(message.starts_with("line 2: invalid type"), "{message}");
+        let message = error("[plugins]\ngh-prs = \"no\"\n");
+        assert!(message.starts_with("line 2: invalid type"), "{message}");
         assert!(parse("[calculator]\ncurrency = \"none\"\n").is_ok());
         assert_eq!(
             parse("[calculator]\ncurrency = \"none\"\n")

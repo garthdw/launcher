@@ -788,6 +788,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "launcher-ext"
+version = "0.1.0"
+dependencies = [
+ "launcher-core",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "launcher-ffi"
 version = "0.1.0"
 dependencies = [
@@ -831,6 +843,7 @@ dependencies = [
  "launcher-core",
  "launcher-cron",
  "launcher-devtools",
+ "launcher-ext",
  "launcher-jwt",
  "launcher-kagi",
  "launcher-secret",

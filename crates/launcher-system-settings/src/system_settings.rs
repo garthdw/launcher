@@ -63,7 +63,7 @@ impl SystemSettings {
 }
 
 impl Plugin for SystemSettings {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         NAME
     }
 
