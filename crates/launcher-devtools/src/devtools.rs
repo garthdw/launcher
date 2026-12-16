@@ -17,34 +17,54 @@ impl Plugin for DevTools {
     }
 
     fn query(&mut self, query: &str) -> Vec<Item> {
-        answers(query).map(|answer| answer.item()).collect()
+        answers(query).iter().map(Answer::item).collect()
     }
 
     /// The whole result, which the row shows on one line.
     fn detail(&mut self, query: &str, item: &Item) -> Vec<Section> {
         answers(query)
-            .find(|answer| matches!(&item.action, Action::Copy(text) if *text == answer.text))
+            .into_iter()
+            .find(|answer| {
+                answer.what == item.subtitle
+                    && matches!(&item.action, Action::Copy(text) if *text == answer.text)
+            })
             .map(|answer| vec![Section::mono(answer.what, answer.text)])
             .unwrap_or_default()
     }
 }
 
-fn answers(query: &str) -> impl Iterator<Item = Answer> {
-    [
-        base64_encoded(query),
-        base64_decoded(query),
-        url_encoded(query),
-        url_decoded(query),
-    ]
-    .into_iter()
-    .flatten()
+/// `encode <text>` shows the text in each encoding, and `decode <text>` what it decodes to in
+/// each it can be. Pasted text, with neither, decodes only where it can't be anything else.
+fn answers(query: &str) -> Vec<Answer> {
+    if let Some(text) = argument(query, "encode") {
+        ENCODINGS
+            .iter()
+            .map(|encoding| Answer {
+                text: (encoding.encode)(text),
+                what: format!("{} encoded", encoding.name),
+                relevance: 100,
+            })
+            .filter(|answer| answer.text != text)
+            .collect()
+    } else if let Some(text) = argument(query, "decode") {
+        ENCODINGS
+            .iter()
+            .filter_map(|encoding| encoding.decoded(text, 100))
+            .collect()
+    } else {
+        ENCODINGS
+            .iter()
+            .filter(|encoding| (encoding.unmistakable)(query))
+            .filter_map(|encoding| encoding.decoded(query, encoding.pasted_relevance))
+            .collect()
+    }
 }
 
 /// Text a tool made from the query, which ↵ copies.
 struct Answer {
     text: String,
     /// What the tool did, such as "Base64 decoded".
-    what: &'static str,
+    what: String,
     relevance: u8,
 }
 
@@ -52,7 +72,7 @@ impl Answer {
     fn item(&self) -> Item {
         Item {
             title: self.text.clone(),
-            subtitle: self.what.into(),
+            subtitle: self.what.clone(),
             icon: Icon::Code,
             action: Action::Copy(self.text.clone()),
             has_detail: true,
@@ -61,7 +81,7 @@ impl Answer {
     }
 }
 
-/// The text after `keyword` and whitespace, as `hello` in `base64 hello`; the keyword in any
+/// The text after `keyword` and whitespace, as `hello` in `encode hello`; the keyword in any
 /// case.
 fn argument<'a>(query: &'a str, keyword: &str) -> Option<&'a str> {
     let (word, text) = query.split_once(char::is_whitespace)?;
@@ -69,72 +89,97 @@ fn argument<'a>(query: &'a str, keyword: &str) -> Option<&'a str> {
     (word.eq_ignore_ascii_case(keyword) && !text.is_empty()).then_some(text)
 }
 
-/// `base64 <text>`: the text's UTF-8 in standard base64, padded.
-fn base64_encoded(query: &str) -> Option<Answer> {
-    Some(Answer {
-        text: STANDARD.encode(argument(query, "base64")?),
-        what: "Base64 encoded",
-        relevance: 100,
-    })
+/// A way of writing text in other characters, such as base64.
+struct Encoding {
+    name: &'static str,
+    encode: fn(&str) -> String,
+    /// What `encoded` decodes to, which may not be text.
+    decode: fn(&str) -> Option<String>,
+    /// Whether pasted text can only be this encoding, so it decodes without `decode`.
+    unmistakable: fn(&str) -> bool,
+    /// How sure an unmistakable paste is, as some decode by chance.
+    pasted_relevance: u8,
 }
 
-/// Pasted base64, standard or URL-safe, padded or not, that decodes to text.
-fn base64_decoded(query: &str) -> Option<Answer> {
-    // Short strings and lowercase or capitalised words decode too often by chance.
+const ENCODINGS: [Encoding; 2] = [
+    Encoding {
+        name: "Base64",
+        encode: base64_encode,
+        decode: base64_decode,
+        unmistakable: unmistakable_base64,
+        pasted_relevance: 60,
+    },
+    Encoding {
+        name: "URL",
+        encode: url_encode,
+        decode: url_decode,
+        unmistakable: unmistakable_url,
+        pasted_relevance: 100,
+    },
+];
+
+impl Encoding {
+    /// What `encoded` holds, when it's text other than `encoded` itself.
+    fn decoded(&self, encoded: &str, relevance: u8) -> Option<Answer> {
+        let text = (self.decode)(encoded)?;
+        (text != encoded && is_text(&text)).then(|| Answer {
+            text,
+            what: format!("{} decoded", self.name),
+            relevance,
+        })
+    }
+}
+
+/// Standard base64, padded.
+fn base64_encode(text: &str) -> String {
+    STANDARD.encode(text)
+}
+
+/// Standard or URL-safe base64, padded or not.
+fn base64_decode(encoded: &str) -> Option<String> {
+    let engine = if encoded.contains(['-', '_']) {
+        URL_SAFE_PAD_INDIFFERENT
+    } else {
+        STANDARD_PAD_INDIFFERENT
+    };
+    String::from_utf8(engine.decode(encoded).ok()?).ok()
+}
+
+/// Short strings and lowercase or capitalised words decode as base64 too often by chance.
+fn unmistakable_base64(query: &str) -> bool {
     let letters_only = query.bytes().all(|byte| byte.is_ascii_alphabetic());
     let mixed_case = query
         .chars()
         .skip(1)
         .any(|letter| letter.is_ascii_uppercase())
         && query.bytes().any(|byte| byte.is_ascii_lowercase());
-    if query.len() < 8 || (letters_only && !mixed_case) {
-        return None;
-    }
-    let engine = if query.contains(['-', '_']) {
-        URL_SAFE_PAD_INDIFFERENT
-    } else {
-        STANDARD_PAD_INDIFFERENT
-    };
-    let text = String::from_utf8(engine.decode(query).ok()?).ok()?;
-    is_text(&text).then_some(Answer {
-        text,
-        what: "Base64 decoded",
-        // Text that decodes cleanly is very likely base64, but a word could still do so by chance.
-        relevance: 60,
-    })
+    query.len() >= 8 && (!letters_only || mixed_case)
 }
 
-/// URL encoding leaves only RFC 3986's unreserved characters as they are.
+/// URL encoding leaves only RFC 3986's unreserved characters as they are, so the text fits in
+/// any part of a URL.
 const RESERVED: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'.')
     .remove(b'_')
     .remove(b'~');
 
-/// `urlencode <text>`: the text percent-encoded, to put in any part of a URL.
-fn url_encoded(query: &str) -> Option<Answer> {
-    Some(Answer {
-        text: utf8_percent_encode(argument(query, "urlencode")?, RESERVED).to_string(),
-        what: "URL encoded",
-        relevance: 100,
-    })
+fn url_encode(text: &str) -> String {
+    utf8_percent_encode(text, RESERVED).to_string()
 }
 
-/// Pasted text with a percent escape, such as `%20`, that decodes to text. Encoded text has no
-/// spaces, so a query with any, such as `base64 a%20b`, is for another tool.
-fn url_decoded(query: &str) -> Option<Answer> {
+/// A `+` stays a `+`, as only form data writes a space as one.
+fn url_decode(encoded: &str) -> Option<String> {
+    Some(percent_decode_str(encoded).decode_utf8().ok()?.into_owned())
+}
+
+/// A percent escape, such as `%20`, and no spaces, which encoded text doesn't have: a query with
+/// any, such as `base64 a%20b`, is for something else.
+fn unmistakable_url(query: &str) -> bool {
     let escapes = query.as_bytes().windows(3).any(|window| {
         matches!(window, [b'%', high, low] if high.is_ascii_hexdigit() && low.is_ascii_hexdigit())
     });
-    if !escapes || query.contains(char::is_whitespace) {
-        return None;
-    }
-    let text = percent_decode_str(query).decode_utf8().ok()?.into_owned();
-    is_text(&text).then_some(Answer {
-        text,
-        what: "URL decoded",
-        relevance: 100,
-    })
+    escapes && !query.contains(char::is_whitespace)
 }
 
 /// Whether decoded `text` reads as text: no control characters but line breaks and tabs.
@@ -163,25 +208,73 @@ mod tests {
         vec![(title.into(), subtitle.into(), relevance)]
     }
 
+    fn row_pair(
+        first: (&str, &str),
+        second: (&str, &str),
+        relevance: u8,
+    ) -> Vec<(String, String, u8)> {
+        [first, second]
+            .into_iter()
+            .map(|(title, subtitle)| (title.into(), subtitle.into(), relevance))
+            .collect()
+    }
+
     #[test]
-    fn encodes_base64() {
+    fn encode_shows_each_encoding() {
         assert_eq!(
-            rows("base64 hello world"),
-            row("aGVsbG8gd29ybGQ=", "Base64 encoded", 100)
+            rows("encode a b&c=d/é~-._"),
+            row_pair(
+                ("YSBiJmM9ZC/DqX4tLl8=", "Base64 encoded"),
+                ("a%20b%26c%3Dd%2F%C3%A9~-._", "URL encoded"),
+                100
+            ),
+            "URL encoding leaves only the unreserved characters"
         );
-        assert_eq!(rows("Base64   ü"), row("w7w=", "Base64 encoded", 100));
-        let items = DevTools.query("base64 hello");
         assert_eq!(
-            items.first().map(|item| (&item.icon, &item.action)),
-            Some((&Icon::Code, &Action::Copy("aGVsbG8=".into())))
+            rows("Encode   ü"),
+            row_pair(("w7w=", "Base64 encoded"), ("%C3%BC", "URL encoded"), 100)
+        );
+        let items = DevTools.query("encode hello");
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| (&item.icon, &item.action))
+                .collect::<Vec<_>>(),
+            [(&Icon::Code, &Action::Copy("aGVsbG8=".into()))],
+            "an encoding that changes nothing shows nothing"
         );
     }
 
     #[test]
-    fn the_keyword_alone_encodes_nothing() {
-        assert_eq!(rows("base64"), []);
-        assert_eq!(rows("base64 "), []);
-        assert_eq!(rows("base64x hello"), []);
+    fn decode_shows_each_encoding_the_text_can_be() {
+        assert_eq!(
+            rows("decode aGk="),
+            row("hi", "Base64 decoded", 100),
+            "too short to decode unasked"
+        );
+        assert_eq!(
+            rows("decode a b%2Bc"),
+            row("a b+c", "URL decoded", 100),
+            "spaces as well, when asked"
+        );
+        assert_eq!(
+            rows("decode aGVsbG8%3D"),
+            row("aGVsbG8=", "URL decoded", 100)
+        );
+        assert_eq!(rows("decode hello"), [], "nothing to decode");
+    }
+
+    #[test]
+    fn a_keyword_alone_or_another_word_does_nothing() {
+        for query in [
+            "encode",
+            "encode ",
+            "decode",
+            "encodex hello",
+            "base64 hello",
+        ] {
+            assert_eq!(rows(query), [], "{query}");
+        }
     }
 
     #[test]
@@ -224,6 +317,25 @@ mod tests {
     }
 
     #[test]
+    fn each_row_has_its_own_detail() {
+        let query = "encode a b";
+        let mut devtools = DevTools;
+        let items = devtools.query(query);
+        let detail: Vec<(String, String)> = items
+            .iter()
+            .flat_map(|item| devtools.detail(query, item))
+            .map(|section| (section.title.clone(), plain_text(&section.blocks())))
+            .collect();
+        assert_eq!(
+            detail,
+            [
+                ("Base64 encoded".into(), "YSBi".into()),
+                ("URL encoded".into(), "a%20b".into())
+            ]
+        );
+    }
+
+    #[test]
     fn leaves_what_only_looks_like_base64() {
         for query in [
             // Too short, or lowercase or capitalised words.
@@ -245,15 +357,6 @@ mod tests {
         ] {
             assert_eq!(rows(query), [], "{query}");
         }
-    }
-
-    #[test]
-    fn url_encodes_all_but_the_unreserved_characters() {
-        assert_eq!(
-            rows("urlencode a b&c=d/é~-._"),
-            row("a%20b%26c%3Dd%2F%C3%A9~-._", "URL encoded", 100)
-        );
-        assert_eq!(rows("urlencode"), []);
     }
 
     #[test]
@@ -280,8 +383,8 @@ mod tests {
             // Not UTF-8, or a control character.
             "%FF%FE",
             "a%00b",
-            // Text with spaces isn't encoded, and goes to the keyword's tool.
-            "urlencode %20",
+            // Text with spaces isn't encoded, unless `decode` says it is.
+            "encode %20",
             "base64 a%20b",
         ] {
             assert!(

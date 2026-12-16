@@ -7,48 +7,45 @@ weight: 45
 
 # Developer tools
 
-The developer tools turn text from one form into another, such as base64 into the text it encodes. ↵ copies the result, and → shows all of it when it's too long for the row.
+The developer tools turn text from one form into another, such as base64 into the text it encodes. Each result is a row: ↵ copies it, and → shows all of it when it's too long for the row.
 
-## Base64
+## Encode
 
-Type `base64` and the text to encode it, in standard base64 with padding:
-
-```text
-base64 hello world
-aGVsbG8gd29ybGQ=
-```
-
-Paste base64 to decode it. Launcher reads the standard and URL-safe alphabets, with or without padding:
+Type `encode` and the text, to see it in each encoding:
 
 ```text
-aGVsbG8gd29ybGQ=
-hello world
+encode a b&c=d/é~-._
+YSBiJmM9ZC/DqX4tLl8=          Base64 encoded
+a%20b%26c%3Dd%2F%C3%A9~-._    URL encoded
 ```
 
-Launcher decodes a pasted string only when it can't be an ordinary word:
+- Base64 is standard base64, with padding.
+- URL encoding leaves letters, digits and `-`, `.`, `_` and `~` as they are, so that the result fits in any part of a URL.
 
-- It has at least 8 characters.
-- It has a digit or a symbol, or mixes capitals and lowercase letters after the first letter.
-- It decodes to text, not other bytes.
+An encoding that would leave the text as it is shows no row.
 
-A word that's base64 by chance, such as `Reminder`, shows nothing.
+## Decode
 
-## URL encoding
-
-Type `urlencode` and the text to percent-encode it for any part of a URL. Launcher leaves letters, digits and `-`, `.`, `_` and `~` as they are:
+Type `decode` and the text, to see what it decodes to in each encoding it can be:
 
 ```text
-urlencode a b&c=d/é~-._
-a%20b%26c%3Dd%2F%C3%A9~-._
+decode aGk=
+hi    Base64 decoded
 ```
 
-Paste text with a percent escape, such as `%20`, to decode it:
+Launcher reads base64 in the standard and URL-safe alphabets, with or without padding. In URL encoding, a `+` stays a `+`: only forms write a space as `+`.
+
+## Paste to decode
+
+Paste encoded text without `decode`, and Launcher decodes it when it can't be anything else:
 
 ```text
 https://example.com/?q=caf%C3%A9%20au%20lait
-https://example.com/?q=café au lait
+https://example.com/?q=café au lait    URL decoded
 ```
 
-Launcher decodes only text without spaces, as encoded text has none, and only when the result is text. A `+` stays a `+`: only forms write a space as `+`.
+- Base64 needs at least 8 characters, a digit, a symbol, or capitals and lowercase letters after the first letter. A word that's base64 by chance, such as `Reminder`, shows nothing.
+- URL encoding needs a percent escape, such as `%20`, and no spaces.
+- Both must decode to text, not other bytes.
 
 To turn the developer tools off, set `devtools = false` under `[plugins]` in the [settings file](../configuration.md).

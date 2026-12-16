@@ -53,8 +53,8 @@ fn type_script(plugins: &mut Plugins) {
         "0xff + 0b101",
         "3 m + 2 s",
         "cron(0 10 * * ? *)",
-        "base64 hello world",
-        "urlencode a b&c",
+        "encode hello world",
+        "decode a%20b&c",
         "visual studio code",
     ] {
         for (end, _) in text.char_indices().skip(1).chain([(text.len(), ' ')]) {

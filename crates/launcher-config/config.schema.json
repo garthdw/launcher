@@ -37,7 +37,7 @@
         },
         "devtools": {
           "type": "boolean",
-          "description": "Developer tools: decodes pasted base64 and URL encoding, and \"base64 hello\" or \"urlencode a b\" encodes.",
+          "description": "Developer tools: \"encode a b\" and \"decode YSBi\" in base64 and URL encoding, and pasted base64 or URL encoding decodes.",
           "default": true
         },
         "apps": {
