@@ -11,6 +11,7 @@ use launcher_core::{
     log_panics_without_their_messages,
 };
 use launcher_cron::Cron;
+use launcher_devtools::DevTools;
 use launcher_jwt::Jwt;
 use launcher_kagi::Kagi;
 use launcher_system_settings::SystemSettings;
@@ -32,15 +33,17 @@ enum Place {
     Calculator,
     Jwt,
     Cron,
+    DevTools,
     Apps,
     SystemSettings,
     Kagi,
 }
 
-const PLACES: [Place; 6] = [
+const PLACES: [Place; 7] = [
     Place::Calculator,
     Place::Jwt,
     Place::Cron,
+    Place::DevTools,
     Place::Apps,
     Place::SystemSettings,
     Place::Kagi,
@@ -53,6 +56,7 @@ enum PluginSettings {
     Calculator,
     Jwt,
     Cron,
+    DevTools,
     Apps,
     SystemSettings,
     Kagi(launcher_config::Kagi),
@@ -74,6 +78,7 @@ impl Place {
             Self::Calculator => launcher_calc::NAME,
             Self::Jwt => launcher_jwt::NAME,
             Self::Cron => launcher_cron::NAME,
+            Self::DevTools => launcher_devtools::NAME,
             Self::Apps => launcher_apps::NAME,
             Self::SystemSettings => launcher_system_settings::NAME,
             Self::Kagi => launcher_kagi::NAME,
@@ -87,6 +92,7 @@ impl Place {
             Self::Calculator => enabled.calculator.then_some(PluginSettings::Calculator),
             Self::Jwt => enabled.jwt.then_some(PluginSettings::Jwt),
             Self::Cron => enabled.cron.then_some(PluginSettings::Cron),
+            Self::DevTools => enabled.devtools.then_some(PluginSettings::DevTools),
             Self::Apps => enabled.apps.then_some(PluginSettings::Apps),
             Self::SystemSettings => enabled
                 .system_settings
@@ -112,6 +118,7 @@ impl PluginSettings {
             }
             Self::Jwt => Box::new(Jwt),
             Self::Cron => Box::new(Cron),
+            Self::DevTools => Box::new(DevTools),
             Self::Apps => Box::new(Apps::start(changed.clone())),
             Self::SystemSettings => Box::new(SystemSettings::start(changed.clone())),
             Self::Kagi(settings) => Box::new(Kagi::new(

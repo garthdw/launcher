@@ -683,6 +683,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "launcher-devtools"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "launcher-core",
+]
+
+[[package]]
 name = "launcher-ffi"
 version = "0.1.0"
 dependencies = [
@@ -725,6 +733,7 @@ dependencies = [
  "launcher-config",
  "launcher-core",
  "launcher-cron",
+ "launcher-devtools",
  "launcher-jwt",
  "launcher-kagi",
  "launcher-secret",

@@ -35,6 +35,11 @@
           "description": "Says when a cron schedule runs, such as \"0 10 * * *\".",
           "default": true
         },
+        "devtools": {
+          "type": "boolean",
+          "description": "Developer tools: decodes pasted base64, and \"base64 hello\" encodes.",
+          "default": true
+        },
         "apps": {
           "type": "boolean",
           "description": "Finds and opens apps.",

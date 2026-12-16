@@ -14,6 +14,7 @@ launcher-apps = { path = "crates/launcher-apps" }
 launcher-calc = { path = "crates/launcher-calc" }
 launcher-config = { path = "crates/launcher-config" }
 launcher-cron = { path = "crates/launcher-cron" }
+launcher-devtools = { path = "crates/launcher-devtools" }
 launcher-jwt = { path = "crates/launcher-jwt" }
 launcher-kagi = { path = "crates/launcher-kagi" }
 launcher-plugins = { path = "crates/launcher-plugins" }

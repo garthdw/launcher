@@ -19,7 +19,7 @@ flowchart TB
   subgraph rust["Shared Rust crates"]
     plugins["launcher-plugins: Launcher"]
     config["launcher-config: settings"]
-    each["One crate per plugin: calc, apps, system-settings, cron, jwt, kagi"]
+    each["One crate per plugin: calc, apps, system-settings, cron, jwt, devtools, kagi"]
     core["launcher-core: Plugin, Item, Matcher"]
     window["launcher-window: layouts"]
   end
@@ -43,6 +43,7 @@ flowchart TB
 | `launcher-apps` | App search, indexed on a background thread and rescanned on change. |
 | `launcher-system-settings` | The panes of System Settings and the settings in them. |
 | `launcher-cron`, `launcher-jwt`, `launcher-kagi` | Cron schedules, JSON Web Tokens and Kagi search. |
+| `launcher-devtools` | Developer tools: base64. |
 | `launcher-secret` | Secrets in the platform's secret store, and the `secret` command. |
 | `launcher-window` | Window layouts and display moves as geometry, and their default hotkeys. |
 | `launcher-ffi` | The UniFFI boundary that the Swift shell calls. It mirrors the core's types, so the core needs no FFI code. |

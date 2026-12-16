@@ -26,6 +26,8 @@
 #jwt = true
 # Says when a cron schedule runs, such as "0 10 * * *".
 #cron = true
+# Developer tools: decodes pasted base64, and "base64 hello" encodes.
+#devtools = true
 # Finds and opens apps.
 #apps = true
 # Finds the panes of System Settings and the settings in them.
