@@ -23,7 +23,7 @@ final class Panel: NSPanel {
     override var canBecomeKey: Bool { true }
 
     /// The app has no main menu to route shortcuts, so the panel sends them itself: editing, ⌘Q,
-    /// ⌘, and ⌘R.
+    /// ⌘, ⌘R and ⌘K.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command
         else { return super.performKeyEquivalent(with: event) }
@@ -35,6 +35,7 @@ final class Panel: NSPanel {
         case "q": #selector(NSApplication.terminate(_:))
         case ",": #selector(AppDelegate.openSettingsFile)
         case "r": #selector(AppDelegate.reloadSettings)
+        case "k": #selector(AppDelegate.showActions)
         default: nil
         }
         guard let action else { return super.performKeyEquivalent(with: event) }
@@ -117,10 +118,10 @@ final class DetailPane: NSView {
 
         let title = titleLabel(item.title)
         title.lineBreakMode = .byTruncatingTail
-        title.frame = NSRect(x: 18, y: bodyHeight + 17, width: 380, height: 22)
+        title.frame = NSRect(x: 18, y: bodyHeight + 17, width: 320, height: 22)
         title.autoresizingMask = [.minYMargin]
-        let hint = hintLabel("⌘C copies · esc goes back")
-        hint.frame = NSRect(x: 402, y: bodyHeight + 19, width: 220, height: 18)
+        let hint = hintLabel("⌘C copies · ⌘K actions · esc goes back")
+        hint.frame = NSRect(x: 342, y: bodyHeight + 19, width: 280, height: 18)
         hint.autoresizingMask = [.minYMargin]
 
         let document = FlippedView(frame: NSRect(x: 0, y: 0, width: Metrics.width, height: contentHeight))
@@ -835,6 +836,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         switch item.action {
         case .copy: keys = "↵ copies"
         case .open, .openUrl: keys = "↵ opens"
+        case .reveal: keys = "↵ shows in Finder"
         case .nothing: row.titleColor = .secondaryLabelColor
         }
         row.subtitle.stringValue = ([item.subtitle, keys] + (item.hasDetail ? ["→ details"] : []))
@@ -908,26 +910,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     func choose(_ index: Int) {
         let item = items.indices.contains(index) ? items[index] : nil
         if let item, case .nothing = item.action { return }
-        // Hidden before the action runs, so plugins drop work for the query before an open, which
-        // finishes later, starts.
+        clearAndHide()
+        if let item { run(item.action, choice: item.choice) }
+    }
+
+    /// Hidden before an action runs, so plugins drop work for the query before an open, which
+    /// finishes later, starts.
+    func clearAndHide() {
         field.stringValue = ""
         refresh()
         hide()
-        if let item { run(item) }
     }
 
-    func run(_ item: Item) {
-        switch item.action {
+    /// ⌘K: the picked item's actions in a menu below its row, or below the title while its
+    /// detail shows. Built each time, as most items' menus are never opened.
+    @objc func showActions() {
+        guard items.indices.contains(picked), rows.indices.contains(picked) else { return }
+        let entries = launcher.actions(choice: items[picked].choice)
+        guard !entries.isEmpty else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for entry in entries {
+            let menuItem = menu.addItem(
+                withTitle: entry.action.menuTitle, action: #selector(runMenuAction), keyEquivalent: ""
+            )
+            menuItem.target = self
+            menuItem.representedObject = entry
+        }
+        let row = rows[picked]
+        let (view, point): (NSView, NSPoint) = if let detail {
+            (detail, NSPoint(x: 12, y: detail.bodyHeight))
+        } else {
+            (row, NSPoint(x: row.title.frame.minX - 12, y: 0))
+        }
+        // Placed by its first entry, which the menu then highlights, so ↵ runs the item's own
+        // action and ↓ reaches the next.
+        menu.popUp(positioning: menu.items.first, at: point, in: view)
+    }
+
+    @objc func runMenuAction(_ sender: NSMenuItem) {
+        guard let entry = sender.representedObject as? MenuAction else { return }
+        clearAndHide()
+        run(entry.action, choice: entry.choice)
+    }
+
+    func run(_ action: Action, choice: Choice) {
+        switch action {
         case let .copy(text):
-            if copyToPasteboard(text) { launcher.ran(choice: item.choice) }
+            if copyToPasteboard(text) { launcher.ran(choice: choice) }
         case let .open(path):
-            open(URL(fileURLWithPath: path)) { self.launcher.ran(choice: item.choice) }
+            open(URL(fileURLWithPath: path)) { self.launcher.ran(choice: choice) }
+        case let .reveal(path):
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+            launcher.ran(choice: choice)
         case let .openUrl(address):
             guard let url = URL(string: address) else {
                 log("can't open a malformed web address")
                 return
             }
-            open(url) { self.launcher.ran(choice: item.choice) }
+            open(url) { self.launcher.ran(choice: choice) }
         case .nothing:
             break
         }
@@ -1066,6 +1107,18 @@ extension Icon {
     private func symbol(_ name: String) -> NSImage {
         NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 18, weight: .medium)) ?? NSImage()
+    }
+}
+
+extension Action {
+    /// How an item's menu names it: the shell names its own actions, as it does its keys.
+    var menuTitle: String {
+        switch self {
+        case let .copy(text): "Copy “\(menuPreview(text))”"
+        case .open, .openUrl: "Open"
+        case .reveal: "Show in Finder"
+        case .nothing: ""
+        }
     }
 }
 

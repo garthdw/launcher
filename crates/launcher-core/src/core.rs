@@ -189,6 +189,8 @@ impl Block {
 pub enum Action {
     Copy(String),
     Open(PathBuf),
+    /// Selected in the platform's file manager, as Finder's "Show in Finder" does.
+    Reveal(PathBuf),
     /// Opened in the browser, or in the app the address's scheme belongs to.
     OpenUrl(String),
     /// The item only says something, such as that work is under way; the shell draws it muted.
@@ -450,7 +452,13 @@ pub trait Plugin {
         Vec::new()
     }
 
-    /// The shell ran `action` from one of this plugin's items.
+    /// Actions `item`, which this plugin returned for `query`, offers in its menu, after its own
+    /// and those `Plugins::actions` gives every item like it. Built only when the menu opens.
+    fn actions(&mut self, _query: &str, _item: &Item) -> Vec<Action> {
+        Vec::new()
+    }
+
+    /// The shell ran `action` from one of this plugin's items, or from one's menu.
     fn ran(&mut self, _action: &Action) {}
 
     /// The panel hid, so work for the query it showed would go unseen.
@@ -565,6 +573,31 @@ impl Plugins {
     pub fn detail(&mut self, plugin: PluginId, query: &str, item: &Item) -> Vec<Section> {
         self.ask(plugin.0, |found| found.detail(query.trim(), item))
             .unwrap_or_default()
+    }
+
+    /// The menu of `item`, which `plugin` returned for `query`: the item's own action, then what
+    /// any file or web address offers, then the plugin's own actions, without repeats. Empty for
+    /// an item with nothing to run.
+    pub fn actions(&mut self, plugin: PluginId, query: &str, item: &Item) -> Vec<Action> {
+        let shared = match &item.action {
+            Action::Nothing => return Vec::new(),
+            Action::Copy(_) => Vec::new(),
+            Action::Open(path) | Action::Reveal(path) => vec![
+                Action::Reveal(path.clone()),
+                Action::Copy(path.to_string_lossy().into_owned()),
+            ],
+            Action::OpenUrl(url) => vec![Action::Copy(url.clone())],
+        };
+        let own = self
+            .ask(plugin.0, |found| found.actions(query.trim(), item))
+            .unwrap_or_default();
+        let mut actions = vec![item.action.clone()];
+        for action in shared.into_iter().chain(own) {
+            if action != Action::Nothing && !actions.contains(&action) {
+                actions.push(action);
+            }
+        }
+        actions
     }
 
     /// The shell ran `action` from an item `plugin` produced; only that plugin hears of it.
@@ -777,6 +810,10 @@ mod tests {
             panic!("a bug in ran");
         }
 
+        fn actions(&mut self, _query: &str, _item: &Item) -> Vec<Action> {
+            panic!("a bug in actions");
+        }
+
         fn hidden(&mut self) {
             panic!("a bug in hidden");
         }
@@ -987,6 +1024,101 @@ mod tests {
                 .lock()
                 .is_ok_and(|ran| *ran == [Action::Copy("second".into())])
         );
+    }
+
+    /// Answers with one item that runs `action`, and offers `more` in its menu, then a copy of
+    /// the query it was asked with.
+    struct Offering {
+        action: Action,
+        more: Vec<Action>,
+    }
+
+    impl Plugin for Offering {
+        fn name(&self) -> &'static str {
+            "offering"
+        }
+
+        fn query(&mut self, _query: &str) -> Vec<Item> {
+            vec![Item {
+                action: self.action.clone(),
+                ..Item::notice("offered", "", Icon::Calculator, 50)
+            }]
+        }
+
+        fn actions(&mut self, query: &str, _item: &Item) -> Vec<Action> {
+            let mut more = self.more.clone();
+            more.push(Action::Copy(query.into()));
+            more
+        }
+    }
+
+    /// The menu of the item `Offering` makes with `action` and `more`.
+    fn menu(action: Action, more: &[Action]) -> Vec<Action> {
+        let offering = Offering {
+            action,
+            more: more.to_vec(),
+        };
+        let mut plugins = Plugins::new(vec![Box::new(offering)]);
+        let groups = plugins.query("a");
+        let Some((group, item)) = groups
+            .first()
+            .and_then(|group| Some((group, group.items.first()?)))
+        else {
+            panic!("expected an item, got {} groups", groups.len());
+        };
+        plugins.actions(group.plugin, " query ", item)
+    }
+
+    #[test]
+    fn a_files_menu_reveals_and_copies_it_before_the_plugins_own_actions() {
+        let app = PathBuf::from("/Applications/Safari.app");
+        let path = || Action::Copy("/Applications/Safari.app".into());
+        assert_eq!(
+            menu(
+                Action::Open(app.clone()),
+                &[path(), Action::Nothing, Action::Copy("Safari".into())]
+            ),
+            [
+                Action::Open(app.clone()),
+                Action::Reveal(app),
+                path(),
+                Action::Copy("Safari".into()),
+                Action::Copy("query".into()),
+            ],
+            "without repeats or Nothing; the plugin hears the trimmed query"
+        );
+    }
+
+    #[test]
+    fn a_web_addresss_menu_copies_it() {
+        let url = "https://kagi.com/search?q=rust";
+        assert_eq!(
+            menu(Action::OpenUrl(url.into()), &[]),
+            [
+                Action::OpenUrl(url.into()),
+                Action::Copy(url.into()),
+                Action::Copy("query".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_item_with_nothing_to_run_has_no_menu() {
+        assert_eq!(menu(Action::Nothing, &[Action::Copy("more".into())]), []);
+    }
+
+    #[test]
+    fn a_plugin_that_panics_building_a_menu_leaves_the_items_own_actions() {
+        let mut plugins = Plugins::new(vec![Box::new(Panicking)]);
+        let item = Item {
+            action: Action::Copy("5".into()),
+            ..Item::notice("5", "", Icon::Calculator, 50)
+        };
+        assert_eq!(
+            plugins.actions(PluginId(0), "2 + 3", &item),
+            [Action::Copy("5".into())]
+        );
+        assert!(plugins.crashed(0));
     }
 
     /// Answers with an item whose title, subtitle and copied text are all `text`.
