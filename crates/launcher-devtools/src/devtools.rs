@@ -24,16 +24,12 @@ impl Plugin for DevTools {
         answers(query).iter().map(Answer::item).collect()
     }
 
-    /// The whole result, which the row shows on one line.
-    fn detail(&mut self, query: &str, item: &Item) -> Vec<Section> {
-        answers(query)
-            .into_iter()
-            .find(|answer| {
-                answer.what == item.subtitle
-                    && matches!(&item.action, Action::Copy(text) if *text == answer.text)
-            })
-            .map(|answer| vec![Section::mono(answer.what, answer.text)])
-            .unwrap_or_default()
+    /// The whole of the text ↵ copies, which the row shows on one line or sums up.
+    fn detail(&mut self, _query: &str, item: &Item) -> Vec<Section> {
+        match &item.action {
+            Action::Copy(text) => vec![Section::mono(item.subtitle.as_str(), text.as_str())],
+            _ => Vec::new(),
+        }
     }
 }
 
