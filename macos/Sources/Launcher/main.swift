@@ -297,7 +297,7 @@ final class DetailText: NSTextView {
         textContainer?.widthTracksTextView = true
         let heading: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
-            .foregroundColor: NSColor.secondaryLabelColor,
+            .foregroundColor: NSColor.labelColor,
         ]
         let string = NSMutableAttributedString()
         for (index, section) in sections.enumerated() {
@@ -333,7 +333,9 @@ final class DetailText: NSTextView {
     static let textWidth = Metrics.width - (inset + NSTextContainer().lineFragmentPadding) * 2
 
     static let body = NSFont.systemFont(ofSize: 13)
-    static let muted: [NSAttributedString.Key: Any] = [.font: body, .foregroundColor: NSColor.secondaryLabelColor]
+    // Text in an `NSTextView` isn't vibrant, so secondary label colours vanish where a bright
+    // backdrop lightens the panel's blur: the detail's text is all `labelColor`.
+    static let plain: [NSAttributedString.Key: Any] = [.font: body, .foregroundColor: NSColor.labelColor]
     static let code: [NSAttributedString.Key: Any] = [
         .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular),
         .foregroundColor: NSColor.labelColor,
@@ -354,7 +356,7 @@ final class DetailText: NSTextView {
     static func drawImage(path: String, description: String) -> NSAttributedString {
         let unreadable = {
             log("can't read the image \(path)")
-            return NSAttributedString(string: description, attributes: muted)
+            return NSAttributedString(string: description, attributes: plain)
         }
         let maxSize = NSSize(width: textWidth, height: 240)
         let scale = NSScreen.main?.backingScaleFactor ?? 2
@@ -393,7 +395,7 @@ final class DetailText: NSTextView {
             style.firstLineHeadIndent = indent
             style.headIndent = indent + step
             style.tabStops = [NSTextTab(textAlignment: .left, location: indent + step)]
-            let line = NSMutableAttributedString(string: item.marker + "\t", attributes: muted)
+            let line = NSMutableAttributedString(string: item.marker + "\t", attributes: plain)
             line.append(draw(item.spans, inParagraph: true))
             line.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: line.length))
             string.append(line)
@@ -402,22 +404,17 @@ final class DetailText: NSTextView {
     }
 
     /// Columns as wide as their widest cell, as long as the table fits, or else as `columnWidths`
-    /// shares the room, so long cells wrap within their column. The header is bold and muted.
+    /// shares the room, so long cells wrap within their column. The header is bold.
     /// Each cell is a paragraph; the last one ends with whatever follows the table.
     static func drawTable(header: [[Span]], rows: [[[Span]]]) -> NSAttributedString {
         let gap: CGFloat = 20
         let cells = ([header] + rows).enumerated().map { index, row in
             row.map { spans in
-                let cell = NSMutableAttributedString(attributedString: draw(
+                draw(
                     index == 0 ? spans.map { var span = $0; span.style.bold = true; return span } : spans,
                     // A line break would end the row.
                     inParagraph: true
-                ))
-                if index == 0 {
-                    cell.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor,
-                                      range: NSRange(location: 0, length: cell.length))
-                }
-                return cell
+                )
             }
         }
         let needed = header.indices.map { column in
