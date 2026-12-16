@@ -572,7 +572,6 @@ pub(crate) const CURRENCIES: &[Currency] = &[
     currency_entry("TRY", 2, None, &["₺", "lira"]),
     currency_entry("ILS", 2, None, &["₪", "NIS"]),
     currency_entry("AUD", 2, None, &[]),
-    currency_entry("BGN", 2, None, &[]),
     currency_entry("BRL", 2, None, &[]),
     currency_entry("CAD", 2, None, &[]),
     currency_entry("CHF", 2, None, &[]),
