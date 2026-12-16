@@ -11,3 +11,4 @@ path = "src/devtools.rs"
 [dependencies]
 base64.workspace = true
 launcher-core.workspace = true
+percent-encoding.workspace = true

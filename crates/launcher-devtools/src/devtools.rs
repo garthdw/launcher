@@ -3,6 +3,7 @@ use base64::engine::general_purpose::{
     STANDARD, STANDARD_PAD_INDIFFERENT, URL_SAFE_PAD_INDIFFERENT,
 };
 use launcher_core::{Action, Icon, Item, Plugin, Section};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
 pub const NAME: &str = "Developer tools";
 
@@ -29,9 +30,14 @@ impl Plugin for DevTools {
 }
 
 fn answers(query: &str) -> impl Iterator<Item = Answer> {
-    [base64_encoded(query), base64_decoded(query)]
-        .into_iter()
-        .flatten()
+    [
+        base64_encoded(query),
+        base64_decoded(query),
+        url_encoded(query),
+        url_decoded(query),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 /// Text a tool made from the query, which ↵ copies.
@@ -90,18 +96,52 @@ fn base64_decoded(query: &str) -> Option<Answer> {
         STANDARD_PAD_INDIFFERENT
     };
     let text = String::from_utf8(engine.decode(query).ok()?).ok()?;
-    if text
-        .chars()
-        .any(|character| character.is_control() && !matches!(character, '\n' | '\r' | '\t'))
-    {
-        return None;
-    }
-    Some(Answer {
+    is_text(&text).then_some(Answer {
         text,
         what: "Base64 decoded",
         // Text that decodes cleanly is very likely base64, but a word could still do so by chance.
         relevance: 60,
     })
+}
+
+/// URL encoding leaves only RFC 3986's unreserved characters as they are.
+const RESERVED: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+
+/// `urlencode <text>`: the text percent-encoded, to put in any part of a URL.
+fn url_encoded(query: &str) -> Option<Answer> {
+    Some(Answer {
+        text: utf8_percent_encode(argument(query, "urlencode")?, RESERVED).to_string(),
+        what: "URL encoded",
+        relevance: 100,
+    })
+}
+
+/// Pasted text with a percent escape, such as `%20`, that decodes to text. Encoded text has no
+/// spaces, so a query with any, such as `base64 a%20b`, is for another tool.
+fn url_decoded(query: &str) -> Option<Answer> {
+    let escapes = query.as_bytes().windows(3).any(|window| {
+        matches!(window, [b'%', high, low] if high.is_ascii_hexdigit() && low.is_ascii_hexdigit())
+    });
+    if !escapes || query.contains(char::is_whitespace) {
+        return None;
+    }
+    let text = percent_decode_str(query).decode_utf8().ok()?.into_owned();
+    is_text(&text).then_some(Answer {
+        text,
+        what: "URL decoded",
+        relevance: 100,
+    })
+}
+
+/// Whether decoded `text` reads as text: no control characters but line breaks and tabs.
+fn is_text(text: &str) -> bool {
+    !text
+        .chars()
+        .any(|character| character.is_control() && !matches!(character, '\n' | '\r' | '\t'))
 }
 
 #[cfg(test)]
@@ -204,6 +244,50 @@ mod tests {
             "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZGEifQ.c2ln",
         ] {
             assert_eq!(rows(query), [], "{query}");
+        }
+    }
+
+    #[test]
+    fn url_encodes_all_but_the_unreserved_characters() {
+        assert_eq!(
+            rows("urlencode a b&c=d/é~-._"),
+            row("a%20b%26c%3Dd%2F%C3%A9~-._", "URL encoded", 100)
+        );
+        assert_eq!(rows("urlencode"), []);
+    }
+
+    #[test]
+    fn url_decodes_percent_escapes() {
+        assert_eq!(
+            rows("https://example.com/?q=caf%C3%A9%20au%20lait"),
+            row("https://example.com/?q=café au lait", "URL decoded", 100)
+        );
+        assert_eq!(
+            rows("a+b%2Bc"),
+            row("a+b+c", "URL decoded", 100),
+            "a plus stays, as only forms write a space as one"
+        );
+        assert_eq!(rows("line%0Atwo"), row("line\ntwo", "URL decoded", 100));
+    }
+
+    #[test]
+    fn leaves_percent_signs_that_escape_nothing() {
+        for query in [
+            "50%",
+            "50% of 30",
+            "100%zz",
+            "%2",
+            // Not UTF-8, or a control character.
+            "%FF%FE",
+            "a%00b",
+            // Text with spaces isn't encoded, and goes to the keyword's tool.
+            "urlencode %20",
+            "base64 a%20b",
+        ] {
+            assert!(
+                rows(query).iter().all(|(_, what, _)| what != "URL decoded"),
+                "{query}"
+            );
         }
     }
 }

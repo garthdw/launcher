@@ -29,6 +29,8 @@ libc = "0.2.191"
 notify = "9.0.0"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFError", "CFString", "CFURL"] }
 objc2-security = { version = "0.3.2", default-features = false, features = ["SecBase", "SecItem"] }
+# The version url uses.
+percent-encoding = "2.3.2"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 # `preserve_order`, so a decoded JWT shows its claims in the token's order.

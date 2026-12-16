@@ -26,7 +26,8 @@
 #jwt = true
 # Says when a cron schedule runs, such as "0 10 * * *".
 #cron = true
-# Developer tools: decodes pasted base64, and "base64 hello" encodes.
+# Developer tools: decodes pasted base64 and URL encoding, and "base64 hello" or "urlencode a b"
+# encodes.
 #devtools = true
 # Finds and opens apps.
 #apps = true

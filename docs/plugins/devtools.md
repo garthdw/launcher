@@ -1,6 +1,6 @@
 ---
 title: Developer tools
-description: Encode and decode base64 in the panel.
+description: Encode and decode base64 and URLs in the panel.
 page_type: concept
 weight: 45
 ---
@@ -32,5 +32,23 @@ Launcher decodes a pasted string only when it can't be an ordinary word:
 - It decodes to text, not other bytes.
 
 A word that's base64 by chance, such as `Reminder`, shows nothing.
+
+## URL encoding
+
+Type `urlencode` and the text to percent-encode it for any part of a URL. Launcher leaves letters, digits and `-`, `.`, `_` and `~` as they are:
+
+```text
+urlencode a b&c=d/é~-._
+a%20b%26c%3Dd%2F%C3%A9~-._
+```
+
+Paste text with a percent escape, such as `%20`, to decode it:
+
+```text
+https://example.com/?q=caf%C3%A9%20au%20lait
+https://example.com/?q=café au lait
+```
+
+Launcher decodes only text without spaces, as encoded text has none, and only when the result is text. A `+` stays a `+`: only forms write a space as `+`.
 
 To turn the developer tools off, set `devtools = false` under `[plugins]` in the [settings file](../configuration.md).
