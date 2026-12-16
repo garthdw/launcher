@@ -35,6 +35,11 @@
           "description": "Says when a cron schedule runs, such as \"0 10 * * *\".",
           "default": true
         },
+        "devtools": {
+          "type": "boolean",
+          "description": "Developer tools: \"encode a b\" and \"decode YSBi\" in base64 and URL encoding; \"hash a b\", or \"md5\", \"sha1\" or \"sha256\" with text; pasted base64 or URL encoding decodes, and pasted JSON shows pretty-printed and minified.",
+          "default": true
+        },
         "apps": {
           "type": "boolean",
           "description": "Finds and opens apps.",

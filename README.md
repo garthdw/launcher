@@ -18,6 +18,7 @@ calculation without its unit or to full precision.
 | Dates relative to now | <a href="docs/screenshots/date.png"><img src="docs/screenshots/date.png" width="320" alt="now + 90 days gives a date in March"></a> |
 | Cron schedules, with their next runs | <a href="docs/screenshots/cron.png"><img src="docs/screenshots/cron.png" width="320" alt="A cron schedule's description and next runs in UTC and local time"></a> |
 | JSON Web Tokens, decoded | <a href="docs/screenshots/jwt.png"><img src="docs/screenshots/jwt.png" width="320" alt="A decoded token's header, payload and times"></a> |
+| Developer tools | `encode a b` or `decode YSBi` in base64 and URL encoding; `hash a b` in MD5, SHA-1 and SHA-256; pasted base64 or a URL with `%20` decodes by itself, and pasted JSON shows pretty-printed and minified |
 | Window layouts, by hotkey | ⌃⌥ with an arrow for halves, U I J K for quarters, D F G for thirds, ↵ to maximise; ⌃⌥⌘ ← or → for another display |
 
 ## Build
@@ -114,7 +115,7 @@ pbpaste | ~/Applications/Launcher.app/Contents/MacOS/Launcher secret set kagi
 
 - [Using the panel](docs/using-the-panel.md): results, details and keys.
 - [Calculator](docs/plugins/calculator/_index.md) and [units](docs/plugins/calculator/units.md): what you can type, and what it gives.
-- [Apps and System Settings](docs/plugins/apps-and-settings.md), [cron schedules](docs/plugins/cron.md), [JSON Web Tokens](docs/plugins/jwt.md) and [Kagi](docs/plugins/kagi.md).
+- [Apps and System Settings](docs/plugins/apps-and-settings.md), [cron schedules](docs/plugins/cron.md), [JSON Web Tokens](docs/plugins/jwt.md), [developer tools](docs/plugins/devtools.md) and [Kagi](docs/plugins/kagi.md).
 - [Window management](docs/window-management.md): layouts and display moves.
 - [Configuration](docs/configuration.md) and [command line](docs/command-line.md).
 - [Architecture](docs/architecture.md): how it works inside.

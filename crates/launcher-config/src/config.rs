@@ -56,6 +56,7 @@ pub struct EnabledPlugins {
     pub calculator: bool,
     pub jwt: bool,
     pub cron: bool,
+    pub devtools: bool,
     pub apps: bool,
     pub system_settings: bool,
     pub kagi: bool,
@@ -67,6 +68,7 @@ impl Default for EnabledPlugins {
             calculator: true,
             jwt: true,
             cron: true,
+            devtools: true,
             apps: true,
             system_settings: true,
             kagi: true,
@@ -404,6 +406,7 @@ mod tests {
                 calculator: true,
                 jwt: false,
                 cron: true,
+                devtools: true,
                 apps: true,
                 system_settings: true,
                 kagi: true,
@@ -452,7 +455,7 @@ mod tests {
         );
         assert_eq!(
             error("[plugins]\ncalculater = false\n"),
-            "line 2: unknown field `calculater`, expected one of `calculator`, `jwt`, `cron`, `apps`, `system_settings`, `kagi`"
+            "line 2: unknown field `calculater`, expected one of `calculator`, `jwt`, `cron`, `devtools`, `apps`, `system_settings`, `kagi`"
         );
         assert_eq!(
             error("[kagi]\nprefix = \"k g\"\n"),

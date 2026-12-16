@@ -41,6 +41,7 @@ The app logs to stderr (`log(…)` in Swift, `launcher_core::log!` in Rust). Whe
 - `crates/launcher-calc`: a calculator of our own for arithmetic, units, currency and dates relative to now: `expression.rs` reads and evaluates a query, `units.rs` holds the units and quantities, in f64. ECB exchange rates are cached on disk and refreshed in the background. Nothing outlives a query.
 - `crates/launcher-cron`: says when a cron schedule runs, from a crontab or AWS, read in UTC.
 - `crates/launcher-jwt`: decodes a pasted JSON Web Token (signature not verified).
+- `crates/launcher-devtools`: one plugin of small developer conversions, so far base64, URL encoding, JSON and hashes. `encode <text>`, `decode <text>` and `hash <text>` show a row per encoding or hash; pasted text decodes only where it can't be anything else, such as base64 that can't be a word. Pasted JSON is reformatted as text, not parsed into values, so numbers keep their digits.
 - `crates/launcher-kagi`: web search with Kagi for queries starting with its prefix: a row that opens kagi.com in the browser, and with an API token, results from Kagi's Search API fetched on a background thread once typing pauses.
 - `crates/launcher-secret`: secrets such as API tokens in the platform's secret store (the login keychain through Security.framework on macOS; Linux to come), read on demand, and the `secret` command.
 - `crates/launcher-system-settings`: finds the panes of macOS's System Settings and the settings in them, from the search terms in each pane's bundle, read once on a background thread.

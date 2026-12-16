@@ -56,6 +56,8 @@ pub enum Icon {
     Clock,
     Search,
     Warning,
+    /// Text in a developer's format, such as base64.
+    Code,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -27,7 +27,7 @@ centre = "none"
 If the file has a mistake, Launcher keeps the settings it had and shows an alert that names the line, such as:
 
 ```text
-~/.config/launcher/config.toml: line 9: unknown field `calculater`, expected one of `calculator`, `jwt`, `cron`, `apps`, `system_settings`, `kagi`
+~/.config/launcher/config.toml: line 9: unknown field `calculater`, expected one of `calculator`, `jwt`, `cron`, `devtools`, `apps`, `system_settings`, `kagi`
 ```
 
 At launch, a file with a mistake gives the defaults, with the same alert.
@@ -61,6 +61,7 @@ Each plugin is on unless set to `false`.
 | `calculator` | [Calculator](plugins/calculator/_index.md): arithmetic, units, currencies and dates |
 | `jwt` | [JSON Web Tokens](plugins/jwt.md) |
 | `cron` | [Cron schedules](plugins/cron.md) |
+| `devtools` | [Developer tools](plugins/devtools.md): base64, URL encoding, JSON and hashes |
 | `apps` | [Apps](plugins/apps-and-settings.md#apps) |
 | `system_settings` | [System Settings](plugins/apps-and-settings.md#system-settings) panes and settings |
 | `kagi` | [Kagi web search](plugins/kagi.md) |

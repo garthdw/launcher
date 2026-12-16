@@ -1,0 +1,19 @@
+[package]
+name = "launcher-devtools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/devtools.rs"
+
+[dependencies]
+base64.workspace = true
+launcher-core.workspace = true
+md-5.workspace = true
+percent-encoding.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+sha2.workspace = true

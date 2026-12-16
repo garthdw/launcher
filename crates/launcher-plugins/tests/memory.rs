@@ -10,6 +10,7 @@ use std::time::Duration;
 use launcher_calc::Calc;
 use launcher_core::Plugins;
 use launcher_cron::Cron;
+use launcher_devtools::DevTools;
 use launcher_jwt::Jwt;
 use launcher_kagi::Kagi;
 
@@ -52,6 +53,10 @@ fn type_script(plugins: &mut Plugins) {
         "0xff + 0b101",
         "3 m + 2 s",
         "cron(0 10 * * ? *)",
+        "encode hello world",
+        "decode a%20b&c",
+        "hash hello world",
+        "sha256 hello world",
         "visual studio code",
     ] {
         for (end, _) in text.char_indices().skip(1).chain([(text.len(), ' ')]) {
@@ -61,6 +66,9 @@ fn type_script(plugins: &mut Plugins) {
     plugins.query(
         "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyLCJleHAiOjE5MTYyMzkwMjJ9.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yQsw5c",
     );
+    plugins.query("aGVsbG8gd29ybGQ=");
+    plugins.query("https://example.com/?q=caf%C3%A9%20au%20lait");
+    plugins.query(r#"{"name": "launcher", "tools": ["base64", "url", "json"], "size": 2.50}"#);
 }
 
 #[test]
@@ -71,6 +79,7 @@ fn plugins_stay_in_budget_and_dont_grow() -> Result<(), Box<dyn std::error::Erro
         Box::new(Calc::new()),
         Box::new(Jwt),
         Box::new(Cron),
+        Box::new(DevTools),
         Box::new(Kagi::new(
             "k".into(),
             Duration::from_millis(400),
