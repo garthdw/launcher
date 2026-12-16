@@ -81,12 +81,24 @@ impl Apps {
         frecency_path: Option<PathBuf>,
         changed: ResultsChanged,
     ) -> Self {
+        let (sender, receiver) = mpsc::channel();
+        let watcher = watch(sender).map(|watcher| Arc::new(Mutex::new(watcher)));
+        Self::indexing(roots, frecency_path, changed, watcher, receiver)
+    }
+
+    /// Rescans after each burst of `changes`, which `watcher`, if any, sends once `keep_index`
+    /// has it watch the roots.
+    fn indexing(
+        roots: Vec<PathBuf>,
+        frecency_path: Option<PathBuf>,
+        changed: ResultsChanged,
+        watcher: Option<Arc<Mutex<RecommendedWatcher>>>,
+        receiver: Receiver<()>,
+    ) -> Self {
         let roots: Vec<PathBuf> = roots.iter().map(|root| resolve(root)).collect();
         let usage = frecency_path.as_deref().map(load_usage).unwrap_or_default();
         let saver = frecency_path.map(Saver::start);
         let index = Arc::new(Mutex::new(Vec::new()));
-        let (sender, receiver) = mpsc::channel();
-        let watcher = watch(sender).map(|watcher| Arc::new(Mutex::new(watcher)));
         // Last, so a panic starting the plugin can't leave the scan running.
         thread::spawn({
             let index = Arc::downgrade(&index);
