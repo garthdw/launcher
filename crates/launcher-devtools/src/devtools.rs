@@ -4,6 +4,7 @@ use base64::engine::general_purpose::{
 };
 use launcher_core::{Action, Icon, Item, Plugin, Section};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
+use serde::de::IgnoredAny;
 
 pub const NAME: &str = "Developer tools";
 
@@ -56,6 +57,7 @@ fn answers(query: &str) -> Vec<Answer> {
             .iter()
             .filter(|encoding| (encoding.unmistakable)(query))
             .filter_map(|encoding| encoding.decoded(query, encoding.pasted_relevance))
+            .chain(json(query))
             .collect()
     }
 }
@@ -180,6 +182,85 @@ fn unmistakable_url(query: &str) -> bool {
         matches!(window, [b'%', high, low] if high.is_ascii_hexdigit() && low.is_ascii_hexdigit())
     });
     escapes && !query.contains(char::is_whitespace)
+}
+
+/// A pasted JSON object or array, pretty-printed and minified, leaving out the form it's
+/// already in.
+fn json(query: &str) -> Vec<Answer> {
+    // Scalars, such as `12`, are for the calculator.
+    if !query.starts_with(['{', '[']) || serde_json::from_str::<IgnoredAny>(query).is_err() {
+        return Vec::new();
+    }
+    [
+        (reformat(query, true), "JSON pretty-printed"),
+        (reformat(query, false), "JSON minified"),
+    ]
+    .into_iter()
+    .filter(|(text, _)| text != query)
+    .map(|(text, what)| Answer {
+        text,
+        what: what.into(),
+        relevance: 100,
+    })
+    .collect()
+}
+
+/// Valid `json` with its whitespace replaced: two spaces of indent when `pretty`, none
+/// otherwise. Reformatting the text rather than a parsed value keeps every number as written,
+/// such as `1e3` or integers past 2⁶⁴, and the keys in their order.
+fn reformat(json: &str, pretty: bool) -> String {
+    let mut formatted = String::with_capacity(json.len());
+    let mut depth = 0_usize;
+    let new_line = |formatted: &mut String, depth: usize| {
+        if pretty {
+            formatted.push('\n');
+            formatted.extend(std::iter::repeat_n("  ", depth));
+        }
+    };
+    let mut characters = json.chars().peekable();
+    let (mut in_string, mut escaped) = (false, false);
+    while let Some(character) = characters.next() {
+        if in_string {
+            formatted.push(character);
+            match character {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match character {
+            '"' => {
+                in_string = true;
+                formatted.push(character);
+            }
+            '{' | '[' => {
+                formatted.push(character);
+                while characters.next_if(|next| next.is_whitespace()).is_some() {}
+                let close = if character == '{' { '}' } else { ']' };
+                if let Some(close) = characters.next_if_eq(&close) {
+                    formatted.push(close);
+                } else {
+                    depth += 1;
+                    new_line(&mut formatted, depth);
+                }
+            }
+            '}' | ']' => {
+                depth = depth.saturating_sub(1);
+                new_line(&mut formatted, depth);
+                formatted.push(character);
+            }
+            ',' => {
+                formatted.push(character);
+                new_line(&mut formatted, depth);
+            }
+            ':' => formatted.push_str(if pretty { ": " } else { ":" }),
+            _ if character.is_whitespace() => {}
+            _ => formatted.push(character),
+        }
+    }
+    formatted
 }
 
 /// Whether decoded `text` reads as text: no control characters but line breaks and tabs.
@@ -391,6 +472,75 @@ mod tests {
                 rows(query).iter().all(|(_, what, _)| what != "URL decoded"),
                 "{query}"
             );
+        }
+    }
+
+    #[test]
+    fn pasted_json_shows_pretty_printed_and_minified() {
+        let pretty = "{\n  \"b\": [1, 2.50, 1e3],\n  \"a\": {}\n}";
+        assert_eq!(
+            rows(r#"{"b":[1,2.50,1e3],  "a":{ }}"#),
+            row_pair(
+                (
+                    "{\n  \"b\": [\n    1,\n    2.50,\n    1e3\n  ],\n  \"a\": {}\n}",
+                    "JSON pretty-printed"
+                ),
+                (r#"{"b":[1,2.50,1e3],"a":{}}"#, "JSON minified"),
+                100
+            ),
+            "numbers keep their text, keys their order, and empty containers stay together"
+        );
+        assert_eq!(
+            rows(pretty).last(),
+            Some(&(
+                r#"{"b":[1,2.50,1e3],"a":{}}"#.into(),
+                "JSON minified".into(),
+                100
+            ))
+        );
+    }
+
+    #[test]
+    fn json_strings_keep_their_spaces_and_escapes() {
+        assert_eq!(
+            rows(r#"[ "a , b", "say \"hi\" : \\" ]"#),
+            row_pair(
+                (
+                    "[\n  \"a , b\",\n  \"say \\\"hi\\\" : \\\\\"\n]",
+                    "JSON pretty-printed"
+                ),
+                (r#"["a , b","say \"hi\" : \\"]"#, "JSON minified"),
+                100
+            )
+        );
+    }
+
+    #[test]
+    fn json_already_in_a_form_shows_only_the_other() {
+        assert_eq!(
+            rows("[1,2]"),
+            row("[\n  1,\n  2\n]", "JSON pretty-printed", 100)
+        );
+        assert_eq!(
+            rows("[18446744073709551616]"),
+            row("[\n  18446744073709551616\n]", "JSON pretty-printed", 100),
+            "an integer past 2⁶⁴ keeps every digit"
+        );
+        assert_eq!(rows("[]"), [], "nothing to reformat");
+    }
+
+    #[test]
+    fn leaves_what_isnt_a_json_object_or_array() {
+        for query in [
+            "{",
+            "[1, 2",
+            "{\"a\": 1} trailing",
+            "{a: 1}",
+            "\"just a string\"",
+            "12",
+            "[1, 2] + [3]",
+        ] {
+            assert_eq!(rows(query), [], "{query}");
         }
     }
 }

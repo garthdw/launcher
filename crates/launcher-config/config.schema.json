@@ -37,7 +37,7 @@
         },
         "devtools": {
           "type": "boolean",
-          "description": "Developer tools: \"encode a b\" and \"decode YSBi\" in base64 and URL encoding, and pasted base64 or URL encoding decodes.",
+          "description": "Developer tools: \"encode a b\" and \"decode YSBi\" in base64 and URL encoding; pasted base64 or URL encoding decodes, and pasted JSON shows pretty-printed and minified.",
           "default": true
         },
         "apps": {

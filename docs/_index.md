@@ -16,7 +16,7 @@ It does a few things, and keeps out of the way the rest of the time: it's built 
 - Open apps, and the panes and settings of System Settings.
 - Calculate, and convert units, currencies and times.
 - Read cron schedules and JSON Web Tokens.
-- Encode and decode base64 and URLs.
+- Encode and decode base64 and URLs, and reformat JSON.
 - Search the web with Kagi.
 - Lay out windows with a hotkey.
 
@@ -39,7 +39,7 @@ To keep macOS from asking again for the Accessibility permission after each buil
 - [Calculator](plugins/calculator/_index.md): arithmetic, units, currencies and dates, with every [unit](plugins/calculator/units.md) it knows.
 - [Apps and System Settings](plugins/apps-and-settings.md): what Launcher finds, and how it ranks it.
 - [Cron schedules](plugins/cron.md) and [JSON Web Tokens](plugins/jwt.md): paste one to read it.
-- [Developer tools](plugins/devtools.md): encode and decode base64 and URLs.
+- [Developer tools](plugins/devtools.md): encode and decode base64 and URLs, and reformat JSON.
 - [Search the web with Kagi](plugins/kagi.md): in the browser, or in the panel with an API token.
 
 ## Reference

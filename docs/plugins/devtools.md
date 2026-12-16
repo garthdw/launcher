@@ -1,6 +1,6 @@
 ---
 title: Developer tools
-description: Encode and decode base64 and URLs in the panel.
+description: Encode and decode base64 and URLs, and reformat JSON, in the panel.
 page_type: concept
 weight: 45
 ---
@@ -47,5 +47,26 @@ https://example.com/?q=café au lait    URL decoded
 - Base64 needs at least 8 characters, a digit, a symbol, or capitals and lowercase letters after the first letter. A word that's base64 by chance, such as `Reminder`, shows nothing.
 - URL encoding needs a percent escape, such as `%20`, and no spaces.
 - Both must decode to text, not other bytes.
+
+## JSON
+
+Paste a JSON object or array to get two rows: the JSON pretty-printed, with two spaces of indent, and minified. Pasting `{"b":[1,2.50,1e3],  "a":{ }}` gives:
+
+```json
+{
+  "b": [
+    1,
+    2.50,
+    1e3
+  ],
+  "a": {}
+}
+```
+
+```json
+{"b":[1,2.50,1e3],"a":{}}
+```
+
+The pretty-printed row fits its JSON on one line; → shows it with its line breaks. Launcher changes only the whitespace, so keys keep their order and numbers keep their digits, such as `2.50` and `1e3`. JSON that's already in one of the forms shows only the other.
 
 To turn the developer tools off, set `devtools = false` under `[plugins]` in the [settings file](../configuration.md).

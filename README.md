@@ -18,7 +18,7 @@ calculation without its unit or to full precision.
 | Dates relative to now | <a href="docs/screenshots/date.png"><img src="docs/screenshots/date.png" width="320" alt="now + 90 days gives a date in March"></a> |
 | Cron schedules, with their next runs | <a href="docs/screenshots/cron.png"><img src="docs/screenshots/cron.png" width="320" alt="A cron schedule's description and next runs in UTC and local time"></a> |
 | JSON Web Tokens, decoded | <a href="docs/screenshots/jwt.png"><img src="docs/screenshots/jwt.png" width="320" alt="A decoded token's header, payload and times"></a> |
-| Developer tools | `encode a b` or `decode YSBi` in base64 and URL encoding; pasted base64 or a URL with `%20` decodes by itself |
+| Developer tools | `encode a b` or `decode YSBi` in base64 and URL encoding; pasted base64 or a URL with `%20` decodes by itself, and pasted JSON shows pretty-printed and minified |
 | Window layouts, by hotkey | ⌃⌥ with an arrow for halves, U I J K for quarters, D F G for thirds, ↵ to maximise; ⌃⌥⌘ ← or → for another display |
 
 ## Build

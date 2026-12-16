@@ -689,6 +689,8 @@ dependencies = [
  "base64",
  "launcher-core",
  "percent-encoding",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

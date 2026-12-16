@@ -66,6 +66,7 @@ fn type_script(plugins: &mut Plugins) {
     );
     plugins.query("aGVsbG8gd29ybGQ=");
     plugins.query("https://example.com/?q=caf%C3%A9%20au%20lait");
+    plugins.query(r#"{"name": "launcher", "tools": ["base64", "url", "json"], "size": 2.50}"#);
 }
 
 #[test]
