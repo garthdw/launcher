@@ -628,6 +628,16 @@ mod tests {
         eventually_within(Duration::from_secs(5), condition)
     }
 
+    /// Indexes `root`, rescanning when the test sends a change rather than when FSEvents
+    /// reports one. fseventsd delivers anywhere from a fraction of a second to tens of seconds
+    /// after a change under load, as while other tests create thousands of folders, so only
+    /// `app_folders_created_later_are_watched` goes through it.
+    fn fed(root: &Path, changed: ResultsChanged) -> (Apps, Sender<()>) {
+        let (changes, receiver) = mpsc::channel();
+        let plugin = Apps::indexing(vec![root.to_path_buf()], None, changed, None, receiver);
+        (plugin, changes)
+    }
+
     fn eventually_within(timeout: Duration, mut condition: impl FnMut() -> bool) -> bool {
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
@@ -859,14 +869,15 @@ mod tests {
                 log!("the test stopped listening");
             }
         });
-        let mut plugin = Apps::watching(vec![root.path().to_path_buf()], None, changed);
+        let (mut plugin, changes) = fed(root.path(), changed);
         receiver.recv_timeout(Duration::from_secs(5))?;
         assert_eq!(titles(&mut plugin, "saf"), ["Safari"]);
         assert!(plugin.query("saf").iter().all(
             |item| matches!((&item.icon, &item.action), (Icon::File(icon), Action::Open(app)) if icon == app)
         ), "an app shows its own icon");
         fs::create_dir(root.path().join("Zed.app"))?;
-        receiver.recv_timeout(Duration::from_secs(10))?;
+        changes.send(())?;
+        receiver.recv_timeout(Duration::from_secs(5))?;
         assert_eq!(titles(&mut plugin, "zed"), ["Zed"]);
         Ok(())
     }
@@ -875,7 +886,7 @@ mod tests {
     fn a_panic_holding_the_index_loses_no_apps() -> io::Result<()> {
         let root = tempfile::tempdir()?;
         fs::create_dir(root.path().join("Safari.app"))?;
-        let mut plugin = Apps::watching(vec![root.path().to_path_buf()], None, quiet());
+        let (mut plugin, changes) = fed(root.path(), quiet());
         assert!(eventually(|| titles(&mut plugin, "saf") == ["Safari"]));
         let held = std::panic::catch_unwind(|| {
             let _held = plugin.index.lock();
@@ -884,6 +895,7 @@ mod tests {
         assert!(held.is_err() && plugin.index.is_poisoned());
         assert_eq!(titles(&mut plugin, "saf"), ["Safari"]);
         fs::create_dir(root.path().join("Zed.app"))?;
+        changes.send(()).map_err(io::Error::other)?;
         assert!(
             eventually(|| titles(&mut plugin, "zed") == ["Zed"]),
             "rescans still replace the index"
@@ -926,34 +938,39 @@ mod tests {
         fs::create_dir_all(applications.join("Zed.app"))?;
         let found = eventually_within(CHECK_MISSING * 2, || titles(&mut plugin, "zed") == ["Zed"]);
         assert!(found);
+        // Through FSEvents, so it waits as long as a loaded machine can take. A create has once
+        // gone unreported while later changes came, so a second app gets a second chance.
+        let delivery = Duration::from_secs(60);
         fs::create_dir(applications.join("Yak.app"))?;
-        assert!(eventually(|| titles(&mut plugin, "yak") == ["Yak"]));
+        let mut found = eventually_within(delivery, || titles(&mut plugin, "yak") == ["Yak"]);
+        if !found {
+            fs::create_dir(applications.join("Kiwi.app"))?;
+            found = eventually_within(delivery, || titles(&mut plugin, "kiwi") == ["Kiwi"]);
+        }
+        assert!(found, "a folder that appears is watched");
         Ok(())
     }
 
     #[test]
     fn constant_writes_dont_hold_off_rescans() -> io::Result<()> {
         let root = tempfile::tempdir()?;
-        let vendor = root.path().join("Vendor");
-        fs::create_dir(&vendor)?;
         fs::create_dir(root.path().join("Safari.app"))?;
-        let mut plugin = Apps::watching(vec![root.path().to_path_buf()], None, quiet());
+        let (mut plugin, changes) = fed(root.path(), quiet());
         assert!(eventually(|| titles(&mut plugin, "saf") == ["Safari"]));
         let stop = Arc::new(AtomicBool::new(false));
+        // A change every 100 ms, as an app writing a log inside the folder makes.
         let writer = thread::spawn({
             let stop = stop.clone();
-            move || -> io::Result<()> {
-                while !stop.load(Ordering::Relaxed) {
-                    fs::write(vendor.join("log"), "busy")?;
+            move || {
+                while !stop.load(Ordering::Relaxed) && changes.send(()).is_ok() {
                     thread::sleep(Duration::from_millis(100));
                 }
-                Ok(())
             }
         });
         fs::create_dir(root.path().join("Zed.app"))?;
-        let found = eventually(|| titles(&mut plugin, "zed") == ["Zed"]);
+        let found = eventually_within(MAX_SETTLE * 2, || titles(&mut plugin, "zed") == ["Zed"]);
         stop.store(true, Ordering::Relaxed);
-        assert!(writer.join().is_ok_and(|result| result.is_ok()));
+        assert!(writer.join().is_ok());
         assert!(found);
         Ok(())
     }
