@@ -81,3 +81,13 @@ A change is done when it works in the real app, not just when tests pass. Run it
 ## Docs
 
 `docs/` holds the user and contributor docs, which `docs-site/` (Hugo, Hextra theme) publishes to GitHub Pages from `main`. When a change makes a page wrong or incomplete, update the page in the same change. `docs/contributing/writing-docs.md` has the page types and style; `scripts/docs` must pass with no warnings.
+
+## Project workflow
+
+- Decisions and follow-ups are recorded on GitHub issues, not in agent memory. Before starting work on an issue, read its comments: decisions recorded there are settled.
+- How-tos and conventions belong in this file, `docs/` or a skill, never only in an agent's memory.
+- Never rewrite pushed history: no force push, no amending a pushed commit. Restack by merging the base in.
+- Every issue gets one type label (`feature`, `bug`, `perf`, `chore`, `docs`, `exploration`, `tracker`); `needs-decision` and `parked` mark status.
+- A milestone is a deliverable: something that ships, with a description that says when it's done. It closes when it ships, and its "decisions and order" tracker issue drives it (the `milestone` skill). Ongoing concerns, such as performance, are labels, not milestones.
+- Add dependencies with `cargo add` at their latest version, to `[workspace.dependencies]`, used from crates with `.workspace = true`.
+- How-tos live as skills in `.claude/skills`: `pr`, `drive-app`, `milestone`, `bump-deps`. Read the one that fits before starting.
