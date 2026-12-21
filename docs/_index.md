@@ -1,17 +1,17 @@
 ---
 title: Launcher
-description: A keyboard launcher for macOS that calculates, converts, finds apps and settings, and lays out windows, in as little memory as possible.
+description: A keyboard launcher for macOS that calculates, converts, finds apps and settings, and lays out windows. Fast, native and light on memory.
 page_type: overview
 weight: 0
 ---
 
 # Launcher
 
-Launcher is a keyboard launcher for macOS. Press ⌥Space in any app, type, and press ↵.
+Launcher is a fast, native keyboard launcher for macOS. Press ⌥Space in any app, type, and press ↵.
 
 ![100 N to lbf gives 22.4809 lbf](screenshots/units.png)
 
-It does a few things, and keeps out of the way the rest of the time: it's built to use as little memory as possible, running or idle.
+It does a few things, and keeps out of the way the rest of the time, light on memory whether running or idle.
 
 - Open apps, and the panes and settings of System Settings.
 - Calculate, and convert units, currencies and times.
