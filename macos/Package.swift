@@ -17,7 +17,7 @@ let package = Package(
                 .linkedLibrary("launcher_ffi"),
             ]
         ),
-        // What the launcher and the settings window share about the config file.
+        // What the launcher and the settings window share: the config file and the keys of hotkeys.
         .target(name: "SettingsFile", dependencies: ["LauncherFFI"]),
         .target(name: "PanelLayout"),
         .testTarget(name: "PanelLayoutTests", dependencies: ["PanelLayout"]),
