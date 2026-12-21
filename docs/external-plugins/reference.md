@@ -155,6 +155,8 @@ A slow answer, such as a reply from a language model, can show as it arrives. Ad
 - Launcher redraws at most every 50 ms, so a plugin can write as often as it likes.
 - Typing again, closing the panel or a timeout stops the stream: Launcher sends a `persistent` plugin `cancel` and kills a `oneshot` one.
 
+The [ping example](https://github.com/garthdw/launcher/tree/main/examples/plugins/ping) streams each reply into the detail as it arrives.
+
 ### Items
 
 | Field | Default | Description |

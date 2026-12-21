@@ -1669,7 +1669,7 @@ printf '{"id":%s,"items":[{"title":"Got %s","action":{"copy":"ok"}}]}\n' "$id" "
             .map(|plugin| plugin.manifest.name.as_str())
             .collect();
         names.sort_unstable();
-        assert_eq!(names, ["clipboard", "snippets", "web-search"]);
+        assert_eq!(names, ["clipboard", "ping", "snippets", "web-search"]);
     }
 
     #[test]
