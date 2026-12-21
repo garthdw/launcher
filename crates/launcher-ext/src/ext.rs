@@ -380,16 +380,13 @@ impl ExternalPlugin {
     }
 
     /// Stops the query and invoke in flight, whose answers would go unseen, and forgets the
-    /// latest answer and a failed invoke; true if there was any of these to drop.
-    fn forget(&mut self) -> bool {
+    /// latest answer and a failed invoke.
+    fn forget(&mut self) {
         let mut state = lock(&self.shared.state);
-        let had_any = state.wanted.is_some()
-            || state.answered.take().is_some()
-            || !matches!(state.invoke_status, InvokeStatus::Idle);
+        state.answered = None;
         state.invoke_status.cancel();
         drop(state);
         self.want_query(None);
-        had_any
     }
 }
 
@@ -767,12 +764,8 @@ impl Plugin for ExternalPlugin {
         lock(&self.shared.state).pending_action.take()
     }
 
-    /// What was dropped would otherwise still show when the panel comes back, as the shell asks
-    /// again only for results that changed.
     fn hidden(&mut self) {
-        if self.forget() {
-            (self.shared.changed)();
-        }
+        self.forget();
     }
 
     fn loading(&self) -> bool {
@@ -1300,26 +1293,6 @@ printf '{"id":%s,"items":[{"title":"Got %s","action":{"copy":"ok"}}]}\n' "$id" "
     }
 
     #[test]
-    fn hiding_the_panel_says_the_results_changed_when_it_drops_any()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let folder = tempfile::tempdir()?;
-        let (mut plugin, rx) = echoing_provider(folder.path())?;
-        plugin.hidden();
-        assert!(rx.try_recv().is_err(), "nothing to drop");
-        plugin.query("ab");
-        rx.recv_timeout(Duration::from_secs(2))?;
-        plugin.hidden();
-        assert!(
-            rx.try_recv().is_ok(),
-            "the answer goes, so reopening asks again"
-        );
-        plugin.query("cd");
-        plugin.hidden();
-        assert!(rx.try_recv().is_ok(), "a wanted query goes");
-        Ok(())
-    }
-
-    #[test]
     fn a_provider_is_loading_only_while_its_query_is_wanted()
     -> Result<(), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;
@@ -1343,8 +1316,7 @@ printf '{"id":%s,"items":[{"title":"Got %s","action":{"copy":"ok"}}]}\n' "$id" "
         assert!(plugin.loading());
         plugin.hidden();
         assert!(!plugin.loading(), "hiding the panel cancels it");
-        assert!(rx.try_recv().is_ok(), "hiding says the results changed");
-        assert!(rx.try_recv().is_err(), "and no answer arrives");
+        assert!(rx.try_recv().is_err(), "no answer arrives");
         Ok(())
     }
 
