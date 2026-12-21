@@ -210,7 +210,13 @@ pub enum Action {
     /// Puts text in the query field and keeps the panel open.
     Fill(String),
     /// Runs the producing plugin asynchronously on Enter; the panel stays open until it finishes.
-    Invoke,
+    /// `id` tells the plugin which of the item's invocations it is, as an item's menu can offer
+    /// several, and `title` names it there. Boxed, which keeps `Action`, and so every `Item`,
+    /// no bigger than `Confirm` makes it.
+    Invoke {
+        id: Box<str>,
+        title: Box<str>,
+    },
     /// The item only says something, such as that work is under way; the shell draws it muted.
     Nothing,
     /// `action`, run only on a second ↵ within `CONFIRM_WINDOW`, for one a stray ↵ mustn't run,
@@ -666,7 +672,7 @@ impl Plugins {
             Action::Copy(text) => vec![Action::Paste(text.clone())],
             Action::Paste(text) => vec![Action::Copy(text.clone())],
             // `confirmed` leaves no confirmation.
-            Action::Fill(_) | Action::Invoke | Action::Confirm { .. } => Vec::new(),
+            Action::Fill(_) | Action::Invoke { .. } | Action::Confirm { .. } => Vec::new(),
             Action::Open(path) | Action::Reveal(path) => vec![
                 Action::Reveal(path.clone()),
                 Action::Copy(path.to_string_lossy().into_owned()),
@@ -1467,9 +1473,17 @@ mod tests {
     }
 
     fn restart() -> Action {
+        asking("Restart now?", "restart")
+    }
+
+    /// Invokes `id` once the user confirms `prompt`.
+    fn asking(prompt: &str, id: &str) -> Action {
         Action::Confirm {
-            prompt: "Restart now?".into(),
-            action: Box::new(Action::Invoke),
+            prompt: prompt.into(),
+            action: Box::new(Action::Invoke {
+                id: id.into(),
+                title: "Run".into(),
+            }),
         }
     }
 
@@ -1564,12 +1578,8 @@ mod tests {
         let mut selection = Selection::default();
         let apps = groups(&[("Apps", &["Safari"])]);
         selection.show("sa", &apps);
-        let force_quit = Action::Confirm {
-            prompt: "Force quit Safari?".into(),
-            action: Box::new(Action::Invoke),
-        };
-        let (plugin, quitting) = chosen(&apps[0], 0, restart());
-        let (_, force_quitting) = chosen(&apps[0], 0, force_quit);
+        let (plugin, quitting) = chosen(&apps[0], 0, asking("Quit Safari?", "quit"));
+        let (_, force_quitting) = chosen(&apps[0], 0, asking("Force quit Safari?", "force"));
         let now = Instant::now();
         selection.confirm(plugin, &quitting, now);
         assert!(!selection.confirm(plugin, &force_quitting, now));

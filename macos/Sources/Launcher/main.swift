@@ -1309,7 +1309,7 @@ extension Action {
         case .open, .openUrl: "Open"
         case .reveal: "Show in Finder"
         case .fill: "Fill"
-        case .invoke: "Run"
+        case let .invoke(title): title
         case .nothing: ""
         }
     }

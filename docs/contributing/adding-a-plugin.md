@@ -31,7 +31,12 @@ pub trait Plugin {
 - `ran` says the shell ran one of this plugin's actions, from ↵ or from the menu, such as opening an app.
 - `hidden` says the panel closed, so work for its query would go unseen.
 
-Each `Item` has a title, a subtitle, an `Icon`, an `Action` (`Copy`, `Paste`, `Open`, `Reveal`, `OpenUrl`, `Fill`, `Invoke` or `Nothing`), whether it has a detail, and a relevance from 0 to 100. Wrap an action that can't be undone in `Action::Confirm`, with a prompt, so it runs only on a second ↵. That works for the item's own action and for the plugin's ⌘K entries. Every plugin scores relevance on one scale:
+Each `Item` has a title, a subtitle, an `Icon`, an `Action` (`Copy`, `Paste`, `Open`, `Reveal`, `OpenUrl`, `Fill`, `Invoke` or `Nothing`), whether it has a detail, and a relevance from 0 to 100.
+
+- `Invoke` carries an `id`, which `Plugin::invoke` reads to tell the item's invocations apart, and a `title` for the ⌘K menu.
+- Wrap an action that can't be undone in `Action::Confirm`, with a prompt, so it runs only on a second ↵. That works for the item's own action and for the plugin's ⌘K entries.
+
+Every plugin scores relevance on one scale:
 
 - 100 when the query can only mean this item, such as a pasted token.
 - About 90 for a calculation, or an app whose name starts with the query.

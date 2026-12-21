@@ -172,13 +172,28 @@ impl From<launcher_core::Icon> for Icon {
 
 #[derive(uniffi::Enum)]
 pub enum Action {
-    Copy { text: String },
-    Paste { text: String },
-    Open { path: String },
-    Reveal { path: String },
-    OpenUrl { url: String },
-    Fill { text: String },
-    Invoke,
+    Copy {
+        text: String,
+    },
+    Paste {
+        text: String,
+    },
+    Open {
+        path: String,
+    },
+    Reveal {
+        path: String,
+    },
+    OpenUrl {
+        url: String,
+    },
+    Fill {
+        text: String,
+    },
+    /// `title` names it in the item's menu; which invocation it is stays in the `Choice`.
+    Invoke {
+        title: String,
+    },
     Nothing,
 }
 
@@ -195,7 +210,9 @@ impl From<&launcher_core::Action> for Action {
             },
             launcher_core::Action::OpenUrl(url) => Self::OpenUrl { url: url.clone() },
             launcher_core::Action::Fill(text) => Self::Fill { text: text.clone() },
-            launcher_core::Action::Invoke => Self::Invoke,
+            launcher_core::Action::Invoke { title, .. } => Self::Invoke {
+                title: title.to_string(),
+            },
             launcher_core::Action::Nothing => Self::Nothing,
             // The shell sees what runs; `confirms` says it asks first.
             launcher_core::Action::Confirm { action, .. } => action.as_ref().into(),
@@ -753,7 +770,10 @@ mod tests {
             vec![launcher_core::Item {
                 action: launcher_core::Action::Confirm {
                     prompt: "Restart now?".into(),
-                    action: Box::new(launcher_core::Action::Invoke),
+                    action: Box::new(launcher_core::Action::Invoke {
+                        id: "restart".into(),
+                        title: "Restart".into(),
+                    }),
                 },
                 ..launcher_core::Item::notice("Restart", "", launcher_core::Icon::Plugin, 90)
             }]
@@ -777,7 +797,7 @@ mod tests {
         };
         assert!(restart.confirms);
         assert!(
-            matches!(restart.action, Action::Invoke),
+            matches!(&restart.action, Action::Invoke { title } if title == "Restart"),
             "what runs, once confirmed"
         );
         let menu = launcher.actions(restart.choice.clone());

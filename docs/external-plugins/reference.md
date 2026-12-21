@@ -92,7 +92,7 @@ Launcher sends one request per line on stdin:
 ```
 
 - `query`: asks a dynamic `[[prefix]]` or `[[provider]]` for items.
-- `invoke`: runs a `[[command]]`, a non-dynamic `[[prefix]]` or an item whose action is `{"invoke": "..."}`. Includes `arg` for prefixes and `data` when the item provided it.
+- `invoke`: runs a `[[command]]`, a non-dynamic `[[prefix]]`, or an item's `{"invoke": "..."}` action or ⌘K entry, with that entry's contribution. Includes `arg` for prefixes and `data` when the item provided it.
 - `cancel`: sent to a `persistent` plugin when the user types again, hides the panel or the request times out.
 
 ### Answers
@@ -118,7 +118,7 @@ Launcher skips non-JSON lines on stdout and shows the last line of stderr if the
 | `action` | `"nothing"` | Primary action on ↵. |
 | `actions` | `[]` | Extra actions shown in the ⌘K menu. |
 | `detail` | `[]` | Detail sections: `{"title":"…","format":"mono"\|"markdown","text":"…"}`. |
-| `data` | `null` | Arbitrary JSON echoed back when `action` is `{"invoke":"…"}`. |
+| `data` | `null` | Arbitrary JSON echoed back when the item's `action`, or an entry of its `actions`, invokes the plugin. |
 
 ### Actions
 
@@ -128,7 +128,7 @@ Launcher skips non-JSON lines on stdout and shows the last line of stderr if the
 - `{"reveal": "/path"}`: shows a file in Finder.
 - `{"open_url": "https://…"}`: opens a web address.
 - `{"fill": "text"}`: sets the query field and keeps the panel open.
-- `{"invoke": "contribution"}`: invokes the plugin on ↵.
+- `{"invoke": "contribution"}`: invokes the plugin on ↵ with that contribution. Add `"title"` beside the key to name it in the ⌘K menu, as in `{"invoke": "quit", "title": "Quit"}`; without one, the menu shows `Run`.
 - `"nothing"`: draws the row muted, or closes the panel when returned by `invoke`.
 
 ### Confirming
@@ -136,7 +136,7 @@ Launcher skips non-JSON lines on stdout and shows the last line of stderr if the
 An action that can't be undone can ask before it runs. Add `confirm` beside the action's key, in an item's `action` or `actions`, or to a `[[command]]`:
 
 ```json
-{"title":"Safari","action":{"open":"/Applications/Safari.app"},"actions":[{"invoke":"force-quit","confirm":"Force quit Safari?"}]}
+{"title":"Safari","action":{"open":"/Applications/Safari.app"},"actions":[{"invoke":"force-quit","title":"Force Quit","confirm":"Force quit Safari?"}]}
 ```
 
 ```toml

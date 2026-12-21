@@ -178,7 +178,8 @@ struct ShownRow {
     item: Item,
     detail: Vec<Section>,
     actions: Vec<Action>,
-    invoke: Option<InvokeTarget>,
+    /// What its action and menu entries invoke, by contribution.
+    invokes: Vec<InvokeTarget>,
 }
 
 #[derive(Clone)]
@@ -473,7 +474,7 @@ impl Plugin for ExternalPlugin {
                             ),
                             detail: Vec::new(),
                             actions: Vec::new(),
-                            invoke: None,
+                            invokes: Vec::new(),
                         });
                     }
                 } else {
@@ -482,7 +483,7 @@ impl Plugin for ExternalPlugin {
                         title,
                         subtitle: prefix.subtitle.clone().unwrap_or_default(),
                         icon,
-                        action: Action::Invoke,
+                        action: WireAction::Invoke(prefix.id.clone()).into_core(false),
                         has_detail: false,
                         relevance: PREFIX_RELEVANCE,
                     };
@@ -490,13 +491,13 @@ impl Plugin for ExternalPlugin {
                         item,
                         detail: Vec::new(),
                         actions: Vec::new(),
-                        invoke: Some(InvokeTarget {
+                        invokes: vec![InvokeTarget {
                             contribution: prefix.id.clone(),
                             arg: Some(arg.to_owned()),
                             data: None,
                             busy: prefix.busy.clone().unwrap_or_else(|| "Running…".into()),
                             timeout: self.manifest.timeout(prefix.timeout_ms),
-                        }),
+                        }],
                     });
                 }
                 break;
@@ -519,21 +520,21 @@ impl Plugin for ExternalPlugin {
                     .icon
                     .as_ref()
                     .map_or(Icon::Plugin, |icon| icon.to_core());
-                let (action, invoke) = if let Some(fill) = &command.fill {
-                    (Action::Fill(fill.clone()), None)
+                let (action, invokes) = if let Some(fill) = &command.fill {
+                    (Action::Fill(fill.clone()), Vec::new())
                 } else if let Some(text) = &command.paste {
                     let paste = WireAction::Paste(text.clone());
-                    (paste.into_core(self.manifest.may_paste()), None)
+                    (paste.into_core(self.manifest.may_paste()), Vec::new())
                 } else if let Some(contribution) = &command.invoke {
                     (
-                        Action::Invoke,
-                        Some(InvokeTarget {
+                        WireAction::Invoke(contribution.clone()).into_core(false),
+                        vec![InvokeTarget {
                             contribution: contribution.clone(),
                             arg: None,
                             data: None,
                             busy: command.busy.clone().unwrap_or_else(|| "Running…".into()),
                             timeout: self.manifest.timeout(command.timeout_ms),
-                        }),
+                        }],
                     )
                 } else {
                     continue;
@@ -556,7 +557,7 @@ impl Plugin for ExternalPlugin {
                         item,
                         detail: Vec::new(),
                         actions: Vec::new(),
-                        invoke,
+                        invokes,
                     },
                 ));
             }
@@ -602,7 +603,7 @@ impl Plugin for ExternalPlugin {
                     item: Item::notice(&message, "", Icon::Warning, 40),
                     detail: Vec::new(),
                     actions: Vec::new(),
-                    invoke: None,
+                    invokes: Vec::new(),
                 });
             }
             Some(QueryProgressSnapshot::Pending) | None => {
@@ -646,12 +647,27 @@ impl Plugin for ExternalPlugin {
             .unwrap_or_default()
     }
 
+    /// `item` is the row's own, or carries the action of one of its menu entries.
     fn invoke(&mut self, query: &str, item: &Item) {
+        let Action::Invoke { id, .. } = item.action.confirmed() else {
+            return;
+        };
         let Some(target) = self
             .last_rows
             .iter()
-            .find(|row| row.item == *item)
-            .and_then(|row| row.invoke.clone())
+            .find(|row| {
+                row.item
+                    == Item {
+                        action: row.item.action.clone(),
+                        ..item.clone()
+                    }
+            })
+            .and_then(|row| {
+                row.invokes
+                    .iter()
+                    .find(|target| *target.contribution == **id)
+            })
+            .cloned()
         else {
             return;
         };
@@ -794,18 +810,21 @@ impl Plugin for ExternalPlugin {
 
 fn push_dynamic_rows(rows: &mut Vec<ShownRow>, dynamic_rows: Vec<Row>, timeout: Duration) {
     for row in dynamic_rows {
-        let invoke = row.invoke_contribution.map(|contribution| InvokeTarget {
-            contribution,
-            arg: None,
-            data: row.data,
-            busy: "Running…".into(),
-            timeout,
-        });
+        let invokes = row
+            .invoked()
+            .map(|contribution| InvokeTarget {
+                contribution: contribution.to_owned(),
+                arg: None,
+                data: row.data.clone(),
+                busy: "Running…".into(),
+                timeout,
+            })
+            .collect();
         rows.push(ShownRow {
             item: row.item,
             detail: row.detail,
             actions: row.actions,
-            invoke,
+            invokes,
         });
     }
 }
@@ -1034,12 +1053,15 @@ mod tests {
             "#!/bin/sh\nexit 99\n",
         )?;
         let mut action = |query| plugin.query(query).first().map(|item| item.action.clone());
-        let asking = |prompt: &str| Action::Confirm {
+        let asking = |prompt: &str, id: &str| Action::Confirm {
             prompt: prompt.into(),
-            action: Box::new(Action::Invoke),
+            action: Box::new(WireAction::Invoke(id.into()).into_core(false)),
         };
-        assert_eq!(action("empty"), Some(asking("Empty the Trash for good?")));
-        assert_eq!(action("restart"), Some(asking("Restart")));
+        assert_eq!(
+            action("empty"),
+            Some(asking("Empty the Trash for good?", "empty"))
+        );
+        assert_eq!(action("restart"), Some(asking("Restart", "restart")));
         Ok(())
     }
 
@@ -1106,7 +1128,10 @@ esac
         // Non-dynamic prefix invoke.
         let run_items = plugin.query("r now");
         assert_eq!(run_items.len(), 1);
-        assert_eq!(run_items[0].action, Action::Invoke);
+        assert_eq!(
+            run_items[0].action,
+            WireAction::Invoke("run".into()).into_core(false)
+        );
         plugin.invoke("r now", &run_items[0]);
         let busy = plugin.query("r now");
         assert_eq!(busy[0].title, "Working…");
@@ -1114,6 +1139,63 @@ esac
         rx.recv_timeout(Duration::from_secs(2))?;
         assert_eq!(plugin.take_action(), Some(Action::Copy("invoked!".into())));
         assert_eq!(plugin.take_action(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_menu_entry_invokes_its_own_contribution_with_the_items_data()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let script = r#"#!/bin/sh
+read -r line
+id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+case "$line" in
+  *'"method":"query"'*)
+    printf '{"id":%s,"items":[{"title":"Safari","action":{"copy":"Safari"},"actions":[{"invoke":"quit","title":"Quit"},{"invoke":"force","title":"Force Quit","confirm":"Force quit Safari?"}],"data":{"pid":42}}]}\n' "$id"
+    ;;
+  *'"method":"invoke"'*)
+    contribution=$(printf '%s' "$line" | sed -n 's/.*"contribution":"\([^"]*\)".*/\1/p')
+    pid=$(printf '%s' "$line" | sed -n 's/.*"pid":\([0-9]*\).*/\1/p')
+    printf '{"id":%s,"action":{"copy":"%s %s"}}\n' "$id" "$contribution" "$pid"
+    ;;
+esac
+"#;
+        let (mut plugin, rx) = make_plugin(
+            folder.path(),
+            "name = \"running\"\nexec = \"apps.sh\"\npause_ms = 50\n[[prefix]]\nid = \"running\"\nprefix = \"ps \"\ntitle = \"Running {arg}\"\ndynamic = true\n",
+            "apps.sh",
+            script,
+        )?;
+        plugin.query("ps saf");
+        rx.recv_timeout(Duration::from_secs(2))?;
+        let items = plugin.query("ps saf");
+        let Some(safari) = items.first() else {
+            panic!("expected Safari");
+        };
+        let invoking = |id: &str, title: &str| Action::Invoke {
+            id: id.into(),
+            title: title.into(),
+        };
+        let actions = plugin.actions("ps saf", safari);
+        assert_eq!(
+            actions,
+            [
+                invoking("quit", "Quit"),
+                Action::Confirm {
+                    prompt: "Force quit Safari?".into(),
+                    action: Box::new(invoking("force", "Force Quit")),
+                },
+            ]
+        );
+        for (action, ran) in actions.into_iter().zip(["quit 42", "force 42"]) {
+            let entry = Item {
+                action,
+                ..safari.clone()
+            };
+            plugin.invoke("ps saf", &entry);
+            rx.recv_timeout(Duration::from_secs(2))?;
+            assert_eq!(plugin.take_action(), Some(Action::Copy(ran.into())));
+        }
         Ok(())
     }
 
