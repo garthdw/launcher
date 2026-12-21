@@ -41,6 +41,9 @@ pub struct Manifest {
     pub requires: Vec<String>,
     #[serde(default)]
     pub mode: Mode,
+    /// What the plugin may have Launcher do beyond the actions every plugin has.
+    #[serde(default)]
+    pub permissions: Vec<Permission>,
     /// Default request timeout in milliseconds (100 to 120000).
     #[serde(default = "default_timeout_ms")]
     pub timeout_ms: u64,
@@ -63,6 +66,13 @@ pub enum Mode {
     Persistent,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Permission {
+    /// Paste into the app that was in front; without it, a `paste` action copies.
+    Paste,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct CommandContribution {
@@ -74,6 +84,8 @@ pub struct CommandContribution {
     pub fill: Option<String>,
     /// Contribution id sent to the plugin on Enter.
     pub invoke: Option<String>,
+    /// Pastes text into the app that was in front without running the plugin.
+    pub paste: Option<String>,
     /// Muted status shown while `invoke` runs; defaults to `Running…`.
     pub busy: Option<String>,
     pub timeout_ms: Option<u64>,
@@ -133,6 +145,10 @@ impl Manifest {
     pub fn pause(&self) -> Duration {
         Duration::from_millis(self.pause_ms)
     }
+
+    pub fn may_paste(&self) -> bool {
+        self.permissions.contains(&Permission::Paste)
+    }
 }
 
 /// Parses and validates a `plugin.toml` document.
@@ -187,14 +203,12 @@ fn validate(manifest: &Manifest) -> Result<(), String> {
         if command.title.trim().is_empty() {
             return Err(format!("command `{}` must have a title", command.id));
         }
-        match (&command.fill, &command.invoke) {
-            (Some(_), None) | (None, Some(_)) => {}
-            _ => {
-                return Err(format!(
-                    "command `{}` must set exactly one of `fill` or `invoke`",
-                    command.id
-                ));
-            }
+        let actions = [&command.fill, &command.invoke, &command.paste];
+        if actions.iter().filter(|action| action.is_some()).count() != 1 {
+            return Err(format!(
+                "command `{}` must set exactly one of `fill`, `invoke` or `paste`",
+                command.id
+            ));
         }
         if let Some(timeout_ms) = command.timeout_ms {
             check_timeout(&format!("command `{}` timeout_ms", command.id), timeout_ms)?;
@@ -296,6 +310,15 @@ mod tests {
         assert_eq!(manifest.timeout_ms, 5_000);
         assert_eq!(manifest.pause_ms, 250);
         assert_eq!(manifest.providers[0].min_chars, 2);
+        assert!(!manifest.may_paste());
+    }
+
+    #[test]
+    fn a_plugin_may_paste_once_it_declares_the_permission() {
+        let manifest = parse(
+            "name = \"x\"\nexec = \"x\"\npermissions = [\"paste\"]\n[[command]]\nid = \"a\"\ntitle = \"A\"\npaste = \"p\"\n",
+        );
+        assert!(manifest.is_ok_and(|manifest| manifest.may_paste()));
     }
 
     #[test]
@@ -312,7 +335,17 @@ mod tests {
             .is_err()
         );
         assert!(
+            parse(
+                "name = \"x\"\nexec = \"x\"\n[[command]]\nid = \"a\"\ntitle = \"A\"\nfill = \"f\"\npaste = \"p\"\n"
+            )
+            .is_err()
+        );
+        assert!(
             parse("name = \"x\"\nexec = \"x\"\nunknown = 1\n[[provider]]\nid = \"a\"\n").is_err()
+        );
+        assert!(
+            parse("name = \"x\"\nexec = \"x\"\npermissions = [\"network\"]\n[[provider]]\nid = \"a\"\n")
+                .is_err()
         );
         assert!(
             parse("name = \"x\"\nexec = \"x\"\n[[provider]]\nid = \"a\"\nmin_chars = 0\n").is_err()

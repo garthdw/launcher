@@ -538,7 +538,8 @@ final class DetailText: NSTextView {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSWindowDelegate, NSMenuDelegate {
     lazy var launcher = Launcher(listener: MainRelay { [weak self] in self?.resultsChanged() })
-    let windows = Windows()
+    let accessibility = Accessibility()
+    lazy var windows = Windows(accessibility: accessibility)
     // Non-activating, so the app the user was in stays frontmost: window snapping acts on it.
     let panel = Panel(
         contentRect: NSRect(x: 0, y: 0, width: Metrics.width, height: Metrics.headerHeight),
@@ -848,7 +849,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             case .nothing:
                 clearAndHide()
                 return
-            case .copy, .open, .reveal, .openUrl:
+            case .copy, .paste, .open, .reveal, .openUrl:
                 clearAndHide()
                 run(action, choice: nil)
                 return
@@ -923,6 +924,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         var keys = ""
         switch item.action {
         case .copy: keys = "↵ copies"
+        case .paste: keys = "↵ pastes"
         case .open, .openUrl: keys = "↵ opens"
         case .reveal: keys = "↵ shows in Finder"
         case .fill: keys = "↵ fills"
@@ -1018,7 +1020,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             closeDetail()
             launcher.invoke(choice: choice)
             refresh()
-        case .copy, .open, .reveal, .openUrl:
+        case .copy, .paste, .open, .reveal, .openUrl:
             clearAndHide()
             run(action, choice: choice)
         }
@@ -1074,6 +1076,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         switch action {
         case let .copy(text):
             if copyToPasteboard(text), let choice { launcher.ran(choice: choice) }
+        case let .paste(text):
+            guard accessibility.isTrusted else {
+                log("no Accessibility permission to paste, so copying instead")
+                if copyToPasteboard(text), let choice { launcher.ran(choice: choice) }
+                accessibility.explain(
+                    "Launcher copied it instead of pasting",
+                    "Press ⌘V to paste it. To paste straight away next time, turn Launcher on in System Settings › Privacy & Security › Accessibility."
+                )
+                return
+            }
+            if paste(text), let choice { launcher.ran(choice: choice) }
         case let .open(path):
             open(URL(fileURLWithPath: path)) { if let choice { self.launcher.ran(choice: choice) } }
         case let .reveal(path):
@@ -1251,6 +1264,7 @@ extension Action {
     var menuTitle: String {
         switch self {
         case let .copy(text): "Copy “\(menuPreview(text))”"
+        case let .paste(text): "Paste “\(menuPreview(text))”"
         case .open, .openUrl: "Open"
         case .reveal: "Show in Finder"
         case .fill: "Fill"
@@ -1289,13 +1303,47 @@ let characterKeyCodes: [String: Int] = [
     "4": kVK_ANSI_4, "5": kVK_ANSI_5, "6": kVK_ANSI_6, "7": kVK_ANSI_7, "8": kVK_ANSI_8, "9": kVK_ANSI_9,
 ]
 
+/// Text marked `transient` is there only to paste: clipboard managers that follow nspasteboard.org's
+/// convention leave it out of their history.
 @discardableResult
-func copyToPasteboard(_ text: String) -> Bool {
-    NSPasteboard.general.clearContents()
-    if NSPasteboard.general.setString(text, forType: .string) { return true }
+func copyToPasteboard(_ text: String, transient: Bool = false) -> Bool {
+    let pasteboard = NSPasteboard.general
+    pasteboard.clearContents()
+    let marked = !transient
+        || pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+    if marked, pasteboard.setString(text, forType: .string) { return true }
     // Not the text itself: it can be a token's claims, and the log is kept on disk.
     log("can't copy \(text.count) characters to the pasteboard")
     return false
+}
+
+/// Types `text` into the frontmost app with ⌘V, through the pasteboard, and puts back what the
+/// pasteboard held a moment later, once the app has read it.
+@MainActor
+func paste(_ text: String) -> Bool {
+    let pasteboard = NSPasteboard.general
+    let earlier = (pasteboard.pasteboardItems ?? []).map { item in
+        let copy = NSPasteboardItem()
+        for type in item.types {
+            if let data = item.data(forType: type) { copy.setData(data, forType: type) }
+        }
+        return copy
+    }
+    guard copyToPasteboard(text, transient: true) else { return false }
+    let pasted = pasteboard.changeCount
+    let source = CGEventSource(stateID: .combinedSessionState)
+    for down in [true, false] {
+        let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: down)
+        event?.flags = .maskCommand
+        event?.post(tap: .cghidEventTap)
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+        // Something else was copied meanwhile, which the user wants to keep.
+        guard pasteboard.changeCount == pasted else { return }
+        pasteboard.clearContents()
+        pasteboard.writeObjects(earlier)
+    }
+    return true
 }
 
 func log(_ message: String) {

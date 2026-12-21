@@ -28,3 +28,4 @@ Loading a manifest runs nothing. Launcher starts a plugin's executable only when
 
 - [Write a plugin](write-a-plugin.md): build a plugin step by step with a shell script and `jq`.
 - [Plugin reference](reference.md): the manifest, the JSON Lines protocol, actions and process lifecycle.
+- [Example plugins](https://github.com/garthdw/launcher/tree/main/examples/plugins): small plugins that each show a capability. Copy one's folder into `~/.config/launcher/plugins/` to try it.

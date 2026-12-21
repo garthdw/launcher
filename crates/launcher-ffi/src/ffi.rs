@@ -158,6 +158,7 @@ impl From<launcher_core::Icon> for Icon {
 #[derive(uniffi::Enum)]
 pub enum Action {
     Copy { text: String },
+    Paste { text: String },
     Open { path: String },
     Reveal { path: String },
     OpenUrl { url: String },
@@ -170,6 +171,7 @@ impl From<&launcher_core::Action> for Action {
     fn from(action: &launcher_core::Action) -> Self {
         match action {
             launcher_core::Action::Copy(text) => Self::Copy { text: text.clone() },
+            launcher_core::Action::Paste(text) => Self::Paste { text: text.clone() },
             launcher_core::Action::Open(path) => Self::Open {
                 path: path.to_string_lossy().into_owned(),
             },
@@ -721,11 +723,16 @@ mod tests {
             launcher_core::Action::Copy("5".into())
         );
         assert!(items[0].has_detail);
-        assert!(
+        assert_eq!(
             launcher
                 .actions(items[0].choice.clone())
                 .iter()
-                .all(|entry| matches!(&entry.action, Action::Copy { text } if text == "5")),
+                .map(|entry| entry.choice.item.action.clone())
+                .collect::<Vec<_>>(),
+            [
+                launcher_core::Action::Copy("5".into()),
+                launcher_core::Action::Paste("5".into()),
+            ],
             "the number and its full precision are the answer itself"
         );
         assert_eq!(
@@ -750,14 +757,17 @@ mod tests {
         let shown_and_ran: Vec<(&str, &launcher_core::Action)> = menu
             .iter()
             .map(|entry| match &entry.action {
-                Action::Copy { text } => (text.as_str(), &entry.choice.item.action),
-                _ => panic!("the calculator only copies"),
+                Action::Copy { text } | Action::Paste { text } => {
+                    (text.as_str(), &entry.choice.item.action)
+                }
+                _ => panic!("the calculator only copies and pastes"),
             })
             .collect();
         assert_eq!(
             shown_and_ran,
             [
                 ("2000 m", &launcher_core::Action::Copy("2000 m".into())),
+                ("2000 m", &launcher_core::Action::Paste("2000 m".into())),
                 ("2000", &launcher_core::Action::Copy("2000".into())),
             ],
             "`ran` hears the action chosen, not the item's own"

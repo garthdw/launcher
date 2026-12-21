@@ -136,6 +136,7 @@ fn default_relevance() -> u8 {
 #[serde(rename_all = "snake_case")]
 pub enum WireAction {
     Copy(String),
+    Paste(String),
     Open(PathBuf),
     Reveal(PathBuf),
     OpenUrl(String),
@@ -146,9 +147,12 @@ pub enum WireAction {
 }
 
 impl WireAction {
-    pub fn into_core(self) -> Action {
+    /// A plugin without the `paste` permission gets its text copied instead.
+    pub fn into_core(self, may_paste: bool) -> Action {
         match self {
             Self::Copy(text) => Action::Copy(text),
+            Self::Paste(text) if may_paste => Action::Paste(text),
+            Self::Paste(text) => Action::Copy(text),
             Self::Open(path) => Action::Open(path),
             Self::Reveal(path) => Action::Reveal(path),
             Self::OpenUrl(url) => Action::OpenUrl(url),
@@ -262,7 +266,7 @@ pub struct Row {
 }
 
 impl WireItem {
-    pub fn into_row(self, default_icon: &Icon) -> Row {
+    pub fn into_row(self, default_icon: &Icon, may_paste: bool) -> Row {
         let icon = self
             .icon
             .as_ref()
@@ -276,13 +280,13 @@ impl WireItem {
         let actions: Vec<Action> = self
             .actions
             .into_iter()
-            .map(WireAction::into_core)
+            .map(|action| action.into_core(may_paste))
             .collect();
         let item = Item {
             title: self.title,
             subtitle: self.subtitle,
             icon,
-            action: self.action.into_core(),
+            action: self.action.into_core(may_paste),
             has_detail: !detail.is_empty(),
             relevance: self.relevance.min(100),
         };
@@ -333,7 +337,7 @@ mod tests {
         assert_eq!(response.id, 7);
         let items = response.items.unwrap_or_default();
         assert_eq!(items.len(), 1);
-        let row = items[0].clone().into_row(&Icon::Plugin);
+        let row = items[0].clone().into_row(&Icon::Plugin, false);
         assert_eq!(row.item.relevance, 100);
         assert_eq!(
             row.item.icon,
@@ -352,5 +356,21 @@ mod tests {
         assert_eq!(row.detail.len(), 1);
         assert_eq!(row.detail[0].format, Format::Markdown);
         assert_eq!(row.actions, [Action::Copy("https://example.com".into())]);
+    }
+
+    #[test]
+    fn a_plugin_without_the_paste_permission_copies_instead() {
+        let line = r#"{"id":1,"items":[{"title":"🙂","action":{"paste":"🙂"},"actions":[{"paste":"smile"}]}]}"#;
+        let item = parse_response_line(line.as_bytes())
+            .and_then(|response| response.items)
+            .and_then(|items| items.into_iter().next());
+        let Some(item) = item else {
+            panic!("expected an item");
+        };
+        let row = |may_paste| item.clone().into_row(&Icon::Plugin, may_paste);
+        assert_eq!(row(true).item.action, Action::Paste("🙂".into()));
+        assert_eq!(row(true).actions, [Action::Paste("smile".into())]);
+        assert_eq!(row(false).item.action, Action::Copy("🙂".into()));
+        assert_eq!(row(false).actions, [Action::Copy("smile".into())]);
     }
 }
