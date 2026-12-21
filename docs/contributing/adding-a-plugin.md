@@ -27,11 +27,11 @@ pub trait Plugin {
 - `name` heads the plugin's group in the panel.
 - `query` runs on the UI thread for every keystroke, so it must finish well inside a frame. It gets the query trimmed. Return nothing when the query isn't for this plugin.
 - `detail` builds the sections that → shows, only when the user opens them. Each `Section` holds monospaced text or Markdown.
-- `actions` adds the plugin's own entries to the ⌘K menu, only when the user opens it. `Plugins` already puts the item's own action first. It adds Show in Finder and the path for a file, or the address for a web page, and drops repeats.
+- `actions` adds the plugin's own entries to the ⌘K menu, only when the user opens it. `Plugins` already puts the item's own action first. It adds Paste for text to copy and Copy for text to paste. It adds Show in Finder and the path for a file, or the address for a web page, and drops repeats.
 - `ran` says the shell ran one of this plugin's actions, from ↵ or from the menu, such as opening an app.
 - `hidden` says the panel closed, so work for its query would go unseen.
 
-Each `Item` has a title, a subtitle, an `Icon`, an `Action` (`Copy`, `Open`, `Reveal`, `OpenUrl` or `Nothing`), whether it has a detail, and a relevance from 0 to 100. Every plugin scores relevance on one scale:
+Each `Item` has a title, a subtitle, an `Icon`, an `Action` (`Copy`, `Paste`, `Open`, `Reveal`, `OpenUrl`, `Fill`, `Invoke` or `Nothing`), whether it has a detail, and a relevance from 0 to 100. Every plugin scores relevance on one scale:
 
 - 100 when the query can only mean this item, such as a pasted token.
 - About 90 for a calculation, or an app whose name starts with the query.

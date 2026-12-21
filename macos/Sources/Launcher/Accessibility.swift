@@ -1,8 +1,8 @@
 import AppKit
 import ApplicationServices
 
-/// The Accessibility permission, which moving windows needs. Missing, the system's prompt
-/// shows once, and later attempts explain how to turn it on.
+/// The Accessibility permission, which moving windows and pasting need. Missing, the system's
+/// prompt shows once, and later attempts explain how to turn it on.
 @MainActor
 final class Accessibility {
     private var prompted = false

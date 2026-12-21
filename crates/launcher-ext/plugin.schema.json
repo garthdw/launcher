@@ -40,6 +40,16 @@
       "default": "oneshot",
       "description": "oneshot runs the executable per request; persistent starts it on first use and keeps it running."
     },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["paste"]
+      },
+      "uniqueItems": true,
+      "default": [],
+      "description": "What the plugin may have Launcher do beyond the actions every plugin has. paste lets it paste into the app that was in front; without it, a paste action copies."
+    },
     "timeout_ms": {
       "type": "integer",
       "minimum": 100,
@@ -64,7 +74,8 @@
         "required": ["id", "title"],
         "oneOf": [
           { "required": ["fill"] },
-          { "required": ["invoke"] }
+          { "required": ["invoke"] },
+          { "required": ["paste"] }
         ],
         "properties": {
           "id": {
@@ -91,6 +102,10 @@
           "invoke": {
             "type": "string",
             "description": "Contribution sent to the plugin on Return."
+          },
+          "paste": {
+            "type": "string",
+            "description": "Text pasted into the app that was in front without running the plugin; copied without the paste permission."
           },
           "busy": {
             "type": "string",

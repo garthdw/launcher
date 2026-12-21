@@ -200,6 +200,8 @@ impl Block {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Copy(String),
+    /// Typed into the app that was in front before the panel opened, through the clipboard.
+    Paste(String),
     Open(PathBuf),
     /// Selected in the platform's file manager, as Finder's "Show in Finder" does.
     Reveal(PathBuf),
@@ -639,12 +641,14 @@ impl Plugins {
     }
 
     /// The menu of `item`, which `plugin` returned for `query`: the item's own action, then what
-    /// any file or web address offers, then the plugin's own actions, without repeats. Empty for
+    /// any text, file or web address offers, then the plugin's own actions, without repeats. Empty for
     /// an item with nothing to run.
     pub fn actions(&mut self, plugin: PluginId, query: &str, item: &Item) -> Vec<Action> {
         let shared = match &item.action {
             Action::Nothing => return Vec::new(),
-            Action::Copy(_) | Action::Fill(_) | Action::Invoke => Vec::new(),
+            Action::Copy(text) => vec![Action::Paste(text.clone())],
+            Action::Paste(text) => vec![Action::Copy(text.clone())],
+            Action::Fill(_) | Action::Invoke => Vec::new(),
             Action::Open(path) | Action::Reveal(path) => vec![
                 Action::Reveal(path.clone()),
                 Action::Copy(path.to_string_lossy().into_owned()),
@@ -1196,6 +1200,27 @@ mod tests {
     }
 
     #[test]
+    fn copied_text_can_be_pasted_and_pasted_text_copied() {
+        let text = || "5".to_string();
+        assert_eq!(
+            menu(Action::Copy(text()), &[]),
+            [
+                Action::Copy(text()),
+                Action::Paste(text()),
+                Action::Copy("query".into()),
+            ]
+        );
+        assert_eq!(
+            menu(Action::Paste(text()), &[]),
+            [
+                Action::Paste(text()),
+                Action::Copy(text()),
+                Action::Copy("query".into()),
+            ]
+        );
+    }
+
+    #[test]
     fn an_item_with_nothing_to_run_has_no_menu() {
         assert_eq!(menu(Action::Nothing, &[Action::Copy("more".into())]), []);
     }
@@ -1209,7 +1234,7 @@ mod tests {
         };
         assert_eq!(
             plugins.actions(PluginId(0), "2 + 3", &item),
-            [Action::Copy("5".into())]
+            [Action::Copy("5".into()), Action::Paste("5".into())]
         );
         assert!(plugins.crashed(0));
     }

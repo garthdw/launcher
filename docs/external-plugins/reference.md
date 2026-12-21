@@ -29,13 +29,14 @@ Run `Launcher plugin schema` to print the JSON schema for `plugin.toml`.
 | `mode` | `oneshot` | `oneshot` runs the executable per request; `persistent` starts it on first use and keeps it running. |
 | `timeout_ms` | `5000` | Request timeout in milliseconds (100 to 120000). |
 | `pause_ms` | `250` | Typing pause in milliseconds before dynamic queries run (50 to 5000). |
+| `permissions` | `[]` | What the plugin may have Launcher do beyond the actions every plugin has. See [Permissions](#permissions). |
 | `command` | `[]` | Static commands in `[[command]]` tables, fuzzy-matched without running the executable. |
 | `prefix` | `[]` | Prefix rows in `[[prefix]]` tables. |
 | `provider` | `[]` | Search sources in `[[provider]]` tables. |
 
 ### Commands
 
-A `[[command]]` row fuzzy-matches against what you type. Each sets either `fill` or `invoke`.
+A `[[command]]` row fuzzy-matches against what you type. Each sets one of `fill`, `invoke` or `paste`.
 
 | Setting | Description |
 |---------|-------------|
@@ -45,6 +46,7 @@ A `[[command]]` row fuzzy-matches against what you type. Each sets either `fill`
 | `icon` | Optional icon name or table. |
 | `fill` | Text placed in the query field without running the plugin. |
 | `invoke` | Contribution sent to the plugin when you press ↵. |
+| `paste` | Text pasted into the app you were in without running the plugin, such as a snippet. |
 | `busy` | Status text shown while `invoke` runs. Defaults to `Running…`. |
 | `timeout_ms` | Optional timeout override. |
 
@@ -120,12 +122,23 @@ Launcher skips non-JSON lines on stdout and shows the last line of stderr if the
 ### Actions
 
 - `{"copy": "text"}`: copies text to the clipboard.
+- `{"paste": "text"}`: pastes text into the app that was in front before the panel opened. Copies it instead without the `paste` [permission](#permissions).
 - `{"open": "/path"}`: opens a file or folder.
 - `{"reveal": "/path"}`: shows a file in Finder.
 - `{"open_url": "https://…"}`: opens a web address.
 - `{"fill": "text"}`: sets the query field and keeps the panel open.
 - `{"invoke": "contribution"}`: invokes the plugin on ↵.
 - `"nothing"`: draws the row muted, or closes the panel when returned by `invoke`.
+
+### Permissions
+
+A plugin lists in `permissions` the actions that act on other apps, which it can use only once it declares them:
+
+```toml
+permissions = ["paste"]
+```
+
+- `paste`: the `paste` action, and `paste` in a `[[command]]`. Without it, both copy the text instead.
 
 ## Processes
 

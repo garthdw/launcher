@@ -20,6 +20,7 @@ Each plugin answers the query in its own group, such as Calculator, Apps or Syst
 Each row's subtitle ends with what its keys do:
 
 - `↵ copies`: ↵ copies the answer, such as a calculation's result.
+- `↵ pastes`: ↵ pastes the answer into the app you were in, as if you'd typed it.
 - `↵ opens`: ↵ opens an app, a System Settings pane or a web page.
 - `→ details`: → opens the result's detail.
 
@@ -49,11 +50,14 @@ Pressing ⌥Space while the panel is open brings you back to the query, closing 
 ↵ runs a result's main action. ⌘K opens a menu of everything else the result can do, below its row:
 
 1. The main action, such as Open. It starts highlighted, so ↵ runs it.
-2. For an app or a file: Show in Finder, and copy its path.
-3. For a web page: copy its address.
-4. What the plugin offers. The [calculator](plugins/calculator/_index.md#answers) offers its answer without the unit, at full precision, and a Unix time as a date and time, or the other way round.
+2. For text to copy: paste it into the app you were in. For text to paste: copy it.
+3. For an app or a file: Show in Finder, and copy its path.
+4. For a web page: copy its address.
+5. What the plugin offers. The [calculator](plugins/calculator/_index.md#answers) offers its answer without the unit, at full precision, and a Unix time as a date and time, or the other way round.
 
 Choose an entry with ↑, ↓ and ↵, or click it. It runs and the panel closes, as ↵ does. Esc closes the menu. A grey notice has no menu.
+
+Pasting puts the text on the clipboard and presses ⌘V for you, then puts back what the clipboard held a second later. Pressing ⌘V needs Launcher turned on under System Settings › Privacy & Security › Accessibility, as [window management](window-management.md) does. Without it, Launcher copies the text and says so.
 
 ## Details
 

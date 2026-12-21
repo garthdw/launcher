@@ -521,6 +521,9 @@ impl Plugin for ExternalPlugin {
                     .map_or(Icon::Plugin, |icon| icon.to_core());
                 let (action, invoke) = if let Some(fill) = &command.fill {
                     (Action::Fill(fill.clone()), None)
+                } else if let Some(text) = &command.paste {
+                    let paste = WireAction::Paste(text.clone());
+                    (paste.into_core(self.manifest.may_paste()), None)
                 } else if let Some(contribution) = &command.invoke {
                     (
                         Action::Invoke,
@@ -683,6 +686,7 @@ impl Plugin for ExternalPlugin {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let request = Request::invoke(id, target.contribution, target.arg, target.data);
         let mode = self.manifest.mode;
+        let may_paste = self.manifest.may_paste();
         let directory = self.directory.clone();
         let shared = self.shared.clone();
         let runner = self.runner.clone();
@@ -734,7 +738,7 @@ impl Plugin for ExternalPlugin {
                         state.invoke_status = InvokeStatus::Idle;
                         state.pending_action = Some(match action {
                             WireAction::Invoke(_) => Action::Nothing,
-                            other => other.into_core(),
+                            other => other.into_core(may_paste),
                         });
                     }
                     Ok(_) => {
@@ -869,7 +873,7 @@ fn query_worker(
             }) => QueryProgress::Answered(
                 items
                     .into_iter()
-                    .map(|item| item.into_row(&job.default_icon))
+                    .map(|item| item.into_row(&job.default_icon, manifest.may_paste()))
                     .collect(),
             ),
             Ok(_) => QueryProgress::Answered(Vec::new()),
@@ -984,6 +988,35 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].title, "Open Demo Search");
         assert_eq!(items[0].action, Action::Fill("demo ".into()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_static_command_pastes_only_with_the_permission() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let folder = tempfile::tempdir()?;
+        let manifest = |permissions| {
+            format!(
+                "name = \"snippets\"\nexec = \"run.sh\"\n{permissions}\n[[command]]\nid = \"sign\"\ntitle = \"Signature\"\npaste = \"Regards\"\n"
+            )
+        };
+        let action = |permissions| -> Result<Option<Action>, Box<dyn std::error::Error>> {
+            let (mut plugin, _rx) = make_plugin(
+                folder.path(),
+                &manifest(permissions),
+                "run.sh",
+                "#!/bin/sh\nexit 99\n",
+            )?;
+            Ok(plugin
+                .query("signature")
+                .first()
+                .map(|item| item.action.clone()))
+        };
+        assert_eq!(
+            action("permissions = [\"paste\"]")?,
+            Some(Action::Paste("Regards".into()))
+        );
+        assert_eq!(action("")?, Some(Action::Copy("Regards".into())));
         Ok(())
     }
 
