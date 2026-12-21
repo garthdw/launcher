@@ -1303,10 +1303,15 @@ let characterKeyCodes: [String: Int] = [
     "4": kVK_ANSI_4, "5": kVK_ANSI_5, "6": kVK_ANSI_6, "7": kVK_ANSI_7, "8": kVK_ANSI_8, "9": kVK_ANSI_9,
 ]
 
+/// Text marked `transient` is there only to paste: clipboard managers that follow nspasteboard.org's
+/// convention leave it out of their history.
 @discardableResult
-func copyToPasteboard(_ text: String) -> Bool {
-    NSPasteboard.general.clearContents()
-    if NSPasteboard.general.setString(text, forType: .string) { return true }
+func copyToPasteboard(_ text: String, transient: Bool = false) -> Bool {
+    let pasteboard = NSPasteboard.general
+    pasteboard.clearContents()
+    let marked = !transient
+        || pasteboard.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+    if marked, pasteboard.setString(text, forType: .string) { return true }
     // Not the text itself: it can be a token's claims, and the log is kept on disk.
     log("can't copy \(text.count) characters to the pasteboard")
     return false
@@ -1324,7 +1329,7 @@ func paste(_ text: String) -> Bool {
         }
         return copy
     }
-    guard copyToPasteboard(text) else { return false }
+    guard copyToPasteboard(text, transient: true) else { return false }
     let pasted = pasteboard.changeCount
     let source = CGEventSource(stateID: .combinedSessionState)
     for down in [true, false] {
