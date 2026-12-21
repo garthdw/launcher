@@ -20,3 +20,6 @@ launcher-jwt.workspace = true
 launcher-kagi.workspace = true
 launcher-system-settings.workspace = true
 launcher-secret.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

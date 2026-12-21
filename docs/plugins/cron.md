@@ -38,4 +38,4 @@ Launcher doesn't read:
 - Schedules with a seconds field, as Quartz and Spring use.
 - Shorthands such as `@daily`.
 
-To turn cron schedules off, set `cron = false` under `[plugins]` in the [settings file](../configuration.md).
+To turn cron schedules off, set `enabled = false` under `[plugins.cron]` in the [settings file](../configuration.md#plugins).

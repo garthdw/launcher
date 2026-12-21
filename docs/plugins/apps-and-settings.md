@@ -48,4 +48,4 @@ Launcher reads the panes and their settings from macOS once, at launch. They mat
 
 ## Turn them off
 
-To turn either off, set `apps = false` or `system_settings = false` under `[plugins]` in the [settings file](../configuration.md).
+To turn either off, set `enabled = false` under `[plugins.apps]` or `[plugins.system_settings]` in the [settings file](../configuration.md#plugins).

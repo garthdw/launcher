@@ -26,112 +26,156 @@
       "default": []
     },
     "plugins": {
-      "description": "Which plugins answer queries. External plugins in ~/.config/launcher/plugins/ can also be toggled here by name.",
+      "description": "Plugins, each in a table of its own. `enabled = false` turns one off. External plugins in ~/.config/launcher/plugins/ have one too, by their name, with `enabled` and the settings their plugin.toml declares.",
       "type": "object",
       "additionalProperties": {
-        "type": "boolean"
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the plugin answers queries.",
+            "default": true
+          }
+        }
       },
       "properties": {
         "calculator": {
-          "type": "boolean",
           "description": "Arithmetic, units and currencies.",
-          "default": true
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Whether the plugin answers queries.",
+              "default": true
+            },
+            "currency": {
+              "title": "Currency",
+              "description": "Currency that bare foreign amounts (such as \"$50\") and trailing conversions (\"$50 in\") convert to. \"auto\" uses the system region's currency, \"none\" turns auto-conversion off, or use an ECB currency code such as \"EUR\".",
+              "type": "string",
+              "enum": [
+                "auto",
+                "none",
+                "EUR",
+                "USD",
+                "GBP",
+                "JPY",
+                "INR",
+                "KRW",
+                "TRY",
+                "ILS",
+                "AUD",
+                "BRL",
+                "CAD",
+                "CHF",
+                "CNY",
+                "CZK",
+                "DKK",
+                "HKD",
+                "HUF",
+                "IDR",
+                "ISK",
+                "MXN",
+                "MYR",
+                "NOK",
+                "NZD",
+                "PHP",
+                "PLN",
+                "RON",
+                "SEK",
+                "SGD",
+                "THB",
+                "ZAR"
+              ],
+              "default": "auto"
+            }
+          }
         },
         "jwt": {
-          "type": "boolean",
           "description": "Decodes a pasted JSON Web Token.",
-          "default": true
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Whether the plugin answers queries.",
+              "default": true
+            }
+          }
         },
         "cron": {
-          "type": "boolean",
           "description": "Says when a cron schedule runs, such as \"0 10 * * *\".",
-          "default": true
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Whether the plugin answers queries.",
+              "default": true
+            }
+          }
         },
         "devtools": {
-          "type": "boolean",
           "description": "Developer tools: \"encode a b\" and \"decode YSBi\" in base64 and URL encoding; \"hash a b\", or \"md5\", \"sha1\" or \"sha256\" with text; \"uuid\" for new UUIDs; pasted base64 or URL encoding decodes, pasted JSON shows pretty-printed and minified, and a colour such as \"#ff8800\" shows in its other forms.",
-          "default": true
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Whether the plugin answers queries.",
+              "default": true
+            }
+          }
         },
         "apps": {
-          "type": "boolean",
           "description": "Finds and opens apps.",
-          "default": true
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Whether the plugin answers queries.",
+              "default": true
+            }
+          }
         },
         "system_settings": {
-          "type": "boolean",
           "description": "Finds the panes of System Settings and the settings in them.",
-          "default": true
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Whether the plugin answers queries.",
+              "default": true
+            }
+          }
         },
         "kagi": {
-          "type": "boolean",
-          "description": "Searches the web with Kagi, only for queries that start with its prefix.",
-          "default": true
-        }
-      }
-    },
-    "calculator": {
-      "description": "Calculator settings.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "currency": {
-          "type": "string",
-          "description": "Currency that bare foreign amounts (such as \"$50\") and trailing conversions (\"$50 in\") convert to. \"auto\" uses the system region's currency, \"none\" turns auto-conversion off, or use an ECB currency code such as \"EUR\".",
-          "enum": [
-            "auto",
-            "none",
-            "EUR",
-            "USD",
-            "GBP",
-            "JPY",
-            "INR",
-            "KRW",
-            "TRY",
-            "ILS",
-            "AUD",
-            "BRL",
-            "CAD",
-            "CHF",
-            "CNY",
-            "CZK",
-            "DKK",
-            "HKD",
-            "HUF",
-            "IDR",
-            "ISK",
-            "MXN",
-            "MYR",
-            "NOK",
-            "NZD",
-            "PHP",
-            "PLN",
-            "RON",
-            "SEK",
-            "SGD",
-            "THB",
-            "ZAR"
-          ],
-          "default": "auto"
-        }
-      }
-    },
-    "kagi": {
-      "description": "Kagi web search. A query that starts with the prefix and a space, such as \"k rust\", offers to search kagi.com in the browser. With an API token it also shows Kagi's results once typing pauses, at Kagi's price per search. Store the token with `Launcher secret set kagi`, which reads it from stdin, and remove it with `Launcher secret remove kagi`; it's kept in the keychain.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "prefix": {
-          "type": "string",
-          "description": "The word that starts a search, followed by a space, so nothing else typed reaches Kagi.",
-          "pattern": "^\\S+$",
-          "default": "k"
-        },
-        "pause_ms": {
-          "type": "integer",
-          "description": "How long typing must pause, in milliseconds, before a search goes to the API, which charges for each.",
-          "minimum": 100,
-          "maximum": 5000,
-          "default": 400
+          "description": "Searches the web with Kagi, only for queries that start with its prefix and a space, such as \"k rust\", offering to search kagi.com in the browser. With an API token it also shows Kagi's results once typing pauses, at Kagi's price per search. Store the token with `Launcher secret set kagi`, which reads it from stdin, and remove it with `Launcher secret remove kagi`; it's kept in the keychain.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Whether the plugin answers queries.",
+              "default": true
+            },
+            "prefix": {
+              "title": "Prefix",
+              "description": "The word that starts a search, followed by a space, so nothing else typed reaches Kagi.",
+              "type": "string",
+              "default": "k"
+            },
+            "pause_ms": {
+              "title": "Typing pause",
+              "description": "How long typing must pause, in milliseconds, before a search goes to the API, which charges for each.",
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 5000,
+              "default": 400
+            }
+          }
         }
       }
     },

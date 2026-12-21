@@ -5,6 +5,7 @@ pub mod manifest;
 pub mod process;
 pub mod protocol;
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,14 +15,14 @@ use std::thread;
 use std::time::Duration;
 
 use launcher_core::fuzzy::Matcher;
-use launcher_core::{Action, Icon, Item, Plugin, ResultsChanged, Section, log};
+use launcher_core::{Action, Icon, Item, Plugin, ResultsChanged, Section, SettingValue, log};
 use serde_json::Value;
 
 use crate::manifest::{MANIFEST_FILE, Manifest, Mode};
 use crate::process::{
     Cancel, PersistentRunner, call_oneshot, find_executable, has_all_requires, resolve_login_path,
 };
-use crate::protocol::{Request, Response, Row, WireAction, WireIcon, WireSection};
+use crate::protocol::{Context, Request, Response, Row, WireAction, WireIcon, WireSection};
 
 const PREFIX_RELEVANCE: u8 = 95;
 const COMMAND_MIN_RELEVANCE: u8 = 50;
@@ -225,6 +226,8 @@ struct Shared {
     state: Mutex<WorkerState>,
     wake: Condvar,
     changed: ResultsChanged,
+    /// Sent in each request.
+    context: Context,
 }
 
 #[derive(Default)]
@@ -437,7 +440,14 @@ impl InvokeAnswer {
 }
 
 impl ExternalPlugin {
-    pub fn new(discovered: Discovered, env: SharedEnv, changed: ResultsChanged) -> Self {
+    /// The plugin `discovered`, with the settings `set` for it in `config.toml`.
+    pub fn new(
+        discovered: Discovered,
+        set: &BTreeMap<String, SettingValue>,
+        env: SharedEnv,
+        changed: ResultsChanged,
+    ) -> Self {
+        let context = Context::new(&discovered.manifest.settings, set);
         Self {
             manifest: Arc::new(discovered.manifest),
             directory: Arc::new(discovered.directory),
@@ -446,6 +456,7 @@ impl ExternalPlugin {
                 state: Mutex::default(),
                 wake: Condvar::new(),
                 changed,
+                context,
             }),
             next_id: Arc::new(AtomicU64::new(1)),
             runner: Arc::new(PersistentRunner::default()),
@@ -852,7 +863,13 @@ impl Plugin for ExternalPlugin {
         }
 
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let request = Request::invoke(id, target.contribution, target.arg, target.data);
+        let request = Request::invoke(
+            id,
+            target.contribution,
+            target.arg,
+            target.data,
+            self.shared.context.clone(),
+        );
         let manifest = self.manifest.clone();
         let directory = self.directory.clone();
         let shared = self.shared.clone();
@@ -997,7 +1014,12 @@ fn query_worker(
         // Not sent until the login `PATH` resolves.
         let answer = env.path().map(|path_env| {
             let id = next_id.fetch_add(1, Ordering::Relaxed);
-            let request = Request::query(id, &job.key.contribution, &job.key.query);
+            let request = Request::query(
+                id,
+                &job.key.contribution,
+                &job.key.query,
+                shared.context.clone(),
+            );
             let answer = |response: Response| match response {
                 Response {
                     error: Some(message),
@@ -1189,6 +1211,7 @@ mod tests {
                 manifest,
                 directory: dir.to_path_buf(),
             },
+            &BTreeMap::new(),
             env,
             Arc::new(move || {
                 let _send_failed = sender.send(());
@@ -1903,7 +1926,10 @@ printf '{"id":%s,"items":[{"title":"Got %s","action":{"copy":"ok"}}]}\n' "$id" "
             .map(|plugin| plugin.manifest.name.as_str())
             .collect();
         names.sort_unstable();
-        assert_eq!(names, ["clipboard", "ping", "snippets", "web-search"]);
+        assert_eq!(
+            names,
+            ["clipboard", "ping", "repos", "snippets", "web-search"]
+        );
     }
 
     #[test]

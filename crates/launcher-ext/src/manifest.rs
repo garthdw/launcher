@@ -4,7 +4,8 @@ use std::collections::HashSet;
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
-use serde::Deserialize;
+use launcher_core::{Setting, SettingKind};
+use serde::{Deserialize, Deserializer};
 
 use crate::protocol::{WireConfirm, WireIcon};
 
@@ -15,7 +16,7 @@ const DEFAULT_PROVIDER_MIN_CHARS: usize = 2;
 const TIMEOUT_BOUNDS_MS: RangeInclusive<u64> = 100..=120_000;
 const PAUSE_BOUNDS_MS: RangeInclusive<u64> = 50..=5_000;
 
-/// Built-in plugin names in `[plugins]` of `config.toml`; external plugins cannot reuse them.
+/// Built-in plugins' tables under `[plugins]` in `config.toml`; external plugins can't reuse them.
 const RESERVED_NAMES: [&str; 7] = [
     "calculator",
     "jwt",
@@ -29,7 +30,7 @@ const RESERVED_NAMES: [&str; 7] = [
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
-    /// Unique plugin identifier, also used to toggle the plugin under `[plugins]` in `config.toml`.
+    /// Unique plugin identifier, which also names its table, `[plugins.<name>]`, in `config.toml`.
     pub name: String,
     /// Optional group header shown in the panel; defaults to `name`.
     pub title: Option<String>,
@@ -58,6 +59,9 @@ pub struct Manifest {
     pub providers: Vec<ProviderContribution>,
     #[serde(default, rename = "fallback")]
     pub fallbacks: Vec<FallbackContribution>,
+    /// What the user can set under `[plugins.<name>]` in `config.toml`, sent in each request.
+    #[serde(default, rename = "setting", deserialize_with = "settings")]
+    pub settings: Vec<Setting>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -136,6 +140,120 @@ pub struct FallbackContribution {
     /// Muted status shown while the `invoke` runs; defaults to `Running…`.
     pub busy: Option<String>,
     pub timeout_ms: Option<u64>,
+}
+
+/// A `[[setting]]` table, before it's checked.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SettingTable {
+    key: String,
+    title: String,
+    #[serde(default)]
+    description: String,
+    #[serde(rename = "type")]
+    kind: SettingType,
+    default: toml::Value,
+    choices: Option<Vec<String>>,
+    min: Option<i64>,
+    max: Option<i64>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SettingType {
+    Bool,
+    String,
+    Integer,
+    Choice,
+}
+
+/// A `[[setting]]` table, checked on its own so a mistake names its line.
+struct Declared(Setting);
+
+impl<'de> Deserialize<'de> for Declared {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        SettingTable::deserialize(deserializer)?
+            .into_setting()
+            .map(Self)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+fn settings<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Setting>, D::Error> {
+    let declared = Vec::<Declared>::deserialize(deserializer)?;
+    Ok(declared
+        .into_iter()
+        .map(|Declared(setting)| setting)
+        .collect())
+}
+
+impl SettingTable {
+    fn into_setting(self) -> Result<Setting, String> {
+        let key = self.key;
+        if key.is_empty()
+            || key.contains(|character: char| character.is_whitespace() || character == '.')
+        {
+            return Err(format!(
+                "setting `{key}` needs a key without spaces or dots"
+            ));
+        }
+        if key == "enabled" {
+            return Err("`enabled` is every plugin's toggle, so no setting can use it".into());
+        }
+        if self.title.trim().is_empty() {
+            return Err(format!("setting `{key}` must have a title"));
+        }
+        if self.choices.is_some() && !matches!(self.kind, SettingType::Choice) {
+            return Err(format!(
+                "setting `{key}` has `choices`, which only a choice takes"
+            ));
+        }
+        if (self.min.is_some() || self.max.is_some()) && !matches!(self.kind, SettingType::Integer)
+        {
+            return Err(format!(
+                "setting `{key}` has `min` or `max`, which only an integer takes"
+            ));
+        }
+        let wrong_default =
+            |takes: &str| format!("setting `{key}` needs a `default` that's {takes}");
+        let kind = match (self.kind, self.default) {
+            (SettingType::Bool, toml::Value::Boolean(default)) => SettingKind::Bool { default },
+            (SettingType::Bool, _) => return Err(wrong_default("true or false")),
+            (SettingType::String, toml::Value::String(default)) => SettingKind::String { default },
+            (SettingType::String, _) => return Err(wrong_default("text")),
+            (SettingType::Integer, toml::Value::Integer(default)) => {
+                if let (Some(min), Some(max)) = (self.min, self.max)
+                    && min > max
+                {
+                    return Err(format!("setting `{key}` has `min` above `max`"));
+                }
+                SettingKind::Integer {
+                    default,
+                    min: self.min,
+                    max: self.max,
+                }
+            }
+            (SettingType::Integer, _) => return Err(wrong_default("a whole number")),
+            (SettingType::Choice, toml::Value::String(default)) => {
+                let choices = self.choices.unwrap_or_default();
+                if choices.is_empty() {
+                    return Err(format!("choice `{key}` needs `choices`"));
+                }
+                SettingKind::Choice { default, choices }
+            }
+            (SettingType::Choice, _) => return Err(wrong_default("one of its choices")),
+        };
+        let setting = Setting {
+            key,
+            title: self.title,
+            description: self.description,
+            kind,
+        };
+        setting
+            .check(setting.default())
+            .map_err(|problem| format!("the default of {problem}"))?;
+        Ok(setting)
+    }
 }
 
 fn default_timeout_ms() -> u64 {
@@ -267,6 +385,13 @@ fn validate(manifest: &Manifest) -> Result<(), String> {
         }
     }
 
+    let mut setting_keys = HashSet::new();
+    for setting in &manifest.settings {
+        if !setting_keys.insert(&setting.key) {
+            return Err(format!("duplicate setting `{}`", setting.key));
+        }
+    }
+
     let mut fallback_ids = HashSet::new();
     for fallback in &manifest.fallbacks {
         check_contribution(
@@ -379,6 +504,132 @@ mod tests {
         );
         assert!(fallback("[[fallback]]\nid = \"a\"\ntitle = \" \"\n").is_err());
         assert!(fallback("[[fallback]]\nid = \"a\"\ntitle = \"A\"\ntimeout_ms = 1\n").is_err());
+    }
+
+    #[test]
+    fn settings_parse_with_their_kinds_and_defaults() {
+        let manifest = parse(
+            r#"
+            name = "gh"
+            exec = "gh.sh"
+            [[provider]]
+            id = "repos"
+            [[setting]]
+            key = "org"
+            title = "Organisation"
+            description = "Whose repositories to search."
+            type = "string"
+            default = ""
+            [[setting]]
+            key = "limit"
+            title = "Limit"
+            type = "integer"
+            default = 10
+            min = 1
+            max = 50
+            [[setting]]
+            key = "site"
+            title = "Site"
+            type = "choice"
+            default = "github"
+            choices = ["github", "gitlab"]
+            [[setting]]
+            key = "drafts"
+            title = "Drafts"
+            type = "bool"
+            default = false
+            "#,
+        );
+        let Ok(manifest) = manifest else {
+            panic!("{manifest:?}");
+        };
+        let kinds: Vec<(&str, &SettingKind)> = manifest
+            .settings
+            .iter()
+            .map(|setting| (setting.key.as_str(), &setting.kind))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (
+                    "org",
+                    &SettingKind::String {
+                        default: String::new()
+                    }
+                ),
+                (
+                    "limit",
+                    &SettingKind::Integer {
+                        default: 10,
+                        min: Some(1),
+                        max: Some(50)
+                    }
+                ),
+                (
+                    "site",
+                    &SettingKind::Choice {
+                        default: "github".into(),
+                        choices: vec!["github".into(), "gitlab".into()]
+                    }
+                ),
+                ("drafts", &SettingKind::Bool { default: false }),
+            ]
+        );
+        assert_eq!(
+            manifest.settings[0].description,
+            "Whose repositories to search."
+        );
+    }
+
+    #[test]
+    fn a_setting_that_cant_be_set_is_a_mistake_naming_its_line() {
+        let setting = |body: &str| {
+            parse(&format!(
+                "name = \"x\"\nexec = \"x\"\n[[provider]]\nid = \"a\"\n[[setting]]\nkey = \"it\"\ntitle = \"It\"\n{body}"
+            ))
+            .err()
+            .unwrap_or_default()
+        };
+        assert_eq!(
+            setting("type = \"integer\"\ndefault = 0\nmin = 1\n"),
+            "line 5: the default of `it` is 0: use 1 or more"
+        );
+        assert_eq!(
+            setting("type = \"integer\"\ndefault = \"0\"\n"),
+            "line 5: setting `it` needs a `default` that's a whole number"
+        );
+        assert_eq!(
+            setting("type = \"choice\"\ndefault = \"a\"\n"),
+            "line 5: choice `it` needs `choices`"
+        );
+        assert_eq!(
+            setting("type = \"choice\"\ndefault = \"c\"\nchoices = [\"a\", \"b\"]\n"),
+            "line 5: the default of `it` is \"c\": use \"a\" or \"b\""
+        );
+        assert_eq!(
+            setting("type = \"string\"\ndefault = \"\"\nmax = 3\n"),
+            "line 5: setting `it` has `min` or `max`, which only an integer takes"
+        );
+        assert_eq!(
+            setting("type = \"string\"\ndefault = \"\"\nchoices = [\"a\"]\n"),
+            "line 5: setting `it` has `choices`, which only a choice takes"
+        );
+        assert!(
+            setting("type = \"secret\"\ndefault = \"\"\n").starts_with("line 8: unknown variant")
+        );
+        assert_eq!(
+            parse(
+                "name = \"x\"\nexec = \"x\"\n[[provider]]\nid = \"a\"\n[[setting]]\nkey = \"enabled\"\ntitle = \"On\"\ntype = \"bool\"\ndefault = true\n"
+            ),
+            Err("line 5: `enabled` is every plugin's toggle, so no setting can use it".into())
+        );
+        let twice = "[[setting]]\nkey = \"a\"\ntitle = \"A\"\ntype = \"bool\"\ndefault = true\n";
+        assert_eq!(
+            parse(&format!(
+                "name = \"x\"\nexec = \"x\"\n[[provider]]\nid = \"a\"\n{twice}{twice}"
+            )),
+            Err("duplicate setting `a`".into())
+        );
     }
 
     #[test]

@@ -4,22 +4,23 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
+use std::marker::PhantomData;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use launcher_core::{Hotkey, Key, config_directory, log};
+use launcher_core::{Hotkey, Key, Setting, SettingValue, config_directory, log};
 use launcher_window::{Binding, DEFAULT_BINDINGS, WindowAction};
 use serde::Deserialize;
 use serde::de::{self, Deserializer};
+use toml::Spanned;
 
 /// What `config init` writes: every setting commented out at its default, so the file overrides
 /// only what the user uncomments. Settings are commented with a bare `#`, prose with `# `.
 pub const DEFAULT_FILE: &str = include_str!("default.toml");
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     /// Opens the launcher.
-    #[serde(deserialize_with = "hotkey")]
     pub hotkey: Hotkey,
     /// Shows an item in the menu bar to open the launcher or the config file, reload settings,
     /// launch at login and quit. Off by default, since showing it takes about 2 MB.
@@ -27,11 +28,8 @@ pub struct Config {
     /// Rows offered when no plugin answers a query, in this order: an external plugin's
     /// `[[fallback]]` as `plugin.id`.
     pub fallbacks: Vec<String>,
-    pub plugins: EnabledPlugins,
-    pub calculator: Calculator,
-    pub kagi: Kagi,
+    pub plugins: PluginTables,
     /// The window actions with a hotkey, in `DEFAULT_BINDINGS`' order.
-    #[serde(deserialize_with = "window_bindings")]
     pub window: Vec<Binding>,
 }
 
@@ -47,84 +45,196 @@ impl Default for Config {
             },
             menu_bar: false,
             fallbacks: Vec::new(),
-            plugins: EnabledPlugins::default(),
-            calculator: Calculator::default(),
-            kagi: Kagi::default(),
+            plugins: PluginTables::default(),
             window: DEFAULT_BINDINGS.to_vec(),
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(test, derive(serde::Serialize))]
-pub struct EnabledPlugins {
-    pub calculator: bool,
-    pub jwt: bool,
-    pub cron: bool,
-    pub devtools: bool,
-    pub apps: bool,
-    pub system_settings: bool,
-    pub kagi: bool,
-    /// Toggles for external plugins in `~/.config/launcher/plugins/`, keyed by `name`.
-    #[cfg_attr(test, serde(flatten))]
-    pub external: BTreeMap<String, bool>,
+/// The config file as written, before external plugins' settings are checked against what their
+/// manifests declare.
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct File {
+    #[serde(deserialize_with = "hotkey")]
+    hotkey: Hotkey,
+    menu_bar: bool,
+    fallbacks: Vec<String>,
+    #[serde(deserialize_with = "plugin_tables")]
+    plugins: (PluginTables, BTreeMap<String, ExternalTable>),
+    #[serde(deserialize_with = "window_bindings")]
+    window: Vec<Binding>,
+    /// Moved under `[plugins]`, so only a mistake.
+    #[serde(deserialize_with = "moved_calculator")]
+    calculator: (),
+    #[serde(deserialize_with = "moved_kagi")]
+    kagi: (),
 }
 
-impl<'de> Deserialize<'de> for EnabledPlugins {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Visitor;
-
-        impl<'de> de::Visitor<'de> for Visitor {
-            type Value = EnabledPlugins;
-
-            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-                formatter.write_str("a table of plugin toggles")
-            }
-
-            fn visit_map<M: de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
-                let mut plugins = EnabledPlugins::default();
-                while let Some(key) = map.next_key::<String>()? {
-                    let enabled: bool = map.next_value()?;
-                    match key.as_str() {
-                        "calculator" => plugins.calculator = enabled,
-                        "jwt" => plugins.jwt = enabled,
-                        "cron" => plugins.cron = enabled,
-                        "devtools" => plugins.devtools = enabled,
-                        "apps" => plugins.apps = enabled,
-                        "system_settings" => plugins.system_settings = enabled,
-                        "kagi" => plugins.kagi = enabled,
-                        _ => {
-                            plugins.external.insert(key, enabled);
-                        }
-                    }
-                }
-                Ok(plugins)
-            }
+impl Default for File {
+    fn default() -> Self {
+        let config = Config::default();
+        Self {
+            hotkey: config.hotkey,
+            menu_bar: config.menu_bar,
+            fallbacks: config.fallbacks,
+            plugins: (config.plugins, BTreeMap::new()),
+            window: config.window,
+            calculator: (),
+            kagi: (),
         }
-
-        deserializer.deserialize_map(Visitor)
     }
 }
 
-impl EnabledPlugins {
+/// An external plugin's table as written, each value with where it is in the file.
+type ExternalTable = BTreeMap<String, Spanned<toml::Value>>;
+
+fn moved_calculator<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
+    moved(deserializer, "calculator")
+}
+
+fn moved_kagi<'de, D: Deserializer<'de>>(deserializer: D) -> Result<(), D::Error> {
+    moved(deserializer, "kagi")
+}
+
+fn moved<'de, D: Deserializer<'de>>(deserializer: D, name: &str) -> Result<(), D::Error> {
+    de::IgnoredAny::deserialize(deserializer)?;
+    Err(de::Error::custom(format!(
+        "`[{name}]` is now `[plugins.{name}]`"
+    )))
+}
+
+/// Each plugin's table under `[plugins]`: whether it's on, and its settings.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(test, derive(serde::Serialize))]
+pub struct PluginTables {
+    pub calculator: Calculator,
+    pub jwt: Toggle,
+    pub cron: Toggle,
+    pub devtools: Toggle,
+    pub apps: Toggle,
+    pub system_settings: Toggle,
+    pub kagi: Kagi,
+    /// External plugins in `~/.config/launcher/plugins/`, by `name`.
+    #[cfg_attr(test, serde(skip))]
+    pub external: BTreeMap<String, External>,
+}
+
+impl PluginTables {
     /// Whether an external plugin named `name` is enabled; defaults to `true`.
     pub fn is_external_enabled(&self, name: &str) -> bool {
-        self.external.get(name).copied().unwrap_or(true)
+        self.external
+            .get(name)
+            .is_none_or(|external| external.enabled)
     }
 }
 
-impl Default for EnabledPlugins {
+/// A built-in plugin's table when `enabled` is all it has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(default, deny_unknown_fields)]
+pub struct Toggle {
+    pub enabled: bool,
+}
+
+impl Default for Toggle {
     fn default() -> Self {
-        Self {
-            calculator: true,
-            jwt: true,
-            cron: true,
-            devtools: true,
-            apps: true,
-            system_settings: true,
-            kagi: true,
-            external: BTreeMap::new(),
+        Self { enabled: true }
+    }
+}
+
+/// An external plugin's table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct External {
+    pub enabled: bool,
+    /// The settings the table gives, each one its manifest declares; the rest take their
+    /// defaults.
+    pub settings: BTreeMap<String, SettingValue>,
+}
+
+/// The `[plugins]` table: built-in plugins' typed, external plugins' to check once their
+/// manifests are known.
+fn plugin_tables<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<(PluginTables, BTreeMap<String, ExternalTable>), D::Error> {
+    struct Visitor;
+
+    impl<'de> de::Visitor<'de> for Visitor {
+        type Value = (PluginTables, BTreeMap<String, ExternalTable>);
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+            formatter.write_str("a table for each plugin")
         }
+
+        fn visit_map<M: de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+            let mut tables = PluginTables::default();
+            let mut external = BTreeMap::new();
+            while let Some(name) = map.next_key::<String>()? {
+                match name.as_str() {
+                    "calculator" => {
+                        tables.calculator = map.next_value_seed(PluginTable::new(&name))?
+                    }
+                    "jwt" => tables.jwt = map.next_value_seed(PluginTable::new(&name))?,
+                    "cron" => tables.cron = map.next_value_seed(PluginTable::new(&name))?,
+                    "devtools" => tables.devtools = map.next_value_seed(PluginTable::new(&name))?,
+                    "apps" => tables.apps = map.next_value_seed(PluginTable::new(&name))?,
+                    "system_settings" => {
+                        tables.system_settings = map.next_value_seed(PluginTable::new(&name))?
+                    }
+                    "kagi" => tables.kagi = map.next_value_seed(PluginTable::new(&name))?,
+                    _ => {
+                        let table = map.next_value_seed(PluginTable::new(&name))?;
+                        external.insert(name, table);
+                    }
+                }
+            }
+            Ok((tables, external))
+        }
+    }
+
+    deserializer.deserialize_map(Visitor)
+}
+
+/// Reads plugin `name`'s table as a `Table`, saying where its toggle went when it's written as
+/// before, `name = false`.
+struct PluginTable<'a, Table> {
+    name: &'a str,
+    table: PhantomData<Table>,
+}
+
+impl<'a, Table> PluginTable<'a, Table> {
+    fn new(name: &'a str) -> Self {
+        Self {
+            name,
+            table: PhantomData,
+        }
+    }
+}
+
+impl<'de, Table: Deserialize<'de>> de::DeserializeSeed<'de> for PluginTable<'_, Table> {
+    type Value = Table;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Table, D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de, Table: Deserialize<'de>> de::Visitor<'de> for PluginTable<'_, Table> {
+    type Value = Table;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(formatter, "a table, `[plugins.{}]`", self.name)
+    }
+
+    fn visit_bool<E: de::Error>(self, enabled: bool) -> Result<Table, E> {
+        Err(E::custom(format!(
+            "`{name} = {enabled}` is now `enabled = {enabled}` under `[plugins.{name}]`",
+            name = self.name
+        )))
+    }
+
+    fn visit_map<M: de::MapAccess<'de>>(self, map: M) -> Result<Table, M::Error> {
+        Table::deserialize(de::value::MapAccessDeserializer::new(map))
     }
 }
 
@@ -150,14 +260,24 @@ impl serde::Serialize for DefaultCurrency {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
 #[serde(default, deny_unknown_fields)]
 pub struct Calculator {
+    pub enabled: bool,
     /// Currency that bare foreign amounts and trailing conversions convert to: `"auto"`,
     /// `"none"`, or a supported ISO 4217 code.
     #[serde(deserialize_with = "default_currency")]
     pub currency: DefaultCurrency,
+}
+
+impl Default for Calculator {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            currency: DefaultCurrency::Auto,
+        }
+    }
 }
 
 fn default_currency<'de, D: Deserializer<'de>>(
@@ -184,6 +304,7 @@ fn default_currency<'de, D: Deserializer<'de>>(
 #[cfg_attr(test, derive(serde::Serialize))]
 #[serde(default, deny_unknown_fields)]
 pub struct Kagi {
+    pub enabled: bool,
     /// The word that starts a search, followed by a space, so nothing else typed reaches Kagi.
     #[serde(deserialize_with = "prefix")]
     pub prefix: String,
@@ -196,22 +317,21 @@ pub struct Kagi {
 impl Default for Kagi {
     fn default() -> Self {
         Self {
+            enabled: true,
             prefix: "k".into(),
             pause_ms: 400,
         }
     }
 }
 
-/// Shorter pauses search half-typed words, each a paid search; longer ones seem broken.
-const PAUSES_MS: std::ops::RangeInclusive<u64> = 100..=5000;
-
 fn pause_ms<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
     let pause = u64::deserialize(deserializer)?;
-    if !PAUSES_MS.contains(&pause) {
+    let pauses = launcher_kagi::PAUSES_MS;
+    if !u16::try_from(pause).is_ok_and(|pause| pauses.contains(&pause)) {
         return Err(de::Error::custom(format!(
             "a pause of {pause} ms: use {} to {}",
-            PAUSES_MS.start(),
-            PAUSES_MS.end()
+            pauses.start(),
+            pauses.end()
         )));
     }
     Ok(pause)
@@ -311,21 +431,35 @@ impl Config {
     }
 }
 
-/// Settings from a config file's text. A mistake rejects the whole file, so a half-read file
-/// can't take hotkeys away.
-pub fn parse(text: &str) -> Result<Config, String> {
-    let config: Config = toml::from_str(text).map_err(|error| {
-        // One line rather than toml's source excerpt, whose caret only lines up in a
-        // monospaced font.
-        let line = error
-            .span()
+/// Settings from a config file's text, with each external plugin's table checked against the
+/// settings `declared` by its manifest, by plugin name. A mistake rejects the whole file, so a
+/// half-read file can't take hotkeys away.
+pub fn parse(text: &str, declared: &BTreeMap<String, Vec<Setting>>) -> Result<Config, String> {
+    // One line rather than toml's source excerpt, whose caret only lines up in a monospaced
+    // font.
+    let at = |span: Option<Range<usize>>, message: &str| {
+        let line = span
             .and_then(|span| text.get(..span.start))
             .map(|before| before.matches('\n').count() + 1);
         match line {
-            Some(line) => format!("line {line}: {}", error.message()),
-            None => error.message().to_string(),
+            Some(line) => format!("line {line}: {message}"),
+            None => message.to_owned(),
         }
-    })?;
+    };
+    let file: File = toml::from_str(text).map_err(|error| at(error.span(), error.message()))?;
+    let (mut plugins, external) = file.plugins;
+    for (name, table) in external {
+        let checked = check_external(&name, table, declared.get(&name))
+            .map_err(|(span, message)| at(Some(span), &message))?;
+        plugins.external.insert(name, checked);
+    }
+    let config = Config {
+        hotkey: file.hotkey,
+        menu_bar: file.menu_bar,
+        fallbacks: file.fallbacks,
+        plugins,
+        window: file.window,
+    };
     let hotkeys = config.hotkeys();
     for (index, setting) in hotkeys.iter().enumerate() {
         if let Some(other) = hotkeys
@@ -342,6 +476,56 @@ pub fn parse(text: &str) -> Result<Config, String> {
     Ok(config)
 }
 
+/// External plugin `name`'s `table`, checked against the settings its manifest `declared`;
+/// `None` when no plugin of that name is installed, whose settings go unchecked and unused. A
+/// mistake comes with where it is.
+fn check_external(
+    name: &str,
+    table: ExternalTable,
+    declared: Option<&Vec<Setting>>,
+) -> Result<External, (Range<usize>, String)> {
+    let mut external = External {
+        enabled: true,
+        settings: BTreeMap::new(),
+    };
+    for (key, value) in table {
+        let span = value.span();
+        let value = value.into_inner();
+        if key == "enabled" {
+            external.enabled = value
+                .as_bool()
+                .ok_or_else(|| (span.clone(), "`enabled` takes true or false".to_owned()))?;
+            continue;
+        }
+        let Some(declared) = declared else {
+            continue;
+        };
+        let Some(setting) = declared.iter().find(|setting| setting.key == key) else {
+            let keys: Vec<String> = ["enabled"]
+                .into_iter()
+                .chain(declared.iter().map(|setting| setting.key.as_str()))
+                .map(|key| format!("`{key}`"))
+                .collect();
+            return Err((
+                span,
+                format!("{name} has no setting `{key}`: use {}", keys.join(", ")),
+            ));
+        };
+        let value = match value {
+            toml::Value::Boolean(value) => Some(SettingValue::Bool(value)),
+            toml::Value::String(value) => Some(SettingValue::String(value)),
+            toml::Value::Integer(value) => Some(SettingValue::Integer(value)),
+            _ => None,
+        };
+        let checked = value
+            .ok_or_else(|| setting.wrong_type())
+            .and_then(|value| setting.check(value))
+            .map_err(|message| (span, message))?;
+        external.settings.insert(key, checked);
+    }
+    Ok(external)
+}
+
 /// `~/.config/launcher/config.toml`.
 pub fn path() -> Result<PathBuf, String> {
     config_directory()
@@ -349,15 +533,16 @@ pub fn path() -> Result<PathBuf, String> {
         .ok_or_else(|| "no home folder, so no config file".into())
 }
 
-/// The settings in the config file, or the defaults without one. The error says why the file
-/// can't be used, naming it.
-pub fn load() -> Result<Config, String> {
-    read(&path()?)
+/// The settings in the config file, or the defaults without one, with external plugins' tables
+/// checked against the settings their manifests `declared`. The error says why the file can't be
+/// used, naming it.
+pub fn load(declared: &BTreeMap<String, Vec<Setting>>) -> Result<Config, String> {
+    read(&path()?, declared)
 }
 
-fn read(path: &Path) -> Result<Config, String> {
+fn read(path: &Path, declared: &BTreeMap<String, Vec<Setting>>) -> Result<Config, String> {
     match fs::read_to_string(path) {
-        Ok(text) => parse(&text).map_err(|error| format!("{}: {error}", path.display())),
+        Ok(text) => parse(&text, declared).map_err(|error| format!("{}: {error}", path.display())),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Config::default()),
         Err(error) => Err(format!("can't read {}: {error}", path.display())),
     }
@@ -440,6 +625,7 @@ fn init(path: &Path) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
 
+    use launcher_core::SettingKind;
     use serde_json::Value;
 
     use super::*;
@@ -451,13 +637,18 @@ mod tests {
         }
     }
 
+    /// The settings in `text`, for no external plugins.
+    fn config(text: &str) -> Result<Config, String> {
+        parse(text, &BTreeMap::new())
+    }
+
     fn error(text: &str) -> String {
-        parse(text).err().unwrap_or_default()
+        config(text).err().unwrap_or_default()
     }
 
     #[test]
     fn an_empty_file_is_the_defaults() {
-        assert_eq!(parse(""), Ok(Config::default()));
+        assert_eq!(config(""), Ok(Config::default()));
         assert_eq!(Config::default().hotkey, parsed("alt+space"));
     }
 
@@ -477,25 +668,26 @@ mod tests {
 
     #[test]
     fn the_default_file_is_the_defaults_commented_or_not() {
-        assert_eq!(parse(DEFAULT_FILE), Ok(Config::default()));
+        assert_eq!(config(DEFAULT_FILE), Ok(Config::default()));
         let uncommented = uncommented_default_file();
         assert!(uncommented.contains("\nhotkey = \"alt+space\"\n"));
-        assert_eq!(parse(&uncommented), Ok(Config::default()));
+        assert_eq!(config(&uncommented), Ok(Config::default()));
     }
 
     #[test]
     fn settings_override_the_defaults_and_none_unbinds() {
-        let config = parse(
+        let config = config(
             r#"
             hotkey = "cmd+space"
             menu_bar = true
             fallbacks = ["gh.search", "web-search.duckduckgo"]
-            [plugins]
-            jwt = false
-            gh-prs = false
-            [calculator]
+            [plugins.jwt]
+            enabled = false
+            [plugins.gh-prs]
+            enabled = false
+            [plugins.calculator]
             currency = "eur"
-            [kagi]
+            [plugins.kagi]
             prefix = "kagi"
             pause_ms = 1000
             [window]
@@ -511,32 +703,29 @@ mod tests {
         assert_eq!(config.fallbacks, ["gh.search", "web-search.duckduckgo"]);
         assert_eq!(
             config.plugins,
-            EnabledPlugins {
-                calculator: true,
-                jwt: false,
-                cron: true,
-                devtools: true,
-                apps: true,
-                system_settings: true,
-                kagi: true,
-                external: BTreeMap::from([("gh-prs".into(), false)]),
+            PluginTables {
+                calculator: Calculator {
+                    enabled: true,
+                    currency: DefaultCurrency::Code("EUR"),
+                },
+                jwt: Toggle { enabled: false },
+                kagi: Kagi {
+                    enabled: true,
+                    prefix: "kagi".into(),
+                    pause_ms: 1000,
+                },
+                external: BTreeMap::from([(
+                    "gh-prs".into(),
+                    External {
+                        enabled: false,
+                        settings: BTreeMap::new(),
+                    }
+                )]),
+                ..PluginTables::default()
             }
         );
         assert!(!config.plugins.is_external_enabled("gh-prs"));
         assert!(config.plugins.is_external_enabled("other"));
-        assert_eq!(
-            config.calculator,
-            Calculator {
-                currency: DefaultCurrency::Code("EUR"),
-            }
-        );
-        assert_eq!(
-            config.kagi,
-            Kagi {
-                prefix: "kagi".into(),
-                pause_ms: 1000,
-            }
-        );
         assert_eq!(
             config.window.first(),
             Some(&Binding {
@@ -575,31 +764,131 @@ mod tests {
         assert!(message.starts_with("line 2: invalid type"), "{message}");
         let message = error("[plugins]\ngh-prs = \"no\"\n");
         assert!(message.starts_with("line 2: invalid type"), "{message}");
-        assert!(parse("[calculator]\ncurrency = \"none\"\n").is_ok());
+        let message = error("[plugins.jwt]\nenabled = 0\n");
+        assert!(message.starts_with("line 2: invalid type"), "{message}");
+        let message = error("[plugins.jwt]\nprefix = \"j\"\n");
+        assert!(
+            message.starts_with("line 2: unknown field `prefix`"),
+            "{message}"
+        );
         assert_eq!(
-            parse("[calculator]\ncurrency = \"none\"\n")
-                .ok()
-                .map(|config| config.calculator.currency),
-            Some(DefaultCurrency::None)
+            config("[plugins.calculator]\ncurrency = \"none\"\n")
+                .map(|config| config.plugins.calculator.currency),
+            Ok(DefaultCurrency::None)
         );
         assert!(
-            error("[calculator]\ncurrency = \"XYZ\"\n")
+            error("[plugins.calculator]\ncurrency = \"XYZ\"\n")
                 .starts_with("line 2: unknown currency `XYZ`: use auto, none or EUR, USD, ")
         );
         assert_eq!(
-            error("[kagi]\nprefix = \"k g\"\n"),
+            error("[plugins.kagi]\nprefix = \"k g\"\n"),
             "line 2: `k g` isn't one word: a prefix needs at least a character and no spaces"
         );
-        assert!(error("[kagi]\nprefix = \"\"\n").starts_with("line 2: `` isn't one word"));
+        assert!(error("[plugins.kagi]\nprefix = \"\"\n").starts_with("line 2: `` isn't one word"));
         assert_eq!(
-            error("[kagi]\npause_ms = 0\n"),
+            error("[plugins.kagi]\npause_ms = 0\n"),
             "line 2: a pause of 0 ms: use 100 to 5000"
         );
-        assert!(parse("[kagi]\npause_ms = 5000\n").is_ok());
+        assert!(config("[plugins.kagi]\npause_ms = 5000\n").is_ok());
         let message = error("hotkey = 3");
         assert!(message.starts_with("line 1: invalid type"), "{message}");
         let message = error("hotkey = \"alt+space");
         assert!(message.starts_with("line 1: "), "{message}");
+    }
+
+    #[test]
+    fn the_old_places_of_plugin_settings_say_where_they_went() {
+        assert_eq!(
+            error("[plugins]\ncron = false\n"),
+            "line 2: `cron = false` is now `enabled = false` under `[plugins.cron]`"
+        );
+        assert_eq!(
+            error("[plugins]\ngh-prs = true\n"),
+            "line 2: `gh-prs = true` is now `enabled = true` under `[plugins.gh-prs]`"
+        );
+        assert_eq!(
+            error("[calculator]\ncurrency = \"EUR\"\n"),
+            "line 1: `[calculator]` is now `[plugins.calculator]`"
+        );
+        assert_eq!(
+            error("\n[kagi]\nprefix = \"kg\"\n"),
+            "line 2: `[kagi]` is now `[plugins.kagi]`"
+        );
+    }
+
+    /// What an external plugin `gh` declares.
+    fn declared() -> BTreeMap<String, Vec<Setting>> {
+        let setting = |key: &str, kind| Setting {
+            key: key.into(),
+            title: key.into(),
+            description: String::new(),
+            kind,
+        };
+        BTreeMap::from([(
+            "gh".to_owned(),
+            vec![
+                setting(
+                    "org",
+                    SettingKind::String {
+                        default: String::new(),
+                    },
+                ),
+                setting(
+                    "limit",
+                    SettingKind::Integer {
+                        default: 10,
+                        min: Some(1),
+                        max: Some(50),
+                    },
+                ),
+            ],
+        )])
+    }
+
+    #[test]
+    fn an_external_plugins_settings_are_checked_against_its_manifest() {
+        let gh = parse(
+            "[plugins.gh]\nenabled = false\norg = \"acme\"\n",
+            &declared(),
+        )
+        .map(|config| config.plugins.external);
+        assert_eq!(
+            gh,
+            Ok(BTreeMap::from([(
+                "gh".into(),
+                External {
+                    enabled: false,
+                    settings: BTreeMap::from([("org".into(), SettingValue::String("acme".into()))]),
+                }
+            )])),
+            "only what the file sets; the plugin fills in the defaults"
+        );
+        let error = |text: &str| parse(text, &declared()).err().unwrap_or_default();
+        assert_eq!(
+            error("[plugins.gh]\n\nogr = \"acme\"\n"),
+            "line 3: gh has no setting `ogr`: use `enabled`, `org`, `limit`"
+        );
+        assert_eq!(
+            error("[plugins.gh]\nlimit = 51\n"),
+            "line 2: `limit` is 51: use 1 to 50"
+        );
+        assert_eq!(
+            error("[plugins.gh]\nlimit = 1.5\n"),
+            "line 2: `limit` takes a whole number"
+        );
+        assert_eq!(
+            error("[plugins.gh]\nenabled = \"no\"\n"),
+            "line 2: `enabled` takes true or false"
+        );
+        assert_eq!(
+            parse(
+                "[plugins.uninstalled]\nenabled = false\nanything = 1\n",
+                &declared()
+            )
+            .map(|config| config.plugins.is_external_enabled("uninstalled")),
+            Ok(false),
+            "an uninstalled plugin's settings go unchecked"
+        );
     }
 
     #[test]
@@ -612,16 +901,16 @@ mod tests {
             error("hotkey = \"ctrl+alt+left\"\n"),
             "hotkey and window.left_half both use `ctrl+alt+left`"
         );
-        assert!(parse("[window]\nleft_half = \"ctrl+alt+c\"\ncentre = \"none\"\n").is_ok());
+        assert!(config("[window]\nleft_half = \"ctrl+alt+c\"\ncentre = \"none\"\n").is_ok());
     }
 
     #[test]
     fn read_falls_back_to_the_defaults_only_without_a_file() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("config.toml");
-        assert_eq!(read(&path), Ok(Config::default()));
+        assert_eq!(read(&path, &BTreeMap::new()), Ok(Config::default()));
         fs::write(&path, "hotkey = \"nonsense\"")?;
-        let message = read(&path).err().unwrap_or_default();
+        let message = read(&path, &BTreeMap::new()).err().unwrap_or_default();
         assert!(
             message.starts_with(&format!("{}: ", path.display())),
             "{message}"
@@ -690,8 +979,6 @@ mod tests {
             "menu_bar": config.menu_bar,
             "fallbacks": config.fallbacks,
             "plugins": serde_json::to_value(config.plugins)?,
-            "calculator": serde_json::to_value(config.calculator)?,
-            "kagi": serde_json::to_value(&config.kagi)?,
             "window": window,
         });
         let schema = schema()?;
@@ -716,20 +1003,6 @@ mod tests {
             keys.join("|")
         );
         assert_eq!(schema()?["$defs"]["hotkey"]["pattern"], pattern);
-        Ok(())
-    }
-
-    #[test]
-    fn the_schema_lists_every_currency() -> Result<(), Box<dyn std::error::Error>> {
-        let expected: Vec<Value> = ["auto", "none"]
-            .into_iter()
-            .chain(launcher_calc::currency_codes())
-            .map(Value::from)
-            .collect();
-        assert_eq!(
-            schema()?["properties"]["calculator"]["properties"]["currency"]["enum"],
-            Value::Array(expected)
-        );
         Ok(())
     }
 

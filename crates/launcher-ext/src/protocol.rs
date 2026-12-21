@@ -1,11 +1,12 @@
 //! JSON Lines v1 wire types exchanged between Launcher and an external plugin.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use launcher_core::{Action, Format, Icon, Item, Section};
+use launcher_core::{Action, Format, Icon, Item, Section, Setting, SettingValue};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 const DEFAULT_RELEVANCE: u8 = 80;
@@ -38,23 +39,49 @@ pub enum Method {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Context {
     pub platform: String,
+    /// Every setting the manifest declares, at the value `config.toml` gives it or its default.
+    #[serde(default)]
+    pub settings: Map<String, Value>,
 }
 
 impl Context {
-    pub fn current() -> Self {
+    /// The context of a plugin that declares `declared` and has `set` in `config.toml`. A value
+    /// that no longer fits a changed declaration gives way to its default.
+    pub fn new(declared: &[Setting], set: &BTreeMap<String, SettingValue>) -> Self {
         let platform = if cfg!(target_os = "macos") {
             "macos"
         } else {
             "linux"
         };
+        let settings = declared
+            .iter()
+            .map(|setting| {
+                let value = set
+                    .get(&setting.key)
+                    .and_then(|value| setting.check(value.clone()).ok())
+                    .unwrap_or_else(|| setting.default());
+                let value = match value {
+                    SettingValue::Bool(value) => Value::from(value),
+                    SettingValue::String(value) => Value::from(value),
+                    SettingValue::Integer(value) => Value::from(value),
+                };
+                (setting.key.clone(), value)
+            })
+            .collect();
         Self {
             platform: platform.into(),
+            settings,
         }
     }
 }
 
 impl Request {
-    pub fn query(id: u64, contribution: impl Into<String>, query: impl Into<String>) -> Self {
+    pub fn query(
+        id: u64,
+        contribution: impl Into<String>,
+        query: impl Into<String>,
+        context: Context,
+    ) -> Self {
         Self {
             v: PROTOCOL_VERSION,
             id,
@@ -63,7 +90,7 @@ impl Request {
             query: Some(query.into()),
             arg: None,
             data: None,
-            context: Some(Context::current()),
+            context: Some(context),
         }
     }
 
@@ -72,6 +99,7 @@ impl Request {
         contribution: impl Into<String>,
         arg: Option<String>,
         data: Option<Value>,
+        context: Context,
     ) -> Self {
         Self {
             v: PROTOCOL_VERSION,
@@ -81,7 +109,7 @@ impl Request {
             query: None,
             arg,
             data,
-            context: Some(Context::current()),
+            context: Some(context),
         }
     }
 
@@ -404,11 +432,18 @@ pub fn parse_response_line(line: &[u8]) -> Option<Response> {
 
 #[cfg(test)]
 mod tests {
+    use launcher_core::SettingKind;
+
     use super::*;
 
     #[test]
     fn request_serializes_as_one_json_line() -> Result<(), Box<dyn std::error::Error>> {
-        let line = serde_json::to_string(&Request::query(1, "pr", "fix"))?;
+        let line = serde_json::to_string(&Request::query(
+            1,
+            "pr",
+            "fix",
+            Context::new(&[], &BTreeMap::new()),
+        ))?;
         assert!(!line.contains('\n'));
         let decoded: Value = serde_json::from_str(&line)?;
         assert_eq!(decoded["v"], 1);
@@ -496,6 +531,47 @@ mod tests {
             ],
             "true shows the item's title"
         );
+    }
+
+    #[test]
+    fn a_request_carries_every_declared_setting_at_its_value_or_default()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let setting = |key: &str, kind| Setting {
+            key: key.into(),
+            title: key.into(),
+            description: String::new(),
+            kind,
+        };
+        let declared = [
+            setting(
+                "org",
+                SettingKind::String {
+                    default: String::new(),
+                },
+            ),
+            setting(
+                "limit",
+                SettingKind::Integer {
+                    default: 10,
+                    min: Some(1),
+                    max: Some(50),
+                },
+            ),
+            setting("drafts", SettingKind::Bool { default: false }),
+        ];
+        let set = BTreeMap::from([
+            ("org".to_owned(), SettingValue::String("acme".into())),
+            // Set before the manifest lowered its `max`.
+            ("limit".to_owned(), SettingValue::Integer(99)),
+            ("gone".to_owned(), SettingValue::Bool(true)),
+        ]);
+        let request = Request::invoke(1, "open", None, None, Context::new(&declared, &set));
+        let line: Value = serde_json::from_str(&serde_json::to_string(&request)?)?;
+        assert_eq!(
+            line["context"]["settings"],
+            serde_json::json!({"org": "acme", "limit": 10, "drafts": false})
+        );
+        Ok(())
     }
 
     #[test]

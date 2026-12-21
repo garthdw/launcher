@@ -9,20 +9,20 @@ weight: 70
 
 Each plugin answers the queries it understands, and stays silent for the rest. Every plugin hears every query, and the panel shows each one's answers in a group of its own, best answer first.
 
-| Plugin | Answers | Setting |
-|--------|---------|---------|
-| [Calculator](calculator/_index.md) | Arithmetic, conversions between [units](calculator/units.md) and currencies, and dates relative to now. | `calculator` |
-| [Apps and System Settings](apps-and-settings.md) | Apps by name, and the panes and settings of System Settings. | `apps`, `system_settings` |
-| [Cron schedules](cron.md) | A pasted cron schedule, in words, with its next runs. | `cron` |
-| [JSON Web Tokens](jwt.md) | A pasted token's header, claims and times. | `jwt` |
-| [Developer tools](devtools.md) | `encode` or `decode` with text, in base64 and URL encoding; `hash`, `md5`, `sha1` or `sha256` with text; `uuid`; pasted base64, URL encoding or JSON; a colour in hex, `rgb()` or `hsl()`. | `devtools` |
-| [Search the web with Kagi](kagi.md) | Queries that start with `k` and a space. | `kagi` |
+| Plugin | Answers | Table |
+|--------|---------|-------|
+| [Calculator](calculator/_index.md) | Arithmetic, conversions between [units](calculator/units.md) and currencies, and dates relative to now. | `[plugins.calculator]` |
+| [Apps and System Settings](apps-and-settings.md) | Apps by name, and the panes and settings of System Settings. | `[plugins.apps]`, `[plugins.system_settings]` |
+| [Cron schedules](cron.md) | A pasted cron schedule, in words, with its next runs. | `[plugins.cron]` |
+| [JSON Web Tokens](jwt.md) | A pasted token's header, claims and times. | `[plugins.jwt]` |
+| [Developer tools](devtools.md) | `encode` or `decode` with text, in base64 and URL encoding; `hash`, `md5`, `sha1` or `sha256` with text; `uuid`; pasted base64, URL encoding or JSON; a colour in hex, `rgb()` or `hsl()`. | `[plugins.devtools]` |
+| [Search the web with Kagi](kagi.md) | Queries that start with `k` and a space. | `[plugins.kagi]` |
 
-All of them are on. To turn one off, set its setting to `false` under `[plugins]` in the [settings file](../configuration.md#plugins), then press ⌘R in the panel:
+All of them are on. To turn one off, set `enabled = false` in its table under `[plugins]` in the [settings file](../configuration.md#plugins), then press ⌘R in the panel:
 
 ```toml
-[plugins]
-kagi = false
+[plugins.kagi]
+enabled = false
 ```
 
 A plugin that's off takes no memory and does no work in the background.

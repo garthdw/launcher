@@ -105,4 +105,4 @@ Launcher reads:
 
 Write the values with commas, as in `rgb(255, 136, 0, 0.5)`, or with spaces and a `/` before the alpha, as in `rgb(255 136 0 / 50%)`. Launcher writes them with commas, which every tool reads, and adds the alpha only when the colour isn't opaque. A value out of range, such as `rgb(256, 0, 0)`, shows nothing.
 
-To turn the developer tools off, set `devtools = false` under `[plugins]` in the [settings file](../configuration.md).
+To turn the developer tools off, set `enabled = false` under `[plugins.devtools]` in the [settings file](../configuration.md#plugins).

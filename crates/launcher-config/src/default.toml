@@ -23,42 +23,55 @@
 # such as "gh.search". Empty turns them off.
 #fallbacks = []
 
-# Which plugins answer queries.
-[plugins]
+# Plugins, each in a table of its own. `enabled = false` turns one off. External plugins in
+# ~/.config/launcher/plugins/ have one too, by their name, with `enabled` and the settings their
+# plugin.toml declares.
+# For example:
+# [plugins.my-plugin]
+# enabled = false
+
 # Arithmetic, units and currencies.
-#calculator = true
+[plugins.calculator]
+#enabled = true
+# Currency that bare foreign amounts (such as "$50") and trailing conversions ("$50 in") convert
+# to. "auto" uses the system region's currency, "none" turns auto-conversion off, or use an ECB
+# currency code such as "EUR".
+#currency = "auto"
+
 # Decodes a pasted JSON Web Token.
-#jwt = true
+[plugins.jwt]
+#enabled = true
+
 # Says when a cron schedule runs, such as "0 10 * * *".
-#cron = true
+[plugins.cron]
+#enabled = true
+
 # Developer tools: "encode a b" and "decode YSBi" in base64 and URL encoding; "hash a b", or
 # "md5", "sha1" or "sha256" with text; "uuid" for new UUIDs; pasted base64 or URL encoding
 # decodes, pasted JSON shows pretty-printed and minified, and a colour such as "#ff8800" shows
 # in its other forms.
-#devtools = true
+[plugins.devtools]
+#enabled = true
+
 # Finds and opens apps.
-#apps = true
+[plugins.apps]
+#enabled = true
+
 # Finds the panes of System Settings and the settings in them.
-#system_settings = true
-# Searches the web with Kagi, only for queries that start with its prefix.
-#kagi = true
-# External plugins in ~/.config/launcher/plugins/ can also be turned off here by name, e.g.:
-# my-plugin = false
+[plugins.system_settings]
+#enabled = true
 
-# Calculator settings.
-[calculator]
-# Currency that bare foreign amounts (such as "$50") and trailing conversions ("$50 in")
-# convert to. "auto" uses the system region's currency, "none" turns auto-conversion off,
-# or use an ECB currency code such as "EUR".
-#currency = "auto"
-
-# Kagi web search. A query that starts with the prefix and a space, such as "k rust", offers to
-# search kagi.com in the browser. With an API token it also shows Kagi's results once typing
-# pauses, at Kagi's price per search. Store the token with `Launcher secret set kagi`, which reads
-# it from stdin, and remove it with `Launcher secret remove kagi`; it's kept in the keychain.
-[kagi]
+# Searches the web with Kagi, only for queries that start with its prefix and a space, such as
+# "k rust", offering to search kagi.com in the browser. With an API token it also shows Kagi's
+# results once typing pauses, at Kagi's price per search. Store the token with `Launcher secret
+# set kagi`, which reads it from stdin, and remove it with `Launcher secret remove kagi`; it's
+# kept in the keychain.
+[plugins.kagi]
+#enabled = true
+# The word that starts a search, followed by a space, so nothing else typed reaches Kagi.
 #prefix = "k"
-# How long typing must pause, in milliseconds (100 to 5000), before a search goes to the API.
+# How long typing must pause, in milliseconds, before a search goes to the API, which charges
+# for each. From 100 to 5000.
 #pause_ms = 400
 
 # Lay out the frontmost window. "none" turns a hotkey off.
