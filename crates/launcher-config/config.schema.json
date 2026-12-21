@@ -17,6 +17,16 @@
       "type": "boolean",
       "default": false
     },
+    "density": {
+      "title": "Density",
+      "description": "How much room each of the panel's rows takes: \"compact\" fits more results in shorter rows with smaller icons and text.",
+      "type": "string",
+      "enum": [
+        "comfortable",
+        "compact"
+      ],
+      "default": "comfortable"
+    },
     "fallbacks": {
       "title": "Fallbacks",
       "description": "Rows offered when no plugin answers a query, such as a web search for it, in this order. Name an external plugin's fallback by the plugin's name and the fallback's id, joined by \".\", such as \"gh.search\". Empty turns them off.",

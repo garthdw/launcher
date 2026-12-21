@@ -445,9 +445,26 @@ pub struct HotkeyBinding {
 pub struct Settings {
     pub bindings: Vec<HotkeyBinding>,
     pub menu_bar: bool,
+    pub density: Density,
     /// Why the config file can't be used, naming it; the settings are then the ones from before,
     /// or the defaults.
     pub problem: Option<String>,
+}
+
+/// How much room each of the panel's rows takes; the shell sizes them.
+#[derive(Debug, PartialEq, uniffi::Enum)]
+pub enum Density {
+    Comfortable,
+    Compact,
+}
+
+impl From<launcher_config::Density> for Density {
+    fn from(density: launcher_config::Density) -> Self {
+        match density {
+            launcher_config::Density::Comfortable => Self::Comfortable,
+            launcher_config::Density::Compact => Self::Compact,
+        }
+    }
 }
 
 /// Runs the commands every shell shares, such as `config init` and `secret set kagi`, before the
@@ -692,6 +709,7 @@ impl From<&launcher_plugins::Launcher> for Settings {
                 })
                 .collect(),
             menu_bar: launcher.config().menu_bar,
+            density: launcher.config().density.into(),
             problem: launcher.problem().map(String::from),
         }
     }
@@ -722,6 +740,7 @@ impl Launcher {
                 bindings: Vec::new(),
                 // With no hotkeys, the panel and its ⌘Q are out of reach; the item still quits.
                 menu_bar: true,
+                density: Density::Comfortable,
                 problem: Some("the launcher crashed; relaunch to get the settings back".into()),
             },
         }
@@ -917,6 +936,7 @@ mod tests {
             ]
         );
         assert!(!settings.menu_bar);
+        assert_eq!(settings.density, Density::Comfortable);
         assert_eq!(settings.problem, None);
     }
 

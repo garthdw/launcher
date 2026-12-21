@@ -20,7 +20,7 @@ enum Metrics {
 }
 
 /// The sizes of a result's row, each centred in its height.
-struct RowMetrics {
+struct RowMetrics: Equatable {
     let height: CGFloat
     /// Square.
     let icon: CGFloat
@@ -32,9 +32,21 @@ struct RowMetrics {
     static let comfortable = RowMetrics(
         height: 44, icon: 28, titleSize: 17, titleHeight: 22, subtitleSize: 13, subtitleHeight: 18
     )
+    static let compact = RowMetrics(
+        height: 32, icon: 20, titleSize: 14, titleHeight: 18, subtitleSize: 12, subtitleHeight: 16
+    )
 
     func centred(_ height: CGFloat) -> CGFloat {
         (self.height - height) / 2
+    }
+}
+
+extension RowMetrics {
+    init(_ density: Density) {
+        self = switch density {
+        case .comfortable: .comfortable
+        case .compact: .compact
+        }
     }
 }
 
@@ -722,6 +734,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     func apply(_ settings: Settings) {
         bindings = settings.bindings
         showStatusItem(settings.menuBar)
+        let metrics = RowMetrics(settings.density)
+        if metrics != rowMetrics {
+            rowMetrics = metrics
+            if panel.isVisible { refresh() }
+        }
         let problems = [settings.problem].compactMap { $0 } + registerHotkeys()
         problems.forEach(log)
         // The alert's modal loop still runs reloads, so a save while it shows lands here.

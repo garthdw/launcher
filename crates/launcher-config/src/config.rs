@@ -29,6 +29,8 @@ pub struct Config {
     /// Shows an item in the menu bar to open the launcher or the config file, reload settings,
     /// launch at login and quit. Off by default, since showing it takes about 2 MB.
     pub menu_bar: bool,
+    /// How much room each of the panel's rows takes.
+    pub density: Density,
     /// Rows offered when no plugin answers a query, in this order: an external plugin's
     /// `[[fallback]]` as `plugin.id`.
     pub fallbacks: Vec<String>,
@@ -48,11 +50,26 @@ impl Default for Config {
                 shift: false,
             },
             menu_bar: false,
+            density: Density::Comfortable,
             fallbacks: Vec::new(),
             plugins: PluginTables::default(),
             window: DEFAULT_BINDINGS.to_vec(),
         }
     }
+}
+
+/// How much room each of the panel's rows takes.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Density {
+    Comfortable,
+    /// Shorter rows with smaller icons and text, so more results fit.
+    Compact,
+}
+
+impl Density {
+    /// As the config file writes it.
+    pub const NAMES: [&str; 2] = ["comfortable", "compact"];
 }
 
 /// The config file as written, before external plugins' settings are checked against what their
@@ -63,6 +80,7 @@ struct File {
     #[serde(deserialize_with = "hotkey")]
     hotkey: Hotkey,
     menu_bar: bool,
+    density: Density,
     fallbacks: Vec<String>,
     #[serde(deserialize_with = "plugin_tables")]
     plugins: (PluginTables, BTreeMap<String, ExternalTable>),
@@ -81,6 +99,7 @@ impl Default for File {
         Self {
             hotkey: config.hotkey,
             menu_bar: config.menu_bar,
+            density: config.density,
             fallbacks: config.fallbacks,
             plugins: (config.plugins, BTreeMap::new()),
             window: config.window,
@@ -494,6 +513,7 @@ pub fn parse(text: &str, declared: &BTreeMap<String, Vec<Setting>>) -> Result<Co
     let config = Config {
         hotkey: file.hotkey,
         menu_bar: file.menu_bar,
+        density: file.density,
         fallbacks: file.fallbacks,
         plugins,
         window: file.window,
@@ -655,6 +675,17 @@ pub fn top_level_settings() -> Vec<Setting> {
                 .into(),
             kind: SettingKind::Bool {
                 default: defaults.menu_bar,
+            },
+        },
+        Setting {
+            key: "density".into(),
+            title: "Density".into(),
+            description: "How much room each of the panel's rows takes: \"compact\" fits more \
+                results in shorter rows with smaller icons and text."
+                .into(),
+            kind: SettingKind::Choice {
+                default: "comfortable".into(),
+                choices: Density::NAMES.map(String::from).to_vec(),
             },
         },
         Setting {
@@ -837,6 +868,7 @@ mod tests {
             r#"
             hotkey = "cmd+space"
             menu_bar = true
+            density = "compact"
             fallbacks = ["gh.search", "web-search.duckduckgo"]
             [plugins.jwt]
             enabled = false
@@ -857,6 +889,7 @@ mod tests {
         };
         assert_eq!(config.hotkey, parsed("cmd+space"));
         assert!(config.menu_bar);
+        assert_eq!(config.density, Density::Compact);
         assert_eq!(config.fallbacks, ["gh.search", "web-search.duckduckgo"]);
         assert_eq!(
             config.plugins,
@@ -1064,6 +1097,12 @@ mod tests {
     }
 
     #[test]
+    fn a_density_is_comfortable_or_compact() {
+        assert_eq!(Config::default().density, Density::Comfortable);
+        assert!(error("density = \"tiny\"\n").contains("unknown variant `tiny`"));
+    }
+
+    #[test]
     fn a_hotkey_bound_twice_is_a_mistake() {
         assert_eq!(
             error("[window]\nleft_half = \"ctrl+alt+c\"\n"),
@@ -1188,6 +1227,7 @@ mod tests {
         let expected = serde_json::json!({
             "hotkey": config.hotkey.to_string(),
             "menu_bar": config.menu_bar,
+            "density": "comfortable",
             "fallbacks": config.fallbacks,
             "plugins": serde_json::to_value(config.plugins)?,
             "window": window,
