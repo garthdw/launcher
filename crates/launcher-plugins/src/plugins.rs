@@ -7,8 +7,8 @@ use launcher_apps::Apps;
 use launcher_calc::Calc;
 use launcher_config::{Config, DefaultCurrency};
 use launcher_core::{
-    Group, Item, Plugin, PluginId, Plugins, ResultsChanged, Selection, cache_directory,
-    config_directory, log, log_panics_without_their_messages,
+    Action, Fallback, Group, Item, Plugin, PluginId, Plugins, ResultsChanged, Selection,
+    cache_directory, config_directory, log, log_panics_without_their_messages,
 };
 use launcher_cron::Cron;
 use launcher_devtools::DevTools;
@@ -150,6 +150,8 @@ pub struct Launcher {
     problem: Option<String>,
     config_problem: Option<String>,
     external_problems: Vec<String>,
+    /// The fallbacks the settings list, in their order, of the plugins that are on.
+    fallbacks: Vec<Fallback>,
     /// Handed to plugins restarted when the settings change.
     results_changed: ResultsChanged,
 }
@@ -167,7 +169,8 @@ impl Launcher {
         for (index, place) in PLACES.into_iter().enumerate() {
             place.start(&mut plugins, index, &config, &results_changed);
         }
-        let external_problems = start_external_plugins(&mut plugins, &config, &results_changed);
+        let (fallbacks, external_problems) =
+            start_external_plugins(&mut plugins, &config, &results_changed);
         let problem = combine_problems(config_problem.as_deref(), &external_problems);
         Self {
             plugins,
@@ -176,6 +179,7 @@ impl Launcher {
             problem,
             config_problem,
             external_problems,
+            fallbacks,
             results_changed,
         }
     }
@@ -192,6 +196,7 @@ impl Launcher {
             config,
             config_problem: problem.clone(),
             external_problems: Vec::new(),
+            fallbacks: Vec::new(),
             problem,
             results_changed,
         }
@@ -201,9 +206,18 @@ impl Launcher {
         &mut self.plugins
     }
 
-    /// The results for `query`, to show, and the index of the item picked among them.
+    /// The results for `query`, to show, and the index of the item picked among them. When no
+    /// item has an action and no plugin is still loading, the fallbacks follow: shown only once
+    /// nothing can still answer, so results arriving later never replace them.
     pub fn query(&mut self, query: &str) -> (Vec<Group>, usize) {
-        let groups = self.plugins.query(query);
+        let mut groups = self.plugins.query(query);
+        let answered = groups
+            .iter()
+            .flat_map(|group| &group.items)
+            .any(|item| item.action != Action::Nothing);
+        if !answered && !self.plugins.loading() {
+            groups.extend(self.plugins.fallbacks(query, &self.fallbacks));
+        }
         let picked = self.selection.show(query, &groups);
         (groups, picked)
     }
@@ -261,7 +275,7 @@ impl Launcher {
     fn reload_external(&mut self) -> bool {
         self.plugins.truncate(PLACES.len());
         let previous_problems = std::mem::take(&mut self.external_problems);
-        self.external_problems =
+        (self.fallbacks, self.external_problems) =
             start_external_plugins(&mut self.plugins, &self.config, &self.results_changed);
         self.problem = combine_problems(self.config_problem.as_deref(), &self.external_problems);
         (self.results_changed)();
@@ -297,15 +311,17 @@ impl Launcher {
     }
 }
 
+/// Starts the external plugins the settings turn on, in the places after the built-in ones.
+/// Returns the fallbacks the settings list, and the problems with the plugins or that list.
 fn start_external_plugins(
     plugins: &mut Plugins,
     config: &Config,
     results_changed: &ResultsChanged,
-) -> Vec<String> {
-    let Some(directory) = config_directory().map(|dir| dir.join("plugins")) else {
-        return Vec::new();
+) -> (Vec<Fallback>, Vec<String>) {
+    let (discovered, mut problems) = match config_directory() {
+        Some(directory) => launcher_ext::discover(&directory.join("plugins")),
+        None => (Vec::new(), Vec::new()),
     };
-    let (discovered, problems) = launcher_ext::discover(&directory);
     for configured in config.plugins.external.keys() {
         if !discovered
             .iter()
@@ -314,23 +330,54 @@ fn start_external_plugins(
             log!("unknown plugin `{configured}` in [plugins]");
         }
     }
-    let enabled: Vec<_> = discovered
-        .into_iter()
-        .filter(|plugin| config.plugins.is_external_enabled(&plugin.manifest.name))
-        .collect();
-    if enabled.is_empty() {
-        return problems;
-    }
-    let env = SharedEnv::resolve_in_background(results_changed.clone());
-    for entry in enabled {
+    // Each fallback by the name the settings give it; `None` while its plugin is off.
+    let mut offered: Vec<(String, Option<Fallback>)> = Vec::new();
+    let mut env: Option<SharedEnv> = None;
+    let mut place = PLACES.len();
+    for entry in discovered {
+        let enabled = config.plugins.is_external_enabled(&entry.manifest.name);
+        offered.extend(entry.manifest.fallbacks.iter().map(|fallback| {
+            (
+                format!("{}.{}", entry.manifest.name, fallback.id),
+                enabled.then(|| Fallback {
+                    place,
+                    id: fallback.id.clone(),
+                }),
+            )
+        }));
+        if !enabled {
+            continue;
+        }
+        let env = env
+            .get_or_insert_with(|| SharedEnv::resolve_in_background(results_changed.clone()))
+            .clone();
         let name = entry.manifest.display_name().to_owned();
-        let env = env.clone();
         let changed = results_changed.clone();
         plugins.push_start(&name, move || {
             Box::new(ExternalPlugin::new(entry, env, changed))
         });
+        place += 1;
     }
-    problems
+    let fallbacks = resolve_fallbacks(&config.fallbacks, &offered, &mut problems);
+    (fallbacks, problems)
+}
+
+/// The fallbacks `listed` in the settings, from those `offered` by name, in the settings' order.
+/// One whose plugin is off is left out; a name nothing offers is a problem.
+fn resolve_fallbacks(
+    listed: &[String],
+    offered: &[(String, Option<Fallback>)],
+    problems: &mut Vec<String>,
+) -> Vec<Fallback> {
+    let mut fallbacks = Vec::new();
+    for listed in listed {
+        match offered.iter().find(|(name, _)| name == listed) {
+            Some((_, Some(fallback))) => fallbacks.push(fallback.clone()),
+            Some((_, None)) => {}
+            None => problems.push(format!("fallbacks: no plugin offers `{listed}`")),
+        }
+    }
+    fallbacks
 }
 
 fn combine_problems(config_problem: Option<&str>, external_problems: &[String]) -> Option<String> {
@@ -345,7 +392,7 @@ fn combine_problems(config_problem: Option<&str>, external_problems: &[String]) 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use launcher_config::EnabledPlugins;
     use launcher_core::Item;
@@ -510,6 +557,101 @@ mod tests {
             ["PluginId(0)", "PluginId(2)", "PluginId(3)"],
             "the token plugin is back, answering only tokens"
         );
+    }
+
+    /// Answers only `match`, and offers a fallback for every query.
+    struct Offering {
+        loading: Arc<AtomicBool>,
+    }
+
+    impl Plugin for Offering {
+        fn name(&self) -> &str {
+            "Web"
+        }
+
+        fn query(&mut self, query: &str) -> Vec<Item> {
+            (query == "match")
+                .then(|| Item {
+                    action: Action::Copy(query.into()),
+                    ..Item::notice(query, "", launcher_core::Icon::Search, 50)
+                })
+                .into_iter()
+                .collect()
+        }
+
+        fn fallback(&mut self, id: &str, query: &str) -> Option<Item> {
+            Some(Item {
+                action: Action::Copy(query.into()),
+                ..Item::notice(&format!("{id} {query}"), "", launcher_core::Icon::Search, 0)
+            })
+        }
+
+        fn loading(&self) -> bool {
+            self.loading.load(Ordering::Relaxed)
+        }
+    }
+
+    #[test]
+    fn fallbacks_show_once_nothing_answers_or_still_could() {
+        let loading = Arc::new(AtomicBool::new(false));
+        let mut launcher = Launcher::with(
+            Plugins::new(vec![
+                Box::new(Echo),
+                Box::new(Offering {
+                    loading: loading.clone(),
+                }),
+            ]),
+            Config::default(),
+            None,
+            Arc::new(|| {}),
+        );
+        launcher.fallbacks = vec![Fallback {
+            place: 1,
+            id: "search".into(),
+        }];
+        let mut shown = |query| -> Vec<(String, Vec<String>)> {
+            launcher
+                .query(query)
+                .0
+                .into_iter()
+                .map(|group| {
+                    let titles = group.items.into_iter().map(|item| item.title).collect();
+                    (group.name, titles)
+                })
+                .collect()
+        };
+        assert_eq!(
+            shown("rust"),
+            [
+                ("Echo".into(), vec!["rust".to_owned()]),
+                ("Web".into(), vec!["search rust".to_owned()]),
+            ],
+            "below a notice, which has nothing to run"
+        );
+        assert_eq!(shown("match").len(), 2, "an answer, and Echo's notice");
+        assert_eq!(shown(""), []);
+        loading.store(true, Ordering::Relaxed);
+        assert_eq!(shown("rust").len(), 1, "only Echo's notice while loading");
+    }
+
+    #[test]
+    fn fallbacks_resolve_by_name_in_the_settings_order() {
+        let fallback = |place, id: &str| Fallback {
+            place,
+            id: id.into(),
+        };
+        let offered = [
+            ("gh.search".to_owned(), Some(fallback(7, "search"))),
+            ("gh.issues".into(), Some(fallback(7, "issues"))),
+            ("off.search".into(), None),
+        ];
+        let listed = ["gh.issues", "nope", "off.search", "gh.search"].map(String::from);
+        let mut problems = Vec::new();
+        assert_eq!(
+            resolve_fallbacks(&listed, &offered, &mut problems),
+            [fallback(7, "issues"), fallback(7, "search")]
+        );
+        assert_eq!(problems, ["fallbacks: no plugin offers `nope`"]);
     }
 
     #[test]

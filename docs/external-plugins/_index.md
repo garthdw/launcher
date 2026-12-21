@@ -7,7 +7,7 @@ weight: 75
 
 # External plugins
 
-External plugins add rows to the panel: static commands, prefix queries and search providers. Each plugin is a folder under `~/.config/launcher/plugins/` holding a `plugin.toml` manifest and an executable in any language.
+External plugins add rows to the panel: static commands, prefix queries, search providers and fallbacks for queries nothing else answers. Each plugin is a folder under `~/.config/launcher/plugins/` holding a `plugin.toml` manifest and an executable in any language.
 
 Launcher looks for external plugins, and the programs listed in `requires`, when it starts. After you add or edit a plugin, or install a program it needs, press ⌘R in the panel to load it again.
 

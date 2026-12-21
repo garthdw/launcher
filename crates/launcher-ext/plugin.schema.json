@@ -204,6 +204,44 @@
           }
         }
       }
+    },
+    "fallback": {
+      "type": "array",
+      "default": [],
+      "description": "Rows offered when nothing answers the query, once fallbacks in config.toml lists them as plugin.id.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Unique fallback identifier, sent as the contribution."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Row title; {query} becomes the query."
+          },
+          "subtitle": {
+            "type": "string",
+            "description": "Optional row subtitle."
+          },
+          "icon": {
+            "$ref": "#/$defs/icon"
+          },
+          "busy": {
+            "type": "string",
+            "description": "Status text shown while the invoke runs."
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 120000
+          }
+        }
+      }
     }
   },
   "$defs": {

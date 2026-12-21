@@ -501,6 +501,13 @@ pub trait Plugin {
     /// is trimmed, and empty once cleared.
     fn query(&mut self, query: &str) -> Vec<Item>;
 
+    /// The row the fallback named `id` offers for `query`, shown only when no plugin answers
+    /// it. `id` is what the settings name after the plugin's own name, empty when they name the
+    /// plugin alone. Like `query`, runs on the UI thread and must stay well under a frame.
+    fn fallback(&mut self, _id: &str, _query: &str) -> Option<Item> {
+        None
+    }
+
     /// The sections shown on request for `item`, which this plugin returned for `query`.
     fn detail(&mut self, _query: &str, _item: &Item) -> Vec<Section> {
         Vec::new()
@@ -542,6 +549,13 @@ pub struct Group {
     pub plugin: PluginId,
     pub name: String,
     pub items: Vec<Item>,
+}
+
+/// A fallback the settings turn on: the one named `id` of the plugin in `place`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fallback {
+    pub place: usize,
+    pub id: String,
 }
 
 /// The title of the notice a crashed plugin shows in place of its results.
@@ -645,6 +659,38 @@ impl Plugins {
             return Vec::new();
         }
         groups.sort_by_key(|group| Reverse(group.items.iter().map(|item| item.relevance).max()));
+        groups
+    }
+
+    /// The rows `fallbacks` offer for `query`, in their order, each run of one plugin's rows
+    /// under its name; none for an empty query.
+    pub fn fallbacks(&mut self, query: &str, fallbacks: &[Fallback]) -> Vec<Group> {
+        let query = query.trim();
+        let mut groups: Vec<Group> = Vec::new();
+        if query.is_empty() {
+            return groups;
+        }
+        for fallback in fallbacks {
+            let answer = self.ask(fallback.place, |plugin| {
+                (
+                    plugin.name().to_owned(),
+                    plugin.fallback(&fallback.id, query),
+                )
+            });
+            let Some((name, Some(mut item))) = answer else {
+                continue;
+            };
+            make_one_line(&mut item.title);
+            make_one_line(&mut item.subtitle);
+            match groups.last_mut() {
+                Some(group) if group.plugin == PluginId(fallback.place) => group.items.push(item),
+                _ => groups.push(Group {
+                    plugin: PluginId(fallback.place),
+                    name,
+                    items: vec![item],
+                }),
+            }
+        }
         groups
     }
 
@@ -967,6 +1013,14 @@ mod tests {
                     relevance,
                 })
                 .collect()
+        }
+
+        /// Offers every fallback but `none`.
+        fn fallback(&mut self, id: &str, query: &str) -> Option<Item> {
+            (id != "none").then(|| Item {
+                title: format!("{} {id} {query}", self.name),
+                ..Item::notice("", "", Icon::Search, 0)
+            })
         }
 
         fn ran(&mut self, action: &Action) {
@@ -1604,6 +1658,43 @@ mod tests {
                 Action::Copy("query".into())
             ]
         );
+    }
+
+    #[test]
+    fn fallbacks_show_in_their_order_under_their_plugins() {
+        let (mut plugins, _, _) = recorders();
+        let fallback = |place, id: &str| Fallback {
+            place,
+            id: id.into(),
+        };
+        let fallbacks = [
+            fallback(1, "web"),
+            fallback(1, "none"),
+            fallback(1, "docs"),
+            fallback(0, ""),
+            fallback(1, "maps"),
+            fallback(7, "gone"),
+        ];
+        let shown: Vec<(String, Vec<String>)> = plugins
+            .fallbacks(" rust\n", &fallbacks)
+            .into_iter()
+            .map(|group| {
+                let titles = group.items.into_iter().map(|item| item.title).collect();
+                (group.name, titles)
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (
+                    "second".into(),
+                    vec!["second web rust".to_owned(), "second docs rust".into()]
+                ),
+                ("first".into(), vec!["first  rust".to_owned()]),
+                ("second".into(), vec!["second maps rust".to_owned()]),
+            ]
+        );
+        assert!(plugins.fallbacks(" ", &fallbacks).is_empty());
     }
 
     #[test]

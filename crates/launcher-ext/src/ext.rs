@@ -650,6 +650,42 @@ impl Plugin for ExternalPlugin {
         items
     }
 
+    /// Asked after `query`, so the row joins those `invoke` looks up.
+    fn fallback(&mut self, id: &str, query: &str) -> Option<Item> {
+        if !self.available() {
+            return None;
+        }
+        let fallback = self
+            .manifest
+            .fallbacks
+            .iter()
+            .find(|fallback| fallback.id == id)?;
+        let item = Item {
+            title: fallback.title.replace("{query}", query),
+            subtitle: fallback.subtitle.clone().unwrap_or_default(),
+            icon: fallback
+                .icon
+                .as_ref()
+                .map_or(Icon::Plugin, |icon| icon.to_core()),
+            action: WireAction::Invoke(fallback.id.clone()).into_core(false),
+            has_detail: false,
+            relevance: 0,
+        };
+        let target = self.invoke_target(
+            &fallback.id,
+            Some(query),
+            fallback.busy.as_deref(),
+            fallback.timeout_ms,
+        );
+        self.last_rows.push(ShownRow {
+            item: item.clone(),
+            detail: Vec::new(),
+            actions: Vec::new(),
+            invokes: vec![target],
+        });
+        Some(item)
+    }
+
     fn detail(&mut self, _query: &str, item: &Item) -> Vec<Section> {
         self.last_rows
             .iter()
@@ -1259,6 +1295,40 @@ done
     }
 
     #[test]
+    fn a_fallback_invokes_the_plugin_with_the_whole_query() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let folder = tempfile::tempdir()?;
+        let script = r#"#!/bin/sh
+read -r line
+id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+arg=$(printf '%s' "$line" | sed -n 's/.*"arg":"\([^"]*\)".*/\1/p')
+printf '{"id":%s,"action":{"open_url":"https://example.com/?q=%s"}}\n' "$id" "$arg"
+"#;
+        let (mut plugin, rx) = make_plugin(
+            folder.path(),
+            "name = \"web\"\nexec = \"web.sh\"\n[[fallback]]\nid = \"search\"\ntitle = \"Search the web for {query}\"\nsubtitle = \"Example\"\nicon = \"search\"\n",
+            "web.sh",
+            script,
+        )?;
+        assert!(plugin.query("rust lang").is_empty());
+        assert_eq!(plugin.fallback("other", "rust lang"), None);
+        let Some(row) = plugin.fallback("search", "rust lang") else {
+            panic!("expected the fallback's row");
+        };
+        assert_eq!(
+            (row.title.as_str(), row.subtitle.as_str(), &row.icon),
+            ("Search the web for rust lang", "Example", &Icon::Search)
+        );
+        plugin.invoke("rust lang", &row);
+        rx.recv_timeout(Duration::from_secs(2))?;
+        assert_eq!(
+            plugin.take_action(),
+            Some(Action::OpenUrl("https://example.com/?q=rust lang".into()))
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_provider_is_loading_only_while_its_query_is_wanted()
     -> Result<(), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;
@@ -1311,7 +1381,7 @@ done
             .map(|plugin| plugin.manifest.name.as_str())
             .collect();
         names.sort_unstable();
-        assert_eq!(names, ["clipboard", "snippets"]);
+        assert_eq!(names, ["clipboard", "snippets", "web-search"]);
     }
 
     #[test]
