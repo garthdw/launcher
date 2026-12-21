@@ -4,6 +4,12 @@
 # first use and when it changes.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
+if [ "${1-}" = status ]; then
+    shift
+    mkdir -p "$root/target"
+    printf '%s' "$*" > "$root/target/backdrop-status"
+    exit
+fi
 binary="$root/target/backdrop"
 if [ ! -x "$binary" ] || [ "$root/scripts/backdrop.swift" -nt "$binary" ]; then
     mkdir -p "$root/target"

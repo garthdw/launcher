@@ -5,28 +5,14 @@
 // app, so the app in front keeps the keyboard and the rest of the screen stays in view; the
 // panel, a floating window, shows above it.
 //
-// `backdrop status TEXT` shows TEXT, such as a script's progress, in the margin above the panel,
-// where the glass can't blur it into a screenshot.
+// It shows what `scripts/backdrop status TEXT` writes to the `backdrop-status` file next to it,
+// such as a script's progress, in the margin above the panel, where the glass can't blur it into
+// a screenshot.
 
 import AppKit
 
 let statusFile = URL(fileURLWithPath: CommandLine.arguments[0])
     .deletingLastPathComponent().appendingPathComponent("backdrop-status")
-
-if CommandLine.arguments.dropFirst().first == "status" {
-    let text = CommandLine.arguments.dropFirst(2).joined(separator: " ")
-    do {
-        try text.write(to: statusFile, atomically: true, encoding: .utf8)
-        exit(0)
-    } catch {
-        FileHandle.standardError.write(Data("backdrop: can't write the status: \(error)\n".utf8))
-        exit(1)
-    }
-}
-
-func readStatus() -> String {
-    (try? String(contentsOf: statusFile, encoding: .utf8)) ?? ""
-}
 
 // Where `summon` in macos/Sources/Launcher/main.swift places the panel: 640 wide, centred, its
 // top 180 below the top of the main screen's visible area. 760 tall leaves room for a detail.
@@ -54,7 +40,7 @@ window.contentView?.addSubview(label)
 // Each new status starts a step, so it comes in front of any window raised since the last one.
 let timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in
     MainActor.assumeIsolated {
-        let status = readStatus()
+        let status = (try? String(contentsOf: statusFile, encoding: .utf8)) ?? ""
         guard status != label.stringValue else { return }
         label.stringValue = status
         window.orderFrontRegardless()
