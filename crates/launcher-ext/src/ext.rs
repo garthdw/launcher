@@ -169,8 +169,6 @@ pub struct ExternalPlugin {
     /// and `invoke` lookups.
     last_rows: Vec<ShownRow>,
     last_query: String,
-    /// Last answered dynamic rows for a contribution, filtered in place while a refined query loads.
-    last_answered: Option<(String, Vec<Row>)>,
 }
 
 #[derive(Clone)]
@@ -207,7 +205,9 @@ struct WorkerState {
     /// Cancels the request the worker sent, which is always for `wanted`: changing `wanted`
     /// cancels it.
     in_flight: Option<Cancel>,
-    /// The latest answer, kept so asking again for its query doesn't send it again.
+    /// The latest answer, kept so asking again for its query doesn't send it again, and so a
+    /// refined query to the same contribution shows its rows that still match while it loads.
+    /// Dropped once no query is wanted, such as when the panel hides, so reopening asks again.
     answered: Option<(QueryKey, Answer)>,
     /// A worker thread is running; it exits once nothing is wanted.
     working: bool,
@@ -255,6 +255,15 @@ enum Answer {
     Failed(String),
 }
 
+/// What a query can show of the latest answer.
+enum Latest {
+    /// The answer to the query itself.
+    Answer(Answer),
+    /// The rows of an earlier query to the same contribution that still match this one, while
+    /// it loads.
+    Matching(Vec<Row>),
+}
+
 #[derive(Default)]
 enum InvokeStatus {
     #[default]
@@ -285,7 +294,6 @@ impl ExternalPlugin {
             runner: Arc::new(PersistentRunner::default()),
             last_rows: Vec::new(),
             last_query: String::new(),
-            last_answered: None,
         }
     }
 
@@ -297,15 +305,34 @@ impl ExternalPlugin {
             && find_executable(&self.manifest.exec, &self.directory, path).is_some()
     }
 
-    /// Wants `job` answered, once typing pauses, unless its answer is in: then returns it.
-    fn want_query(&mut self, job: Option<QueryJob>) -> Option<Answer> {
+    /// Wants `job` answered, once typing pauses, unless its answer is in; returns what it can
+    /// show meanwhile. `None` forgets the latest answer.
+    fn want_query(&mut self, job: Option<QueryJob>) -> Option<Latest> {
         let mut state = lock(&self.shared.state);
-        let answer = state
-            .answered
-            .as_ref()
-            .filter(|(key, _)| Some(key) == job.as_ref().map(|job| &job.key))
-            .map(|(_, answer)| answer.clone());
-        let wanted = job.filter(|_| answer.is_none());
+        if job.is_none() {
+            state.answered = None;
+        }
+        let latest = match (&job, &state.answered) {
+            (Some(job), Some((key, answer))) if *key == job.key => {
+                Some(Latest::Answer(answer.clone()))
+            }
+            (Some(job), Some((key, Answer::Rows(rows))))
+                if key.contribution == job.key.contribution =>
+            {
+                let mut matcher = Matcher::new(&job.key.query);
+                Some(Latest::Matching(
+                    rows.iter()
+                        .filter(|row| {
+                            matcher.score(&row.item.title).is_some()
+                                || matcher.score(&row.item.subtitle).is_some()
+                        })
+                        .cloned()
+                        .collect(),
+                ))
+            }
+            _ => None,
+        };
+        let wanted = job.filter(|_| !matches!(latest, Some(Latest::Answer(_))));
         if state.wanted.as_ref().map(|job| &job.key) != wanted.as_ref().map(|job| &job.key) {
             state.cancel_request();
             state.wanted = wanted;
@@ -334,7 +361,7 @@ impl ExternalPlugin {
                 }
             }
         }
-        answer
+        latest
     }
 
     /// What ↵ on a row the manifest describes invokes, with the manifest's busy text and
@@ -391,13 +418,11 @@ impl Plugin for ExternalPlugin {
 
         if query.is_empty() {
             self.want_query(None);
-            self.last_answered = None;
             return Vec::new();
         }
 
         if !self.available() {
             self.want_query(None);
-            self.last_answered = None;
             return Vec::new();
         }
 
@@ -557,19 +582,11 @@ impl Plugin for ExternalPlugin {
 
         // 4. Schedule or read dynamic query results.
         let timeout = self.manifest.timeout(None);
-        let job_key = dynamic_job.as_ref().map(|job| job.key.clone());
-        if job_key.is_none() {
-            self.last_answered = None;
-        }
         match self.want_query(dynamic_job) {
-            Some(Answer::Rows(dynamic_rows)) => {
-                if let Some(key) = job_key {
-                    self.last_answered = Some((key.contribution, dynamic_rows.clone()));
-                }
+            Some(Latest::Answer(Answer::Rows(dynamic_rows)) | Latest::Matching(dynamic_rows)) => {
                 push_dynamic_rows(&mut rows, dynamic_rows, timeout);
             }
-            Some(Answer::Failed(message)) => {
-                self.last_answered = None;
+            Some(Latest::Answer(Answer::Failed(message))) => {
                 rows.push(ShownRow {
                     item: Item::notice(&message, "", Icon::Warning, 40),
                     detail: Vec::new(),
@@ -577,23 +594,7 @@ impl Plugin for ExternalPlugin {
                     invokes: Vec::new(),
                 });
             }
-            None => {
-                if let (Some(key), Some((cached_contribution, cached_rows))) =
-                    (job_key, &self.last_answered)
-                    && *cached_contribution == key.contribution
-                {
-                    let mut matcher = Matcher::new(&key.query);
-                    let matching: Vec<Row> = cached_rows
-                        .iter()
-                        .filter(|row| {
-                            matcher.score(&row.item.title).is_some()
-                                || matcher.score(&row.item.subtitle).is_some()
-                        })
-                        .cloned()
-                        .collect();
-                    push_dynamic_rows(&mut rows, matching, timeout);
-                }
-            }
+            None => {}
         }
 
         let items = rows.iter().map(|row| row.item.clone()).collect();
@@ -763,7 +764,6 @@ impl Plugin for ExternalPlugin {
     }
 
     fn hidden(&mut self) {
-        self.last_answered = None;
         self.cancel_in_flight();
     }
 
@@ -1096,6 +1096,12 @@ esac
         assert!(plugin.loading());
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].title, "Result item");
+        assert!(plugin.query("e zzz").is_empty());
+        assert!(plugin.loading());
+        rx.recv_timeout(Duration::from_secs(2))?;
+
+        // Reopening the panel asks again rather than showing the answer from before it hid.
+        plugin.hidden();
         assert!(plugin.query("e zzz").is_empty());
         assert!(plugin.loading());
         rx.recv_timeout(Duration::from_secs(2))?;
