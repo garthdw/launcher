@@ -1,8 +1,8 @@
 # Launcher
 
-A keyboard launcher for macOS, built to use as little memory as possible while open or idle. It
-finds apps and System Settings panes, calculates, converts units and currencies, and moves windows.
-The built-in plugins are Rust and the macOS shell is native AppKit; you can add your own
+A fast, native keyboard launcher for macOS that stays light on memory. It finds apps and System
+Settings panes, calculates, converts units and currencies, and moves windows. The built-in plugins
+are Rust and the macOS shell is AppKit; you can add your own
 [external plugins](docs/external-plugins/_index.md) in any language. See the
 [docs](https://docs.dewet.dev/launcher/).
 
