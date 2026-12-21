@@ -55,6 +55,7 @@ struct PanelMetrics: Equatable {
     }
 }
 
+// Outside the struct, which keeps its memberwise initialiser.
 extension PanelMetrics {
     init(_ density: Density) {
         self = switch density {
@@ -227,7 +228,7 @@ final class DetailPane: NSView {
     let bodyHeight: CGFloat
     private let scroll: NSScrollView
 
-    init(item: Item, sections: [Section], header: CGFloat) {
+    init(item: Item, sections: [Section], metrics: PanelMetrics) {
         let maxBodyHeight: CGFloat = 420
         self.item = item
         self.sections = sections
@@ -243,14 +244,14 @@ final class DetailPane: NSView {
         scroll = scrollView(holding: document)
         scroll.frame = NSRect(x: 0, y: 0, width: Metrics.width, height: bodyHeight)
         scroll.autoresizingMask = [.width, .height]
-        super.init(frame: NSRect(x: 0, y: 0, width: Metrics.width, height: header + bodyHeight))
+        super.init(frame: NSRect(x: 0, y: 0, width: Metrics.width, height: metrics.header + bodyHeight))
 
         let title = titleLabel(item.title)
         title.lineBreakMode = .byTruncatingTail
-        title.frame = NSRect(x: 18, y: bodyHeight + (header - 22) / 2, width: 320, height: 22)
+        title.frame = NSRect(x: 18, y: bodyHeight + metrics.centredInHeader(22), width: 320, height: 22)
         title.autoresizingMask = [.minYMargin]
         let hint = hintLabel("⌘C copies · ⌘K actions · esc goes back")
-        hint.frame = NSRect(x: 342, y: bodyHeight + (header - 18) / 2, width: 280, height: 18)
+        hint.frame = NSRect(x: 342, y: bodyHeight + metrics.centredInHeader(18), width: 280, height: 18)
         hint.autoresizingMask = [.minYMargin]
         addSubview(title)
         addSubview(hint)
@@ -748,6 +749,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         bindings = settings.bindings
         showStatusItem(settings.menuBar)
         let metrics = PanelMetrics(settings.density)
+        field.font = .systemFont(ofSize: metrics.fieldSize)
         if metrics != self.metrics {
             self.metrics = metrics
             if panel.isVisible { refresh() }
@@ -991,30 +993,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         }
         rows = []
         list.subviews.forEach { $0.removeFromSuperview() }
-        let rowHeight = metrics.row
-        let groupHeader = metrics.groupHeader
         // Eight rows under their header, and room for the next group's header to show there's more.
-        let maxHeight = Metrics.inset * 2 + groupHeader * 2 + 8 * (rowHeight + 2)
+        let maxHeight = Metrics.inset * 2 + metrics.groupHeader * 2 + 8 * (metrics.row + 2)
         let titleX = Metrics.inset + 12
         var y = Metrics.inset
         for group in groups {
             let header = NSTextField(labelWithString: group.name)
             header.font = .systemFont(ofSize: 12, weight: .semibold)
             header.textColor = .secondaryLabelColor
-            header.frame = NSRect(x: titleX, y: y + groupHeader - 19, width: Metrics.width - titleX * 2, height: 16)
+            header.frame = NSRect(x: titleX, y: y + metrics.groupHeader - 19, width: Metrics.width - titleX * 2, height: 16)
             list.addSubview(header)
             // A group's first row reaches up over its header.
             var top = y - Metrics.inset
-            y += groupHeader
+            y += metrics.groupHeader
             for item in group.items {
                 let asking = rows.count == Int(shown.picked) ? confirming?.prompt : nil
                 let row = row(for: item, at: rows.count, asking: asking, frame: NSRect(
-                    x: Metrics.inset, y: y, width: Metrics.width - Metrics.inset * 2, height: rowHeight
+                    x: Metrics.inset, y: y, width: Metrics.width - Metrics.inset * 2, height: metrics.row
                 ))
-                row.reach = NSRect(x: 0, y: top, width: Metrics.width, height: y + rowHeight + Metrics.inset - top)
+                row.reach = NSRect(x: 0, y: top, width: Metrics.width, height: y + metrics.row + Metrics.inset - top)
                 list.addSubview(row)
                 rows.append(row)
-                y += rowHeight + 2
+                y += metrics.row + 2
                 top = y - Metrics.inset
             }
         }
@@ -1090,7 +1090,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             x: 18, y: height - metrics.header + metrics.centredInHeader(metrics.fieldHeight) + 1,
             width: Metrics.width - 36, height: metrics.fieldHeight
         )
-        field.font = .systemFont(ofSize: metrics.fieldSize)
         field.isHidden = detail != nil
         results.isHidden = detail != nil
         loadingBar.frame = NSRect(x: 0, y: height - metrics.header, width: Metrics.width, height: 2)
@@ -1130,7 +1129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     }
 
     func detailPane(of index: Int, sections: [Section]) -> DetailPane {
-        let pane = DetailPane(item: items[index], sections: sections, header: metrics.header)
+        let pane = DetailPane(item: items[index], sections: sections, metrics: metrics)
         pane.text.back = { [unowned self] in
             closeDetail()
             refreshIfStale()
