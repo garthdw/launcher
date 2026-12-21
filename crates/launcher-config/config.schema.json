@@ -203,6 +203,12 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "enabled": {
+          "title": "On",
+          "description": "Whether the window hotkeys lay out windows. Off, the launcher takes none of them, leaving them to other apps.",
+          "type": "boolean",
+          "default": true
+        },
         "left_half": {
           "title": "Left half",
           "description": "Left half of the display.",

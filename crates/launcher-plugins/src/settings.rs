@@ -193,7 +193,9 @@ mod tests {
     #[test]
     fn the_form_shows_what_the_file_gives_or_the_default() {
         let written = launcher_config::Written::parse(
-            "hotkey = \"cmd+space\"\n[plugins.kagi]\nenabled = false\npause_ms = 50\n".into(),
+            "hotkey = \"cmd+space\"\n[plugins.kagi]\nenabled = false\npause_ms = 50\n\
+             [window]\nenabled = false\n"
+                .into(),
         );
         let form = SettingsForm::with_values(settings_sections(), &written, None);
         let value = |table: &[&str], key: &str| {
@@ -215,6 +217,10 @@ mod tests {
             value(&["plugins", "kagi"], "pause_ms"),
             Some(SettingValue::Integer(400)),
             "a value the setting can't take shows the default; the problem says why"
+        );
+        assert_eq!(
+            value(&["window"], "enabled"),
+            Some(SettingValue::Bool(false))
         );
         assert_eq!(
             value(&["window"], "centre"),

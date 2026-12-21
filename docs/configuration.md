@@ -100,10 +100,11 @@ In `[plugins.kagi]`:
 
 ## `[window]`
 
-Each [window action](window-management.md) has a hotkey. Set one to `"none"` to turn it off.
+Each [window action](window-management.md) has a hotkey. Set one to `"none"` to turn it off, or `enabled = false` to turn off them all, leaving the hotkeys to another window manager.
 
 | Setting | Default |
 |---------|---------|
+| `enabled` | `true` |
 | `left_half` | `"ctrl+alt+left"` |
 | `right_half` | `"ctrl+alt+right"` |
 | `top_half` | `"ctrl+alt+up"` |

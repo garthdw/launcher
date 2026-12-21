@@ -357,33 +357,67 @@ fn hotkey<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Hotkey, D::Error
         .map_err(de::Error::custom)
 }
 
-/// The `[window]` table: hotkeys, or `none`, by action name, over the defaults.
+/// The `[window]` table: `enabled`, then hotkeys, or `none`, by action name, over the defaults.
+/// None when it's off.
 fn window_bindings<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Binding>, D::Error> {
-    let mut chosen = HashMap::<ActionName, WindowHotkey>::deserialize(deserializer)?;
-    Ok(DEFAULT_BINDINGS
-        .iter()
-        .filter_map(|default| {
-            let hotkey = chosen
-                .remove(&ActionName(default.action))
-                .map_or(Some(default.hotkey), |chosen| chosen.0)?;
-            Some(Binding {
-                hotkey,
-                action: default.action,
-            })
-        })
-        .collect())
+    deserializer.deserialize_map(WindowTable)
 }
 
-/// Read on its own rather than as part of the whole table, so a mistake points at its line.
-#[derive(PartialEq, Eq, Hash)]
-struct ActionName(WindowAction);
+struct WindowTable;
 
-impl<'de> Deserialize<'de> for ActionName {
+impl<'de> de::Visitor<'de> for WindowTable {
+    type Value = Vec<Binding>;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("a table of window action hotkeys")
+    }
+
+    /// Reads each value by its key's type, so a mistake points at its line.
+    fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut enabled = true;
+        let mut chosen = HashMap::<WindowAction, Option<Hotkey>>::new();
+        while let Some(key) = map.next_key::<WindowKey>()? {
+            match key {
+                WindowKey::Enabled => enabled = map.next_value()?,
+                WindowKey::Action(action) => {
+                    chosen.insert(action, map.next_value::<WindowHotkey>()?.0);
+                }
+            }
+        }
+        if !enabled {
+            return Ok(Vec::new());
+        }
+        Ok(DEFAULT_BINDINGS
+            .iter()
+            .filter_map(|default| {
+                let hotkey = chosen
+                    .remove(&default.action)
+                    .unwrap_or(Some(default.hotkey))?;
+                Some(Binding {
+                    hotkey,
+                    action: default.action,
+                })
+            })
+            .collect())
+    }
+}
+
+/// A key of the `[window]` table. Read on its own rather than as part of the whole table, so a
+/// mistake points at its line.
+enum WindowKey {
+    Enabled,
+    Action(WindowAction),
+}
+
+impl<'de> Deserialize<'de> for WindowKey {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let name = String::deserialize(deserializer)?;
+        if name == "enabled" {
+            return Ok(Self::Enabled);
+        }
         let actions = DEFAULT_BINDINGS.iter().map(|binding| binding.action);
         if let Some(action) = actions.clone().find(|action| action.name() == name) {
-            return Ok(Self(action));
+            return Ok(Self::Action(action));
         }
         let names: Vec<&str> = actions.map(WindowAction::name).collect();
         Err(de::Error::custom(format!(
@@ -393,7 +427,7 @@ impl<'de> Deserialize<'de> for ActionName {
     }
 }
 
-/// `None` for `none`. Read on its own, like `ActionName`.
+/// `None` for `none`. Read on its own, like `WindowKey`.
 struct WindowHotkey(Option<Hotkey>);
 
 impl<'de> Deserialize<'de> for WindowHotkey {
@@ -637,20 +671,27 @@ pub fn top_level_settings() -> Vec<Setting> {
     ]
 }
 
-/// The `[window]` table's settings: a hotkey for each window action, or `none`.
+/// The `[window]` table's settings: whether window management is on, then a hotkey for each
+/// window action, or `none`.
 pub fn window_settings() -> Vec<Setting> {
-    DEFAULT_BINDINGS
-        .iter()
-        .map(|binding| Setting {
-            key: binding.action.name().into(),
-            title: binding.action.title().into(),
-            description: binding.action.description().into(),
-            kind: SettingKind::Hotkey {
-                default: binding.hotkey,
-                optional: true,
-            },
-        })
-        .collect()
+    let enabled = Setting {
+        key: "enabled".into(),
+        title: "On".into(),
+        description: "Whether the window hotkeys lay out windows. Off, the launcher takes none \
+            of them, leaving them to other apps."
+            .into(),
+        kind: SettingKind::Bool { default: true },
+    };
+    let actions = DEFAULT_BINDINGS.iter().map(|binding| Setting {
+        key: binding.action.name().into(),
+        title: binding.action.title().into(),
+        description: binding.action.description().into(),
+        kind: SettingKind::Hotkey {
+            default: binding.hotkey,
+            optional: true,
+        },
+    });
+    std::iter::once(enabled).chain(actions).collect()
 }
 
 /// The values the config file gives, unchecked; none without a file, or one that can't be read.
@@ -838,6 +879,21 @@ mod tests {
                 .iter()
                 .all(|binding| binding.action != WindowAction::Restore)
         );
+    }
+
+    #[test]
+    fn window_management_turned_off_binds_no_hotkeys() {
+        assert_eq!(
+            config("[window]\nenabled = false\nleft_half = \"ctrl+alt+shift+left\"\n")
+                .map(|config| config.window),
+            Ok(Vec::new())
+        );
+        assert_eq!(
+            config("[window]\nenabled = true\n").map(|config| config.window),
+            Ok(DEFAULT_BINDINGS.to_vec())
+        );
+        let message = error("[window]\nenabled = \"no\"\n");
+        assert!(message.starts_with("line 2: invalid type"), "{message}");
     }
 
     #[test]
@@ -1074,15 +1130,15 @@ mod tests {
     #[test]
     fn the_schema_and_default_file_cover_every_setting() -> Result<(), Box<dyn std::error::Error>> {
         let config = Config::default();
-        let window: serde_json::Map<String, Value> = DEFAULT_BINDINGS
-            .iter()
-            .map(|binding| {
-                (
-                    binding.action.name().into(),
-                    binding.hotkey.to_string().into(),
-                )
-            })
-            .collect();
+        let window: serde_json::Map<String, Value> =
+            std::iter::once(("enabled".into(), true.into()))
+                .chain(DEFAULT_BINDINGS.iter().map(|binding| {
+                    (
+                        binding.action.name().into(),
+                        binding.hotkey.to_string().into(),
+                    )
+                }))
+                .collect();
         let expected = serde_json::json!({
             "hotkey": config.hotkey.to_string(),
             "menu_bar": config.menu_bar,
