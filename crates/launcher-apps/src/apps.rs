@@ -220,6 +220,8 @@ fn app_folders() -> Vec<PathBuf> {
         PathBuf::from("/Applications"),
         PathBuf::from("/System/Applications"),
         PathBuf::from("/System/Applications/Utilities"),
+        // Keychain Access, Archive Utility and Directory Utility, among others.
+        PathBuf::from("/System/Library/CoreServices/Applications"),
     ];
     if let Some(home) = std::env::home_dir() {
         roots.push(home.join("Applications"));
@@ -785,6 +787,15 @@ mod tests {
             name.is_some_and(|name| name != "FindMy"),
             "FindMy.app scanned as {name:?}"
         );
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn keychain_access_is_found() -> io::Result<()> {
+        let path = Path::new("/System/Library/CoreServices/Applications/Keychain Access.app");
+        let apps = scan_all(&app_folders())?;
+        assert!(apps.iter().any(|app| app.path == path));
         Ok(())
     }
 
