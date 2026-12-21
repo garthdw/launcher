@@ -8,7 +8,7 @@ use launcher_calc::Calc;
 use launcher_config::{Config, DefaultCurrency};
 use launcher_core::{
     Action, Fallback, Group, Item, Plugin, PluginId, Plugins, ResultsChanged, Selection,
-    cache_directory, config_directory, log, log_panics_without_their_messages,
+    cache_directory, config_directory, log, log_panics_without_their_messages, throttle,
 };
 use launcher_cron::Cron;
 use launcher_devtools::DevTools;
@@ -16,6 +16,10 @@ use launcher_ext::{ExternalPlugin, SharedEnv};
 use launcher_jwt::Jwt;
 use launcher_kagi::Kagi;
 use launcher_system_settings::SystemSettings;
+
+/// The least time between the shell's redraws for plugins' background work, so streamed answers
+/// show smoothly without costing a frame each.
+const REDRAW_INTERVAL: Duration = Duration::from_millis(50);
 
 /// The secrets plugins read, which the `secret` command sets.
 const SECRETS: [&str; 1] = [launcher_kagi::SECRET];
@@ -161,6 +165,7 @@ impl Launcher {
     /// `~/.config/launcher/plugins/`. The files are read again only on `reload`.
     pub fn start(results_changed: ResultsChanged) -> Self {
         log_panics_without_their_messages();
+        let results_changed = throttle(results_changed, REDRAW_INTERVAL);
         let (config, config_problem) = match launcher_config::load() {
             Ok(config) => (config, None),
             Err(problem) => (Config::default(), Some(problem)),
@@ -222,6 +227,13 @@ impl Launcher {
         }
         let picked = self.selection.show(query, &groups);
         (groups, picked, loading)
+    }
+
+    /// Picks the item an `invoke` answered with a detail for, once, if `query` showed it last;
+    /// returns its index, for the shell to open its detail.
+    pub fn take_detail(&mut self) -> Option<usize> {
+        let (plugin, item) = self.plugins.take_detail()?;
+        self.selection.pick_item(plugin, &item)
     }
 
     /// The user pointed at the `index`th item shown or opened its detail; returns the item
@@ -462,6 +474,37 @@ mod tests {
         assert_eq!(launcher.up(), 0);
         assert_eq!(launcher.pick(1), 1);
         assert_eq!(launcher.query("ab").1, 0, "a new query starts at the top");
+    }
+
+    /// Echoes the query, and has answered an invoke with a detail for it, until taken.
+    struct Answered(bool);
+
+    impl Plugin for Answered {
+        fn name(&self) -> &str {
+            "Answered"
+        }
+
+        fn query(&mut self, query: &str) -> Vec<Item> {
+            Echo.query(query)
+        }
+
+        fn take_detail(&mut self) -> Option<Item> {
+            std::mem::take(&mut self.0).then(|| Echo.query("a").remove(0))
+        }
+    }
+
+    #[test]
+    fn an_invoke_answered_with_a_detail_picks_its_item_once() {
+        let mut launcher = Launcher::with(
+            Plugins::new(vec![Box::new(Echo), Box::new(Answered(true))]),
+            Config::default(),
+            None,
+            Arc::new(|| {}),
+        );
+        assert_eq!(launcher.query("a").1, 0);
+        assert_eq!(launcher.take_detail(), Some(1));
+        assert_eq!(launcher.query("a").1, 1, "it stays picked");
+        assert_eq!(launcher.take_detail(), None, "and opens once");
     }
 
     /// The ids of the plugins with results for `query`.

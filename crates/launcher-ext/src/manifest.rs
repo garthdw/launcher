@@ -44,7 +44,7 @@ pub struct Manifest {
     /// What the plugin may have Launcher do beyond the actions every plugin has.
     #[serde(default)]
     pub permissions: Vec<Permission>,
-    /// Default request timeout in milliseconds (100 to 120000).
+    /// How long to wait for each answer to a request, in milliseconds (100 to 120000).
     #[serde(default = "default_timeout_ms")]
     pub timeout_ms: u64,
     /// Debounce pause in milliseconds before dynamic queries run (50 to 5000).

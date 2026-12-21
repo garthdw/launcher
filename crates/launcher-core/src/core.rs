@@ -4,7 +4,7 @@ use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 pub mod fuzzy;
@@ -493,6 +493,53 @@ pub fn run_test_again(
 /// shell asks again for the query it shows. Any thread may call it.
 pub type ResultsChanged = Arc<dyn Fn() + Send + Sync>;
 
+/// `changed`, called at most once every `interval`: a call within it waits for its end, and the
+/// calls meanwhile join it, so a plugin streaming many answers a second costs the shell one
+/// redraw per interval rather than one per answer.
+pub fn throttle(changed: ResultsChanged, interval: Duration) -> ResultsChanged {
+    #[derive(Default)]
+    struct Throttle {
+        last: Option<Instant>,
+        waiting: bool,
+    }
+    let state = Arc::new(Mutex::new(Throttle::default()));
+    Arc::new(move || {
+        let mut throttle = state.lock().unwrap_or_else(PoisonError::into_inner);
+        if throttle.waiting {
+            return;
+        }
+        let now = Instant::now();
+        let wait = throttle
+            .last
+            .map_or(Duration::ZERO, |last| interval.saturating_sub(now - last));
+        if wait.is_zero() {
+            throttle.last = Some(now);
+            drop(throttle);
+            changed();
+            return;
+        }
+        throttle.waiting = true;
+        drop(throttle);
+        let (waited, then) = (state.clone(), changed.clone());
+        let spawned = std::thread::Builder::new()
+            .name("results changed".into())
+            .spawn(move || {
+                std::thread::sleep(wait);
+                {
+                    let mut throttle = waited.lock().unwrap_or_else(PoisonError::into_inner);
+                    throttle.waiting = false;
+                    throttle.last = Some(Instant::now());
+                }
+                then();
+            });
+        if let Err(error) = spawned {
+            log!("can't put off a redraw, so redrawing now: {error}");
+            state.lock().unwrap_or_else(PoisonError::into_inner).waiting = false;
+            changed();
+        }
+    })
+}
+
 pub trait Plugin {
     /// Heads the plugin's results.
     fn name(&self) -> &str;
@@ -524,6 +571,12 @@ pub trait Plugin {
 
     /// An action produced by a finished `invoke`, ready for the shell to run once.
     fn take_action(&mut self) -> Option<Action> {
+        None
+    }
+
+    /// An item, among those `query` returns now, whose detail an `invoke` answered with, for
+    /// the shell to open once.
+    fn take_detail(&mut self) -> Option<Item> {
         None
     }
 
@@ -758,6 +811,15 @@ impl Plugins {
         None
     }
 
+    /// The first item an `invoke` answered with a detail for, and its plugin, if any.
+    pub fn take_detail(&mut self) -> Option<(PluginId, Item)> {
+        (0..self.0.len()).find_map(|place| {
+            self.ask(place, |plugin| plugin.take_detail())
+                .flatten()
+                .map(|item| (PluginId(place), item))
+        })
+    }
+
     /// True while any plugin has background work in flight for the current query.
     pub fn loading(&mut self) -> bool {
         for place in 0..self.0.len() {
@@ -927,6 +989,13 @@ impl Selection {
             .then(|| (armed.plugin, &armed.item, armed.until - now))
     }
 
+    /// Picks `item`, from `plugin`, if it's shown; returns its index then.
+    pub fn pick_item(&mut self, plugin: PluginId, item: &Item) -> Option<usize> {
+        let shown = shown_hash(plugin, item);
+        let index = self.shown.iter().position(|&each| each == shown)?;
+        Some(self.pick(index))
+    }
+
     /// The panel closed, which ends a confirmation.
     pub fn hidden(&mut self) {
         self.armed = None;
@@ -978,9 +1047,32 @@ fn make_one_line(text: &mut String) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     use super::*;
+
+    #[test]
+    fn a_burst_of_changes_redraws_at_once_and_once_more_when_the_interval_ends() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        let changed = throttle(
+            Arc::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+            }),
+            Duration::from_millis(200),
+        );
+        for _ in 0..50 {
+            changed();
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "the first goes through");
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            2,
+            "the rest join one at the interval's end"
+        );
+    }
 
     type Ran = Arc<Mutex<Vec<Action>>>;
 

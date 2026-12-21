@@ -104,10 +104,22 @@ pub struct Response {
     pub id: u64,
     #[serde(default)]
     pub items: Option<Vec<WireItem>>,
+    /// An `invoke`'s answer: the action to run, or with `detail`, ↵'s on the detail's row.
     #[serde(default)]
-    pub action: Option<WireAction>,
+    pub action: Option<ItemAction>,
+    /// An `invoke`'s answer: sections the shell opens in the detail of the row it ran from.
+    #[serde(default)]
+    pub detail: Option<Vec<WireSection>>,
+    /// With `detail`, the menu of the detail's row, and the data its invocations send.
+    #[serde(default)]
+    pub actions: Vec<ItemAction>,
+    #[serde(default)]
+    pub data: Option<Value>,
     #[serde(default)]
     pub error: Option<String>,
+    /// More answers to the request follow, each replacing this one.
+    #[serde(default)]
+    pub partial: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]

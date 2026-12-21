@@ -21,7 +21,7 @@ use crate::manifest::{MANIFEST_FILE, Manifest, Mode};
 use crate::process::{
     Cancel, PersistentRunner, call_oneshot, find_executable, has_all_requires, resolve_login_path,
 };
-use crate::protocol::{Request, Response, Row, WireAction, WireIcon};
+use crate::protocol::{Request, Response, Row, WireAction, WireIcon, WireSection};
 
 const PREFIX_RELEVANCE: u8 = 95;
 const COMMAND_MIN_RELEVANCE: u8 = 50;
@@ -180,6 +180,38 @@ struct ShownRow {
     invokes: Vec<InvokeTarget>,
 }
 
+impl ShownRow {
+    /// `row` from a plugin's answer, whose invocations send its data and wait `timeout`.
+    fn answered(row: Row, timeout: Duration) -> Self {
+        let invokes = row
+            .invoked()
+            .map(|contribution| InvokeTarget {
+                contribution: contribution.to_owned(),
+                arg: None,
+                data: row.data.clone(),
+                busy: BUSY.into(),
+                timeout,
+            })
+            .collect();
+        Self {
+            item: row.item,
+            detail: row.detail,
+            actions: row.actions,
+            invokes,
+        }
+    }
+
+    /// A row that's only its item, with no detail, menu or invocations.
+    fn bare(item: Item) -> Self {
+        Self {
+            item,
+            detail: Vec::new(),
+            actions: Vec::new(),
+            invokes: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct InvokeTarget {
     contribution: String,
@@ -208,12 +240,12 @@ struct WorkerState {
     /// The latest answer, kept so asking again for its query doesn't send it again, and so a
     /// refined query to the same contribution shows its rows that still match while it loads.
     /// Dropped when the panel hides, so reopening asks again.
-    answered: Option<(QueryKey, Answer)>,
+    answered: Option<Answered>,
     /// A worker thread is running; it exits once nothing is wanted.
     working: bool,
     stopped: bool,
-    /// In-flight or recently failed `invoke` state.
-    invoke_status: InvokeStatus,
+    /// The latest `invoke`, while it runs or after it failed.
+    invoked: Option<Invoked>,
     /// Action produced by a finished `invoke`, waiting for `take_action`.
     pending_action: Option<Action>,
 }
@@ -225,12 +257,14 @@ impl WorkerState {
             cancel.cancel();
         }
     }
-}
 
-impl InvokeStatus {
-    /// Stops the invoke in flight, if any, and forgets a failed one.
-    fn cancel(&mut self) {
-        if let Self::Busy { cancel, .. } = std::mem::take(self) {
+    /// Stops the invoke in flight, if any, and forgets what it shows.
+    fn cancel_invoke(&mut self) {
+        if let Some(Invoked {
+            running: Some(cancel),
+            ..
+        }) = self.invoked.take()
+        {
             cancel.cancel();
         }
     }
@@ -249,6 +283,13 @@ struct QueryJob {
     default_icon: Icon,
 }
 
+struct Answered {
+    key: QueryKey,
+    answer: Answer,
+    /// Whether it's the last answer to its request, rather than one more may replace.
+    complete: bool,
+}
+
 #[derive(Clone)]
 enum Answer {
     Rows(Vec<Row>),
@@ -264,19 +305,135 @@ enum Latest {
     Matching(Vec<Row>),
 }
 
-#[derive(Default)]
-enum InvokeStatus {
-    #[default]
-    Idle,
-    Busy {
-        query: String,
-        message: String,
-        cancel: Cancel,
+/// An `invoke`, and the rows shown in place of the plugin's own for the query it ran from.
+struct Invoked {
+    query: String,
+    rows: Vec<ShownRow>,
+    /// Cancels it while it runs.
+    running: Option<Cancel>,
+    /// Whether the plugin answered with rows yet, which a later failure keeps.
+    answered: bool,
+    detail: InvokedDetail,
+}
+
+/// Whether an invoke answered with a detail, and so the shell opens it, once.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InvokedDetail {
+    None,
+    ToOpen,
+    Opened,
+}
+
+impl Invoked {
+    /// Says why the invoke from `query` failed, in place of the plugin's rows.
+    fn failed(query: String, message: &str) -> Self {
+        Self {
+            query,
+            rows: vec![failed_row(message)],
+            running: None,
+            answered: false,
+            detail: InvokedDetail::None,
+        }
+    }
+
+    /// Says why it failed: below its rows, or at the end of the detail it answered with, which
+    /// shows in place of the rows. With no answer yet, in place of the busy row.
+    fn fail(&mut self, message: &str) {
+        if !self.answered {
+            self.rows = vec![failed_row(message)];
+            return;
+        }
+        match (self.detail, self.rows.first_mut()) {
+            (InvokedDetail::None, _) | (_, None) => self.rows.push(failed_row(message)),
+            (_, Some(row)) => row.detail.push(Section::mono("Stopped", message)),
+        }
+    }
+}
+
+fn failed_row(message: &str) -> ShownRow {
+    ShownRow::bare(Item::notice(message, "", Icon::Warning, 100))
+}
+
+/// What an answer to an `invoke` does.
+enum InvokeAnswer {
+    /// Shows rows in place of the plugin's own, one with the answer's detail if `detail`.
+    Rows {
+        rows: Vec<ShownRow>,
+        detail: bool,
     },
-    Failed {
-        query: String,
-        message: String,
-    },
+    Failed(String),
+    Run(Action),
+}
+
+impl InvokeAnswer {
+    /// `response` to an invoke from the row `from`: `detail` gives that row the detail, and
+    /// `items` show in its place.
+    fn new(response: Response, from: &ShownRow, manifest: &Manifest) -> Self {
+        match response {
+            Response {
+                error: Some(message),
+                ..
+            } => Self::Failed(message),
+            Response {
+                detail: Some(sections),
+                action,
+                actions,
+                data,
+                ..
+            } => {
+                let detail: Vec<Section> =
+                    sections.into_iter().map(WireSection::into_core).collect();
+                let title = &from.item.title;
+                let action = action.map_or_else(
+                    || Action::Copy(copy_text(&detail)),
+                    |action| action.into_core(manifest.may_paste(), title),
+                );
+                let runs_again = actions.is_empty();
+                let row = Row {
+                    item: Item {
+                        action,
+                        has_detail: true,
+                        ..from.item.clone()
+                    },
+                    detail,
+                    actions: actions
+                        .into_iter()
+                        .map(|action| action.into_core(manifest.may_paste(), title))
+                        .collect(),
+                    data,
+                };
+                let mut shown = ShownRow::answered(row, manifest.timeout(None));
+                if runs_again {
+                    shown.actions.push(from.item.action.clone());
+                    shown.invokes.extend(from.invokes.iter().cloned());
+                }
+                Self::Rows {
+                    rows: vec![shown],
+                    detail: true,
+                }
+            }
+            Response {
+                items: Some(items), ..
+            } => Self::Rows {
+                rows: items
+                    .into_iter()
+                    .map(|item| {
+                        let row = item.into_row(&Icon::Plugin, manifest.may_paste());
+                        ShownRow::answered(row, manifest.timeout(None))
+                    })
+                    .collect(),
+                detail: false,
+            },
+            Response {
+                action: Some(action),
+                ..
+            } => Self::Run(match action.action {
+                WireAction::Invoke(_) => Action::Nothing,
+                other => other.into_core(manifest.may_paste()),
+            }),
+            Response { .. } => Self::Run(Action::Nothing),
+        }
+    }
 }
 
 impl ExternalPlugin {
@@ -309,27 +466,33 @@ impl ExternalPlugin {
     /// show meanwhile.
     fn want_query(&mut self, job: Option<QueryJob>) -> Option<Latest> {
         let mut state = lock(&self.shared.state);
-        let latest = match (&job, &state.answered) {
-            (Some(job), Some((key, answer))) if *key == job.key => {
-                Some(Latest::Answer(answer.clone()))
-            }
-            (Some(job), Some((key, Answer::Rows(rows))))
-                if key.contribution == job.key.contribution =>
-            {
+        let (latest, complete) = match (&job, &state.answered) {
+            (Some(job), Some(answered)) if answered.key == job.key => (
+                Some(Latest::Answer(answered.answer.clone())),
+                answered.complete,
+            ),
+            (
+                Some(job),
+                Some(Answered {
+                    key,
+                    answer: Answer::Rows(rows),
+                    ..
+                }),
+            ) if key.contribution == job.key.contribution => {
                 let mut matcher = Matcher::new(&job.key.query);
-                Some(Latest::Matching(
-                    rows.iter()
-                        .filter(|row| {
-                            matcher.score(&row.item.title).is_some()
-                                || matcher.score(&row.item.subtitle).is_some()
-                        })
-                        .cloned()
-                        .collect(),
-                ))
+                let matching = rows
+                    .iter()
+                    .filter(|row| {
+                        matcher.score(&row.item.title).is_some()
+                            || matcher.score(&row.item.subtitle).is_some()
+                    })
+                    .cloned()
+                    .collect();
+                (Some(Latest::Matching(matching)), false)
             }
-            _ => None,
+            _ => (None, false),
         };
-        let wanted = job.filter(|_| !matches!(latest, Some(Latest::Answer(_))));
+        let wanted = job.filter(|_| !complete);
         if state.wanted.as_ref().map(|job| &job.key) != wanted.as_ref().map(|job| &job.key) {
             state.cancel_request();
             state.wanted = wanted;
@@ -384,7 +547,7 @@ impl ExternalPlugin {
     fn forget(&mut self) {
         let mut state = lock(&self.shared.state);
         state.answered = None;
-        state.invoke_status.cancel();
+        state.cancel_invoke();
         drop(state);
         self.want_query(None);
     }
@@ -408,11 +571,12 @@ impl Plugin for ExternalPlugin {
         self.last_rows.clear();
         if query != self.last_query {
             let mut state = lock(&self.shared.state);
-            if let InvokeStatus::Busy { query: shown, .. }
-            | InvokeStatus::Failed { query: shown, .. } = &state.invoke_status
-                && shown != query
+            if state
+                .invoked
+                .as_ref()
+                .is_some_and(|invoked| invoked.query != query)
             {
-                state.invoke_status.cancel();
+                state.cancel_invoke();
             }
             query.clone_into(&mut self.last_query);
         }
@@ -427,25 +591,12 @@ impl Plugin for ExternalPlugin {
             return Vec::new();
         }
 
-        // If an invoke is busy or just failed for this query, show that status row.
+        // An invoke from this query shows its rows in place of the plugin's own.
+        if let Some(invoked) = &lock(&self.shared.state).invoked
+            && invoked.query == query
         {
-            let state = lock(&self.shared.state);
-            match &state.invoke_status {
-                InvokeStatus::Busy {
-                    query: busy_query,
-                    message,
-                    ..
-                } if busy_query == query => {
-                    return vec![Item::notice(message, "Esc cancels", Icon::Plugin, 100)];
-                }
-                InvokeStatus::Failed {
-                    query: failed_query,
-                    message,
-                } if failed_query == query => {
-                    return vec![Item::notice(message, "", Icon::Warning, 100)];
-                }
-                _ => {}
-            }
+            self.last_rows.clone_from(&invoked.rows);
+            return self.last_rows.iter().map(|row| row.item.clone()).collect();
         }
 
         let mut rows: Vec<ShownRow> = Vec::new();
@@ -468,17 +619,12 @@ impl Plugin for ExternalPlugin {
                         });
                     } else {
                         let title = prefix.title.replace("{arg}", arg);
-                        rows.push(ShownRow {
-                            item: Item::notice(
-                                &title,
-                                prefix.subtitle.as_deref().unwrap_or(""),
-                                icon,
-                                PREFIX_RELEVANCE,
-                            ),
-                            detail: Vec::new(),
-                            actions: Vec::new(),
-                            invokes: Vec::new(),
-                        });
+                        rows.push(ShownRow::bare(Item::notice(
+                            &title,
+                            prefix.subtitle.as_deref().unwrap_or(""),
+                            icon,
+                            PREFIX_RELEVANCE,
+                        )));
                     }
                 } else {
                     let title = prefix.title.replace("{arg}", arg);
@@ -581,19 +727,23 @@ impl Plugin for ExternalPlugin {
             });
         }
 
-        // 4. Schedule or read dynamic query results.
+        // 4. Schedule or read dynamic query results, which may still be streaming.
         let timeout = self.manifest.timeout(None);
         match self.want_query(dynamic_job) {
             Some(Latest::Answer(Answer::Rows(dynamic_rows)) | Latest::Matching(dynamic_rows)) => {
-                push_dynamic_rows(&mut rows, dynamic_rows, timeout);
+                rows.extend(
+                    dynamic_rows
+                        .into_iter()
+                        .map(|row| ShownRow::answered(row, timeout)),
+                );
             }
             Some(Latest::Answer(Answer::Failed(message))) => {
-                rows.push(ShownRow {
-                    item: Item::notice(&message, "", Icon::Warning, 40),
-                    detail: Vec::new(),
-                    actions: Vec::new(),
-                    invokes: Vec::new(),
-                });
+                rows.push(ShownRow::bare(Item::notice(
+                    &message,
+                    "",
+                    Icon::Warning,
+                    40,
+                )));
             }
             None => {}
         }
@@ -644,16 +794,14 @@ impl Plugin for ExternalPlugin {
         let Action::Invoke { id, .. } = item.action.confirmed() else {
             return;
         };
-        let Some(target) = self
-            .last_rows
-            .iter()
-            .find(|row| {
-                row.item
-                    == Item {
-                        action: row.item.action.clone(),
-                        ..item.clone()
-                    }
-            })
+        let row = self.last_rows.iter().find(|row| {
+            row.item
+                == Item {
+                    action: row.item.action.clone(),
+                    ..item.clone()
+                }
+        });
+        let Some(target) = row
             .and_then(|row| {
                 row.invokes
                     .iter()
@@ -679,16 +827,28 @@ impl Plugin for ExternalPlugin {
         let Some(path_env) = self.env.path().cloned() else {
             return;
         };
+        // A fallback's row is the item itself.
+        let from = row.cloned().unwrap_or_else(|| ShownRow {
+            invokes: vec![target.clone()],
+            ..ShownRow::bare(item.clone())
+        });
 
         let cancel = Cancel::new();
         {
             let mut state = lock(&self.shared.state);
-            state.invoke_status.cancel();
-            state.invoke_status = InvokeStatus::Busy {
+            state.cancel_invoke();
+            state.invoked = Some(Invoked {
                 query: query.to_owned(),
-                message: target.busy.clone(),
-                cancel: cancel.clone(),
-            };
+                rows: vec![ShownRow::bare(Item::notice(
+                    &target.busy,
+                    "Esc cancels",
+                    Icon::Plugin,
+                    100,
+                ))],
+                running: Some(cancel.clone()),
+                answered: false,
+                detail: InvokedDetail::None,
+            });
         }
 
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -697,71 +857,49 @@ impl Plugin for ExternalPlugin {
         let directory = self.directory.clone();
         let shared = self.shared.clone();
         let runner = self.runner.clone();
-        let query_owned = query.to_owned();
         let timeout = target.timeout;
 
         let spawned = thread::Builder::new()
             .name(format!("ext invoke {}", self.manifest.name))
             .spawn(move || {
+                let answer = |response| InvokeAnswer::new(response, &from, &manifest);
                 let outcome = send(
-                    &manifest, &directory, &path_env, &runner, &request, timeout, &cancel,
+                    &manifest,
+                    &directory,
+                    &path_env,
+                    &runner,
+                    &request,
+                    timeout,
+                    &cancel,
+                    &mut |response| answer_invoke(&shared, &cancel, answer(response), false),
                 );
-                if cancel.is_cancelled() {
-                    return;
-                }
-                let mut state = lock(&shared.state);
-                if state.stopped {
-                    return;
-                }
-                match outcome {
-                    Ok(Response {
-                        error: Some(message),
-                        ..
-                    }) => {
-                        state.invoke_status = InvokeStatus::Failed {
-                            query: query_owned,
-                            message,
-                        };
-                    }
-                    Ok(Response {
-                        action: Some(action),
-                        ..
-                    }) => {
-                        state.invoke_status = InvokeStatus::Idle;
-                        state.pending_action = Some(match action {
-                            WireAction::Invoke(_) => Action::Nothing,
-                            other => other.into_core(manifest.may_paste()),
-                        });
-                    }
-                    Ok(_) => {
-                        state.invoke_status = InvokeStatus::Idle;
-                        state.pending_action = Some(Action::Nothing);
-                    }
-                    Err(message) => {
-                        state.invoke_status = InvokeStatus::Failed {
-                            query: query_owned,
-                            message,
-                        };
-                    }
-                }
-                drop(state);
-                (shared.changed)();
+                let last = outcome.map_or_else(InvokeAnswer::Failed, answer);
+                answer_invoke(&shared, &cancel, last, true);
             });
         if let Err(error) = spawned {
             log!(
                 "can't spawn invoke worker for {}: {error}",
                 self.manifest.name
             );
-            let mut state = lock(&self.shared.state);
-            state.invoke_status = InvokeStatus::Failed {
-                query: query.to_owned(),
-                message: format!("Can't start plugin: {error}"),
-            };
+            lock(&self.shared.state).invoked = Some(Invoked::failed(
+                query.to_owned(),
+                &format!("Can't start plugin: {error}"),
+            ));
         }
     }
 
     fn take_action(&mut self) -> Option<Action> {
         lock(&self.shared.state).pending_action.take()
+    }
+
+    fn take_detail(&mut self) -> Option<Item> {
+        let mut state = lock(&self.shared.state);
+        let invoked = state.invoked.as_mut()?;
+        if invoked.query != self.last_query || invoked.detail != InvokedDetail::ToOpen {
+            return None;
+        }
+        invoked.detail = InvokedDetail::Opened;
+        invoked.rows.first().map(|row| row.item.clone())
     }
 
     fn hidden(&mut self) {
@@ -770,7 +908,11 @@ impl Plugin for ExternalPlugin {
 
     fn loading(&self) -> bool {
         let state = lock(&self.shared.state);
-        state.wanted.is_some() || matches!(state.invoke_status, InvokeStatus::Busy { .. })
+        state.wanted.is_some()
+            || state
+                .invoked
+                .as_ref()
+                .is_some_and(|invoked| invoked.running.is_some())
     }
 }
 
@@ -779,25 +921,54 @@ fn icon_or_plugin(icon: Option<&WireIcon>) -> Icon {
     icon.map_or(Icon::Plugin, WireIcon::to_core)
 }
 
-fn push_dynamic_rows(rows: &mut Vec<ShownRow>, dynamic_rows: Vec<Row>, timeout: Duration) {
-    for row in dynamic_rows {
-        let invokes = row
-            .invoked()
-            .map(|contribution| InvokeTarget {
-                contribution: contribution.to_owned(),
-                arg: None,
-                data: row.data.clone(),
-                busy: BUSY.into(),
-                timeout,
-            })
-            .collect();
-        rows.push(ShownRow {
-            item: row.item,
-            detail: row.detail,
-            actions: row.actions,
-            invokes,
-        });
+/// Shows `answer`, the `last` to an invoke or one more may replace, unless the invoke was
+/// cancelled meanwhile. An action runs only as the last answer.
+fn answer_invoke(shared: &Shared, cancel: &Cancel, answer: InvokeAnswer, last: bool) {
+    let mut state = lock(&shared.state);
+    // Cancelling takes the invoke from the state under this lock, so one not cancelled is ours.
+    if state.stopped || cancel.is_cancelled() {
+        return;
     }
+    match answer {
+        InvokeAnswer::Rows { rows, detail } => {
+            let Some(invoked) = state.invoked.as_mut() else {
+                return;
+            };
+            invoked.rows = rows;
+            invoked.answered = true;
+            if last {
+                invoked.running = None;
+            }
+            if detail && invoked.detail == InvokedDetail::None {
+                invoked.detail = InvokedDetail::ToOpen;
+            }
+        }
+        InvokeAnswer::Failed(message) => {
+            let Some(invoked) = state.invoked.as_mut() else {
+                return;
+            };
+            invoked.fail(&message);
+            if last {
+                invoked.running = None;
+            }
+        }
+        InvokeAnswer::Run(_) if !last => return,
+        InvokeAnswer::Run(action) => {
+            state.invoked = None;
+            state.pending_action = Some(action);
+        }
+    }
+    drop(state);
+    (shared.changed)();
+}
+
+/// The text of `detail` as plain text, each section's apart, as ⌘C copies one.
+fn copy_text(detail: &[Section]) -> String {
+    let sections: Vec<String> = detail
+        .iter()
+        .map(|section| launcher_core::plain_text(&section.blocks()))
+        .collect();
+    sections.join("\n\n")
 }
 
 /// Matches `query` against `prefix`, also accepting the prefix without its trailing space
@@ -827,7 +998,22 @@ fn query_worker(
         let answer = env.path().map(|path_env| {
             let id = next_id.fetch_add(1, Ordering::Relaxed);
             let request = Request::query(id, &job.key.contribution, &job.key.query);
-            match send(
+            let answer = |response: Response| match response {
+                Response {
+                    error: Some(message),
+                    ..
+                } => Answer::Failed(message),
+                Response {
+                    items: Some(items), ..
+                } => Answer::Rows(
+                    items
+                        .into_iter()
+                        .map(|item| item.into_row(&job.default_icon, manifest.may_paste()))
+                        .collect(),
+                ),
+                Response { .. } => Answer::Rows(Vec::new()),
+            };
+            send(
                 manifest,
                 directory,
                 path_env,
@@ -835,29 +1021,20 @@ fn query_worker(
                 &request,
                 job.timeout,
                 &cancel,
-            ) {
-                Ok(Response {
-                    error: Some(message),
-                    ..
-                }) => Answer::Failed(message),
-                Ok(Response {
-                    items: Some(items), ..
-                }) => Answer::Rows(
-                    items
-                        .into_iter()
-                        .map(|item| item.into_row(&job.default_icon, manifest.may_paste()))
-                        .collect(),
-                ),
-                Ok(_) => Answer::Rows(Vec::new()),
-                Err(message) => Answer::Failed(message),
-            }
+                &mut |response| stream_query(shared, &job.key, answer(response)),
+            )
+            .map_or_else(Answer::Failed, answer)
         });
         finish_query(shared, job.key, answer);
     }
 }
 
 /// Sends `request` to the plugin's executable, found in `directory` or on `path_env`, in the
-/// manifest's mode.
+/// manifest's mode: hands each partial answer to `partial` and returns the last.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is what a request needs, from the plugin and the caller"
+)]
 fn send(
     manifest: &Manifest,
     directory: &Path,
@@ -866,12 +1043,29 @@ fn send(
     request: &Request,
     timeout: Duration,
     cancel: &Cancel,
+    partial: &mut dyn FnMut(Response),
 ) -> Result<Response, String> {
     let executable = find_executable(&manifest.exec, directory, path_env)
         .ok_or_else(|| format!("Executable `{}` not found", manifest.exec))?;
     match manifest.mode {
-        Mode::Oneshot => call_oneshot(&executable, directory, path_env, request, timeout, cancel),
-        Mode::Persistent => runner.call(&executable, directory, path_env, request, timeout, cancel),
+        Mode::Oneshot => call_oneshot(
+            &executable,
+            directory,
+            path_env,
+            request,
+            timeout,
+            cancel,
+            partial,
+        ),
+        Mode::Persistent => runner.call(
+            &executable,
+            directory,
+            path_env,
+            request,
+            timeout,
+            cancel,
+            partial,
+        ),
     }
 }
 
@@ -915,7 +1109,47 @@ fn finish_query(shared: &Shared, key: QueryKey, answer: Option<Answer>) {
         return;
     };
     state.wanted = None;
-    state.answered = Some((key, answer));
+    // A stream that fails keeps what it showed, with why below.
+    let answer = match (answer, state.answered.take()) {
+        (
+            Answer::Failed(message),
+            Some(Answered {
+                key: streamed,
+                answer: Answer::Rows(mut rows),
+                complete: false,
+            }),
+        ) if streamed == key => {
+            rows.push(Row {
+                item: Item::notice(&message, "", Icon::Warning, 40),
+                detail: Vec::new(),
+                actions: Vec::new(),
+                data: None,
+            });
+            Answer::Rows(rows)
+        }
+        (answer, _) => answer,
+    };
+    state.answered = Some(Answered {
+        key,
+        answer,
+        complete: true,
+    });
+    drop(state);
+    (shared.changed)();
+}
+
+/// One answer to the request for `key` that more will replace, kept and shown while its query
+/// stays loading, unless the request was cancelled meanwhile.
+fn stream_query(shared: &Shared, key: &QueryKey, answer: Answer) {
+    let mut state = lock(&shared.state);
+    if state.in_flight.is_none() {
+        return;
+    }
+    state.answered = Some(Answered {
+        key: key.clone(),
+        answer,
+        complete: false,
+    });
     drop(state);
     (shared.changed)();
 }
@@ -1224,6 +1458,325 @@ done
         Ok(())
     }
 
+    /// Writes `answers` to the request in `line`, 300 ms apart, all but the last partial.
+    const STREAM: &str = r#"stream() {
+  id=$(printf '%s' "$1" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  shift
+  while [ $# -gt 1 ]; do
+    printf '{"id":%s,"partial":true,%s}\n' "$id" "$1"
+    shift
+    sleep 0.3
+  done
+  printf '{"id":%s,%s}\n' "$id" "$1"
+}
+"#;
+
+    #[test]
+    fn a_query_shows_each_streamed_answer_until_the_last() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let answers = r#"'"items":[{"title":"Hel"}]' '"items":[{"title":"Hello"}]' '"items":[{"title":"Hello there"}]'"#;
+        for (mode, body) in [
+            (
+                "oneshot",
+                format!("read -r line\nstream \"$line\" {answers}\n"),
+            ),
+            (
+                "persistent",
+                format!("while IFS= read -r line; do\n  stream \"$line\" {answers}\ndone\n"),
+            ),
+        ] {
+            let folder = tempfile::tempdir()?;
+            // Each gap is under the timeout, though the whole reply takes longer.
+            let (mut plugin, rx) = make_plugin(
+                folder.path(),
+                &format!(
+                    "name = \"chat\"\nexec = \"chat.sh\"\nmode = \"{mode}\"\npause_ms = 50\ntimeout_ms = 500\n[[provider]]\nid = \"ask\"\n"
+                ),
+                "chat.sh",
+                &format!("#!/bin/sh\n{STREAM}{body}"),
+            )?;
+            plugin.query("hi");
+            for (title, loading) in [("Hel", true), ("Hello", true), ("Hello there", false)] {
+                rx.recv_timeout(Duration::from_secs(2))?;
+                let titles: Vec<String> = plugin
+                    .query("hi")
+                    .into_iter()
+                    .map(|item| item.title)
+                    .collect();
+                assert_eq!(titles, [title], "{mode}");
+                assert_eq!(plugin.loading(), loading, "{mode}: {title}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_query_streaming_again_after_a_detour_asks_again() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let folder = tempfile::tempdir()?;
+        let (mut plugin, rx) = make_plugin(
+            folder.path(),
+            "name = \"chat\"\nexec = \"chat.sh\"\npause_ms = 50\n[[provider]]\nid = \"ask\"\n",
+            "chat.sh",
+            &format!(
+                "#!/bin/sh\n{STREAM}read -r line\nstream \"$line\" '\"items\":[{{\"title\":\"Hel\"}}]' '\"items\":[{{\"title\":\"Hello\"}}]'\n"
+            ),
+        )?;
+        plugin.query("hi");
+        rx.recv_timeout(Duration::from_secs(2))?;
+        assert_eq!(plugin.query("hi")[0].title, "Hel");
+        plugin.query("hit");
+        let back = plugin.query("hi");
+        assert_eq!(
+            back[0].title, "Hel",
+            "the unfinished answer shows meanwhile"
+        );
+        assert!(plugin.loading(), "and the query is asked again");
+        Ok(())
+    }
+
+    /// A plugin whose `ask ` prefix invokes it, and which streams `answers` to that.
+    fn asking(
+        folder: &Path,
+        answers: &str,
+    ) -> Result<(ExternalPlugin, mpsc::Receiver<()>), Box<dyn std::error::Error>> {
+        make_plugin(
+            folder,
+            "name = \"chat\"\nexec = \"chat.sh\"\n[[prefix]]\nid = \"ask\"\nprefix = \"ask \"\ntitle = \"Ask {arg}\"\n",
+            "chat.sh",
+            &format!("#!/bin/sh\n{STREAM}read -r line\nstream \"$line\" {answers}\n"),
+        )
+    }
+
+    #[test]
+    fn an_invoke_can_answer_with_rows_that_stream() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (mut plugin, rx) = asking(
+            folder.path(),
+            r#"'"items":[{"title":"One"}]' '"items":[{"title":"One"},{"title":"Two","action":{"copy":"2"}}]'"#,
+        )?;
+        let asked = plugin.query("ask hi");
+        plugin.invoke("ask hi", &asked[0]);
+        for (titles, loading) in [(&["One"][..], true), (&["One", "Two"], false)] {
+            rx.recv_timeout(Duration::from_secs(2))?;
+            let shown: Vec<String> = plugin
+                .query("ask hi")
+                .into_iter()
+                .map(|item| item.title)
+                .collect();
+            assert_eq!(shown, titles);
+            assert_eq!(plugin.loading(), loading);
+        }
+        assert_eq!(plugin.take_action(), None, "rows, not an action to run");
+        assert_eq!(plugin.take_detail(), None);
+        assert_eq!(
+            plugin.query("ask hi!")[0].title,
+            "Ask hi!",
+            "another query shows the plugin's own rows"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_invoke_can_answer_with_a_detail_that_opens_once() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let folder = tempfile::tempdir()?;
+        let (mut plugin, rx) = asking(
+            folder.path(),
+            r#"'"detail":[{"title":"Reply","text":"Hel"}]' '"detail":[{"title":"Reply","text":"Hello"}]'"#,
+        )?;
+        let asked = plugin.query("ask hi");
+        plugin.invoke("ask hi", &asked[0]);
+        for (text, opens) in [("Hel", true), ("Hello", false)] {
+            rx.recv_timeout(Duration::from_secs(2))?;
+            let shown = plugin.query("ask hi");
+            assert_eq!(shown.len(), 1);
+            assert_eq!(shown[0].title, "Ask hi", "the invoked row, with the detail");
+            assert!(shown[0].has_detail);
+            assert_eq!(
+                plugin.take_detail().is_some(),
+                opens,
+                "only the first answer opens it"
+            );
+            let detail = plugin.detail("ask hi", &shown[0]);
+            assert_eq!(
+                detail.first().map(|section| section.text.as_str()),
+                Some(text)
+            );
+        }
+        assert!(!plugin.loading());
+        Ok(())
+    }
+
+    /// The titles `plugin` shows for `query`.
+    fn titles(plugin: &mut ExternalPlugin, query: &str) -> Vec<String> {
+        plugin
+            .query(query)
+            .into_iter()
+            .map(|item| item.title)
+            .collect()
+    }
+
+    #[test]
+    fn a_failing_stream_keeps_what_it_showed() -> Result<(), Box<dyn std::error::Error>> {
+        let failing = r#"'"items":[{"title":"Hel"}]' '"error":"Lost the connection"'"#;
+        let folder = tempfile::tempdir()?;
+        let (mut plugin, rx) = make_plugin(
+            folder.path(),
+            "name = \"chat\"\nexec = \"chat.sh\"\npause_ms = 50\n[[provider]]\nid = \"ask\"\n",
+            "chat.sh",
+            &format!("#!/bin/sh\n{STREAM}read -r line\nstream \"$line\" {failing}\n"),
+        )?;
+        plugin.query("hi");
+        rx.recv_timeout(Duration::from_secs(2))?;
+        rx.recv_timeout(Duration::from_secs(2))?;
+        assert_eq!(titles(&mut plugin, "hi"), ["Hel", "Lost the connection"]);
+        assert!(!plugin.loading());
+
+        let (mut plugin, rx) = asking(folder.path(), failing)?;
+        let asked = plugin.query("ask hi");
+        plugin.invoke("ask hi", &asked[0]);
+        rx.recv_timeout(Duration::from_secs(2))?;
+        rx.recv_timeout(Duration::from_secs(2))?;
+        assert_eq!(
+            titles(&mut plugin, "ask hi"),
+            ["Hel", "Lost the connection"]
+        );
+        assert!(!plugin.loading());
+        Ok(())
+    }
+
+    #[test]
+    fn a_detail_that_stops_streaming_says_why_at_its_end() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let folder = tempfile::tempdir()?;
+        let (mut plugin, rx) = make_plugin(
+            folder.path(),
+            "name = \"chat\"\nexec = \"chat.sh\"\n[[prefix]]\nid = \"ask\"\nprefix = \"ask \"\ntitle = \"Ask {arg}\"\n",
+            "chat.sh",
+            r#"#!/bin/sh
+read -r line
+id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+printf '{"id":%s,"partial":true,"detail":[{"title":"Reply","text":"Hel"}]}\n' "$id"
+sleep 0.2
+echo "Lost the connection" >&2
+exit 1
+"#,
+        )?;
+        let asked = plugin.query("ask hi");
+        plugin.invoke("ask hi", &asked[0]);
+        rx.recv_timeout(Duration::from_secs(2))?;
+        rx.recv_timeout(Duration::from_secs(2))?;
+        let shown = plugin.query("ask hi");
+        assert_eq!(shown.len(), 1, "still the reply's row");
+        let detail: Vec<(String, String)> = plugin
+            .detail("ask hi", &shown[0])
+            .into_iter()
+            .map(|section| (section.title, section.text))
+            .collect();
+        assert_eq!(
+            detail,
+            [
+                ("Reply".into(), "Hel".into()),
+                ("Stopped".into(), "Lost the connection".into())
+            ]
+        );
+        assert!(!plugin.loading());
+        Ok(())
+    }
+
+    /// A plugin whose `ask ` prefix answers with a detail of the request's `arg`, `data` and
+    /// `extra`, a JSON object's members to add to the answer.
+    fn replying(
+        folder: &Path,
+        extra: &str,
+    ) -> Result<(ExternalPlugin, mpsc::Receiver<()>), Box<dyn std::error::Error>> {
+        make_plugin(
+            folder,
+            "name = \"chat\"\nexec = \"chat.sh\"\n[[prefix]]\nid = \"ask\"\nprefix = \"ask \"\ntitle = \"Ask {arg}\"\n",
+            "chat.sh",
+            &format!(
+                r#"#!/bin/sh
+read -r line
+id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+arg=$(printf '%s' "$line" | sed -n 's/.*"arg":"\([^"]*\)".*/\1/p')
+chat=$(printf '%s' "$line" | sed -n 's/.*"chat":\([0-9]*\).*/\1/p')
+printf '{{"id":%s,"detail":[{{"title":"Reply","text":"%s%s"}}]{extra}}}\n' "$id" "$arg" "$chat"
+"#
+            ),
+        )
+    }
+
+    /// Invokes `item`, from `ask hi`, with `action`, and returns the reply's row once it's in.
+    fn reply_to(
+        plugin: &mut ExternalPlugin,
+        rx: &mpsc::Receiver<()>,
+        item: &Item,
+        action: Action,
+    ) -> Result<Item, Box<dyn std::error::Error>> {
+        plugin.invoke(
+            "ask hi",
+            &Item {
+                action,
+                ..item.clone()
+            },
+        );
+        rx.recv_timeout(Duration::from_secs(2))?;
+        plugin
+            .query("ask hi")
+            .into_iter()
+            .next()
+            .ok_or_else(|| "no reply".into())
+    }
+
+    #[test]
+    fn a_detail_answer_copies_on_return_and_runs_again_from_its_menu()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (mut plugin, rx) = replying(folder.path(), "")?;
+        let asked = plugin.query("ask hi");
+        let reply = reply_to(&mut plugin, &rx, &asked[0], asked[0].action.clone())?;
+        assert_eq!(
+            reply.action,
+            Action::Copy("hi".into()),
+            "↵ copies the reply"
+        );
+        let menu = plugin.actions("ask hi", &reply);
+        assert_eq!(menu, [asked[0].action.clone()], "⌘K runs it again");
+        let again = reply_to(&mut plugin, &rx, &reply, menu[0].clone())?;
+        assert_eq!(
+            plugin.detail("ask hi", &again)[0].text,
+            "hi",
+            "with the prefix's argument"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_detail_answer_can_give_its_row_actions_and_data() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let folder = tempfile::tempdir()?;
+        let (mut plugin, rx) = replying(
+            folder.path(),
+            r#","action":{"invoke":"more","title":"Continue"},"actions":[{"copy":"x"}],"data":{"chat":7}"#,
+        )?;
+        let asked = plugin.query("ask hi");
+        let reply = reply_to(&mut plugin, &rx, &asked[0], asked[0].action.clone())?;
+        let continuing = Action::Invoke {
+            id: "more".into(),
+            title: "Continue".into(),
+        };
+        assert_eq!(reply.action, continuing);
+        assert_eq!(plugin.actions("ask hi", &reply), [Action::Copy("x".into())]);
+        let continued = reply_to(&mut plugin, &rx, &reply, continuing)?;
+        assert_eq!(
+            plugin.detail("ask hi", &continued)[0].text,
+            "7",
+            "the answer's data goes with it"
+        );
+        Ok(())
+    }
+
     #[test]
     fn a_fallback_invokes_the_plugin_with_the_whole_query() -> Result<(), Box<dyn std::error::Error>>
     {
@@ -1350,7 +1903,7 @@ printf '{"id":%s,"items":[{"title":"Got %s","action":{"copy":"ok"}}]}\n' "$id" "
             .map(|plugin| plugin.manifest.name.as_str())
             .collect();
         names.sort_unstable();
-        assert_eq!(names, ["clipboard", "snippets", "web-search"]);
+        assert_eq!(names, ["clipboard", "ping", "snippets", "web-search"]);
     }
 
     #[test]
