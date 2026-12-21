@@ -1,0 +1,11 @@
+#!/bin/sh
+# Puts plain grey behind where the panel opens until killed, so screenshots of its glass match;
+# see backdrop.swift. Compiled on first use and when it changes.
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+binary="$root/target/backdrop"
+if [ ! -x "$binary" ] || [ "$root/scripts/backdrop.swift" -nt "$binary" ]; then
+    mkdir -p "$root/target"
+    swiftc -O -o "$binary" "$root/scripts/backdrop.swift"
+fi
+exec "$binary" "$@"
