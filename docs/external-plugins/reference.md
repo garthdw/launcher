@@ -138,7 +138,7 @@ A plugin lists in `permissions` the actions that act on other apps, which it can
 permissions = ["paste"]
 ```
 
-- `paste`: the `paste` action, and `paste` in a `[[command]]`. Without it, both copy the text instead.
+- `paste`: the `paste` action, and `paste` in a `[[command]]`. Without it, both copy the text instead. The [snippets example](https://github.com/garthdw/launcher/tree/main/examples/plugins/snippets) uses both.
 
 ## Processes
 

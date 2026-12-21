@@ -1158,6 +1158,18 @@ done
     }
 
     #[test]
+    fn the_example_plugins_load() {
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
+        let (found, problems) = discover(&examples);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(
+            found
+                .iter()
+                .any(|plugin| plugin.manifest.name == "snippets")
+        );
+    }
+
+    #[test]
     fn schema_is_valid_json_and_matches_manifest_defaults() -> Result<(), Box<dyn std::error::Error>>
     {
         let schema: Value = serde_json::from_str(SCHEMA)?;
