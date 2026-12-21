@@ -210,6 +210,8 @@ pub struct Launcher {
     external_problems: Vec<String>,
     /// The fallbacks the settings list, in their order, of the plugins that are on.
     fallbacks: Vec<Fallback>,
+    /// What the external plugins running were started from.
+    external_started: ExternalStart,
     /// Handed to plugins restarted when the settings change.
     results_changed: ResultsChanged,
 }
@@ -229,6 +231,7 @@ impl Launcher {
         for (index, place) in PLACES.into_iter().enumerate() {
             place.start(&mut plugins, index, &config, &results_changed);
         }
+        let external_started = ExternalStart::new(&discovered, &discovery_problems, &config);
         let (fallbacks, external_problems) = start_external_plugins(
             &mut plugins,
             discovered,
@@ -245,6 +248,7 @@ impl Launcher {
             config_problem,
             external_problems,
             fallbacks,
+            external_started,
             results_changed,
         }
     }
@@ -262,6 +266,7 @@ impl Launcher {
             config_problem: problem.clone(),
             external_problems: Vec::new(),
             fallbacks: Vec::new(),
+            external_started: ExternalStart::default(),
             problem,
             results_changed,
         }
@@ -342,10 +347,27 @@ impl Launcher {
     }
 
     /// Reads the config file and external plugin manifests again, restarting crashed built-ins
-    /// and all external plugins; returns whether the settings or their problems changed.
+    /// and all external plugins, as ⌘R does, also to pick up a plugin's edited executable;
+    /// returns whether the settings or their problems changed.
     pub fn reload(&mut self) -> bool {
+        self.reload_restarting(true)
+    }
+
+    /// As `reload`, but keeps the external plugins running unless what they're started from
+    /// changed or one crashed: for the settings window, which writes a setting at a time.
+    pub fn reload_changed(&mut self) -> bool {
+        self.reload_restarting(false)
+    }
+
+    fn reload_restarting(&mut self, external: bool) -> bool {
         let (discovered, discovery_problems, loaded) = load();
         let config_changed = self.apply(loaded);
+        let started = ExternalStart::new(&discovered, &discovery_problems, &self.config);
+        if !external && started == self.external_started && !self.plugins.crashed_from(PLACES.len())
+        {
+            return config_changed;
+        }
+        self.external_started = started;
         let external_changed = self.restart_external(discovered, discovery_problems);
         config_changed || external_changed
     }
@@ -395,6 +417,26 @@ impl Launcher {
         self.config_problem = config_problem;
         self.problem = combine_problems(self.config_problem.as_deref(), &self.external_problems);
         changed
+    }
+}
+
+/// What the external plugins are started from, to tell whether a reload needs to restart them.
+#[derive(Debug, Default, PartialEq)]
+struct ExternalStart {
+    discovered: Vec<Discovered>,
+    problems: Vec<String>,
+    tables: BTreeMap<String, launcher_config::External>,
+    fallbacks: Vec<String>,
+}
+
+impl ExternalStart {
+    fn new(discovered: &[Discovered], problems: &[String], config: &Config) -> Self {
+        Self {
+            discovered: discovered.to_vec(),
+            problems: problems.to_vec(),
+            tables: config.plugins.external.clone(),
+            fallbacks: config.fallbacks.clone(),
+        }
     }
 }
 

@@ -52,7 +52,7 @@ pub fn run_command(arguments: &[String]) -> Option<i32> {
 }
 
 /// A discovered external plugin whose `plugin.toml` parsed and validated.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Discovered {
     pub manifest: Manifest,
     pub directory: PathBuf,

@@ -697,10 +697,20 @@ impl Launcher {
         }
     }
 
-    /// Reads the config file again: `None` when nothing changed.
+    /// Reads the config file again, restarting the external plugins, as ⌘R does: `None` when
+    /// nothing changed.
     pub fn reload_settings(&self) -> Option<Settings> {
         let mut launcher = self.lock()?;
         launcher.reload().then(|| Settings::from(&*launcher))
+    }
+
+    /// Reads the config file again after the settings window wrote it, restarting only what the
+    /// change needs: `None` when nothing changed.
+    pub fn reload_written_settings(&self) -> Option<Settings> {
+        let mut launcher = self.lock()?;
+        launcher
+            .reload_changed()
+            .then(|| Settings::from(&*launcher))
     }
 
     /// Each plugin's results, most relevant group first, and the item picked: the top one, or

@@ -605,11 +605,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         buildPanel()
         handleHotkeys()
         apply(launcher.settings())
-        // The settings window writes the file, then asks for what ⌘R does.
+        // The settings window writes the file, then asks for it to be read again.
         DistributedNotificationCenter.default().addObserver(
             forName: reloadSettingsNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reloadSettings() }
+            MainActor.assumeIsolated {
+                guard let self, let settings = self.launcher.reloadWrittenSettings() else { return }
+                self.apply(settings)
+            }
         }
         // Opens the panel at launch with this query, for measuring without the hotkey.
         if let query = ProcessInfo.processInfo.environment["LAUNCHER_OPEN"] {

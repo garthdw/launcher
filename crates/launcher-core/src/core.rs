@@ -692,6 +692,14 @@ impl Plugins {
         matches!(self.0.get(place), Some(Slot::Crashed(_)))
     }
 
+    /// Whether any plugin from `place` on crashed.
+    pub fn crashed_from(&self, place: usize) -> bool {
+        self.0
+            .iter()
+            .skip(place)
+            .any(|slot| matches!(slot, Slot::Crashed(_)))
+    }
+
     fn put(&mut self, place: usize, slot: Slot) {
         match self.0.get_mut(place) {
             Some(old) => drop_plugin(std::mem::replace(old, slot)),

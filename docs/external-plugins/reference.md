@@ -132,7 +132,7 @@ org = "acme"
 
 - Every request carries each setting in `context.settings`, at the value the user set or its default. See [Requests](#requests).
 - Launcher checks the plugin's table when it reads `config.toml`, at start and on ⌘R. A key the manifest doesn't declare is a mistake, as is a value of the wrong type, out of range or not among the choices. Like any other, it rejects the file with an alert naming the line.
-- A change takes effect on the next request after ⌘R, for `persistent` plugins too.
+- A change takes effect on the next request after ⌘R, or once the settings window writes it, for `persistent` plugins too.
 
 The [repositories example](https://github.com/garthdw/launcher/tree/main/examples/plugins/repos) opens a repository in the organisation and on the site its settings name.
 

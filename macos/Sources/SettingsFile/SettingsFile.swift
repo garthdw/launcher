@@ -1,8 +1,8 @@
 import AppKit
 import LauncherFFI
 
-/// Posted by the settings window after it writes a setting; the launcher reloads its settings, as
-/// ⌘R does.
+/// Posted by the settings window after it writes a setting; the launcher reads its settings again,
+/// restarting only what the change needs.
 public let reloadSettingsNotification = Notification.Name("dev.dewet.launcher.reload")
 
 /// Why the config file can't be opened, as a message.

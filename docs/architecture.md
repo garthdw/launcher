@@ -76,7 +76,7 @@ The macOS shell is one `NSPanel` that doesn't activate the app. The app you were
 - Hotkeys go through Carbon's `RegisterEventHotKey`, which works without the Accessibility permission.
 - `Windows.swift` reads and moves windows through the Accessibility API. Where a window should go is `launcher-window`'s decision.
 - Launcher has no Dock icon and no main menu, so the panel handles ⌘Q, ⌘, and ⌘R itself.
-- The settings window is a second app inside the bundle, `Contents/Helpers/Launcher Settings.app`, written in SwiftUI. It runs only while the window is open, so the launcher never loads SwiftUI. It reads and writes the settings through its own copy of the Rust library, then posts a distributed notification that makes the launcher reload them, as ⌘R does.
+- The settings window is a second app inside the bundle, `Contents/Helpers/Launcher Settings.app`, written in SwiftUI. It runs only while the window is open, so the launcher never loads SwiftUI. It reads and writes the settings through its own copy of the Rust library, then posts a distributed notification that makes the launcher reload them. Unlike ⌘R, that reload restarts an external plugin only when its manifest or table changed.
 - `PanelLayout` holds the arithmetic the shell can't leave to Rust, such as how a row shares its width. It has no AppKit code, so `swift test` covers it.
 
 Shell code stays thin: logic that a Linux shell would need too belongs in a Rust crate.
