@@ -155,7 +155,9 @@ struct FieldView: View {
         case .bool:
             Toggle(field.title, isOn: Binding(get: { field.value == "true" }, set: { set(String($0)) }))
         case let .choice(choices):
-            Picker(field.title, selection: Binding(get: { field.value }, set: set)) {
+            // A closure, not `set: set`: Swift 6.3 crashes turning a method into `Binding`'s
+            // `@isolated(any)` setter.
+            Picker(field.title, selection: Binding(get: { field.value }, set: { set($0) })) {
                 ForEach(choices, id: \.self) { Text($0).tag($0) }
             }
         case .list:
