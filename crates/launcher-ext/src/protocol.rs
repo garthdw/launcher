@@ -106,6 +106,9 @@ pub struct Response {
     pub items: Option<Vec<WireItem>>,
     #[serde(default)]
     pub action: Option<WireAction>,
+    /// An `invoke`'s answer: sections the shell opens in the detail of the row it ran from.
+    #[serde(default)]
+    pub detail: Option<Vec<WireSection>>,
     #[serde(default)]
     pub error: Option<String>,
     /// More answers to the request follow, each replacing this one.

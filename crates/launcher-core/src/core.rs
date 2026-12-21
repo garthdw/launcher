@@ -574,6 +574,12 @@ pub trait Plugin {
         None
     }
 
+    /// An item, among those `query` returns now, whose detail an `invoke` answered with, for
+    /// the shell to open once.
+    fn take_detail(&mut self) -> Option<Item> {
+        None
+    }
+
     /// The shell ran `action` from one of this plugin's items, or from one's menu.
     fn ran(&mut self, _action: &Action) {}
 
@@ -805,6 +811,15 @@ impl Plugins {
         None
     }
 
+    /// The first item an `invoke` answered with a detail for, and its plugin, if any.
+    pub fn take_detail(&mut self) -> Option<(PluginId, Item)> {
+        (0..self.0.len()).find_map(|place| {
+            self.ask(place, |plugin| plugin.take_detail())
+                .flatten()
+                .map(|item| (PluginId(place), item))
+        })
+    }
+
     /// True while any plugin has background work in flight for the current query.
     pub fn loading(&mut self) -> bool {
         for place in 0..self.0.len() {
@@ -972,6 +987,13 @@ impl Selection {
         let picked = self.shown.get(self.picked()).copied();
         (picked == Some(armed.shown) && now < armed.until)
             .then(|| (armed.plugin, &armed.item, armed.until - now))
+    }
+
+    /// Picks `item`, from `plugin`, if it's shown; returns its index then.
+    pub fn pick_item(&mut self, plugin: PluginId, item: &Item) -> Option<usize> {
+        let shown = shown_hash(plugin, item);
+        let index = self.shown.iter().position(|&each| each == shown)?;
+        Some(self.pick(index))
     }
 
     /// The panel closed, which ends a confirmation.

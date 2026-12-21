@@ -39,6 +39,8 @@ pub struct Results {
     pub loading: bool,
     /// The picked item's action waiting for its second ↵, which the item's row shows in its place.
     pub confirming: Option<Confirming>,
+    /// Whether to open the picked item's detail now, as a plugin answered ↵ on it with one.
+    pub opens_detail: bool,
 }
 
 /// An action that runs on a second ↵, and what to ask meanwhile.
@@ -561,6 +563,7 @@ impl Launcher {
             return Results::default();
         };
         let (groups, picked, loading) = launcher.query(&query);
+        let opened = launcher.take_detail();
         let query: Arc<str> = query.into();
         let confirming = launcher.confirming().and_then(|(plugin, item, remaining)| {
             let launcher_core::Action::Confirm { prompt, .. } = &item.action else {
@@ -577,9 +580,10 @@ impl Launcher {
                 .into_iter()
                 .map(|group| Group::new(group, &query))
                 .collect(),
-            picked: to_u32(picked),
+            picked: to_u32(opened.unwrap_or(picked)),
             loading,
             confirming,
+            opens_detail: opened.is_some(),
         }
     }
 

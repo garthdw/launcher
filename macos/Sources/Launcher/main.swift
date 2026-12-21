@@ -939,7 +939,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         results.frame = NSRect(x: 0, y: 0, width: Metrics.width, height: min(height, maxHeight))
         resize()
         show(Int(shown.picked))
-        updateDetail()
+        if shown.opensDetail, detail == nil, items.indices.contains(picked) {
+            showDetail(of: picked)
+        } else {
+            updateDetail()
+        }
     }
 
     /// `item`'s row, the `index`th in `items`, or while an action of it waits for a second ↵,
