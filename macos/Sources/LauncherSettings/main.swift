@@ -92,10 +92,23 @@ func post(_ name: Notification.Name) {
     DistributedNotificationCenter.default().postNotificationName(name, object: nil, userInfo: nil, deliverImmediately: true)
 }
 
+/// The app icon's sky blue, deeper in light mode to keep its contrast on white.
+let codeColour = Color(nsColor: NSColor(name: nil) { appearance in
+    appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        ? NSColor(srgbRed: 0x5A / 255, green: 0xB4 / 255, blue: 0xE6 / 255, alpha: 1)
+        : NSColor(srgbRed: 0x2A / 255, green: 0x7A / 255, blue: 0xB8 / 255, alpha: 1)
+})
+
 /// `text` with its inline Markdown, such as `code` and *emphasis*, drawn.
 func markdown(_ text: String) -> Text {
     let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-    return Text((try? AttributedString(markdown: text, options: options)) ?? AttributedString(text))
+    var attributed = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+    // Code is something to type, so it stands out from the secondary text around it.
+    for run in attributed.runs where run.inlinePresentationIntent?.contains(.code) == true {
+        attributed[run.range].foregroundColor = codeColour
+        attributed[run.range].backgroundColor = .primary.opacity(0.08)
+    }
+    return Text(attributed)
 }
 
 /// A description's lines in inline Markdown, those starting "- " as list items whose wrapped
