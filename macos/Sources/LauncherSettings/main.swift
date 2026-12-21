@@ -144,6 +144,8 @@ struct CommitField: View {
 
     var body: some View {
         TextField(title, text: $draft, prompt: Text(prompt))
+            // A grouped form draws fields borderless, so they read as labels.
+            .textFieldStyle(.roundedBorder)
             .focused($focused)
             .onAppear { draft = text }
             .onChange(of: text) { draft = text }
