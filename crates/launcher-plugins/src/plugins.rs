@@ -139,13 +139,16 @@ impl Place {
             ),
             Self::DevTools => (
                 "devtools",
-                "Developer tools:\n\
-                - `encode a b` and `decode YSBi` in base64 and URL encoding\n\
-                - `hash a b`, or `md5`, `sha1` or `sha256` with text\n\
-                - `uuid` for new UUIDs\n\
-                - pasted base64 or URL encoding decodes\n\
-                - pasted JSON shows pretty-printed and minified\n\
-                - a colour such as `#ff8800` shows in its other forms",
+                "Small conversions for developers. Type into the launcher, then ↵ copies a \
+                result:\n\
+                - `encode hello world`: the text in base64 and URL encoding\n\
+                - `decode aGVsbG8=`: base64 or URL-encoded text, decoded\n\
+                - `hash hello`: its MD5, SHA-1 and SHA-256; `md5 hello`, `sha1 hello` or \
+                `sha256 hello` for one\n\
+                - `uuid`: a new v4 and v7 UUID\n\
+                - pasted base64 or URL-encoded text: decoded, when it can't be anything else\n\
+                - pasted JSON: pretty-printed and minified\n\
+                - a pasted colour, such as `#ff8800`: as hex, `rgb()` and `hsl()`",
                 DevTools::settings(),
             ),
             Self::Apps => ("apps", "Finds and opens apps.", Apps::settings()),
