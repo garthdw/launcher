@@ -265,10 +265,10 @@ pub fn call_oneshot(
 
     loop {
         match receiver.recv_timeout(timeout) {
-            Ok(OneshotEvent::Answer(response)) if response.partial => partial(response),
+            Ok(OneshotEvent::Answer(response)) if response.partial => partial(*response),
             Ok(OneshotEvent::Answer(response)) => {
                 reap(child);
-                return Ok(response);
+                return Ok(*response);
             }
             Ok(OneshotEvent::Ended) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                 let status = child.wait().ok();
@@ -289,7 +289,7 @@ pub fn call_oneshot(
 }
 
 enum OneshotEvent {
-    Answer(Response),
+    Answer(Box<Response>),
     /// Its output closed before the last answer.
     Ended,
     Cancelled,
@@ -308,7 +308,11 @@ fn read_answers(stdout: ChildStdout, expected_id: u64, sender: &mpsc::Sender<One
                     && response.id == expected_id
                 {
                     let last = !response.partial;
-                    if sender.send(OneshotEvent::Answer(response)).is_err() || last {
+                    if sender
+                        .send(OneshotEvent::Answer(Box::new(response)))
+                        .is_err()
+                        || last
+                    {
                         return;
                     }
                 }

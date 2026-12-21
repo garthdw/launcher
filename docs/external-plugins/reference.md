@@ -132,7 +132,12 @@ A `query` answers with `items` or an `error`. An `invoke` answers with one of:
 
 - `action`: runs it and closes the panel, unless it's a `fill`. An answer with nothing else closes the panel too.
 - `items`: shows them in place of the plugin's rows until the query changes, so ↵ can lead to a choice.
-- `detail`: sections, as in an [item](#items), that open in the detail of the row the user chose. ← goes back to that row, and ↵ there invokes it again.
+- `detail`: sections, as in an [item](#items), that open in the detail of the row the user chose; Esc goes back to that row. ↵ copies the detail's text, and ⌘K offers to invoke the row again. To choose what they do instead, add `action`, `actions` and `data` beside `detail`, as an item has them:
+
+  ```json
+  {"id":3,"detail":[{"title":"Reply","format":"markdown","text":"Rust is…"}],"action":{"invoke":"follow-up","title":"Continue"},"actions":[{"copy":"Rust is…"}],"data":{"chat":7}}
+  ```
+
 - `error`: shows the message in place of the plugin's rows.
 
 Launcher skips non-JSON lines on stdout and shows the last line of stderr if the process exits without answering.
@@ -150,7 +155,7 @@ A slow answer, such as a reply from a language model, can show as it arrives. Ad
 - Each answer carries everything to show, not just what's new.
 - A `detail` opens with the first answer; if the user goes back, later answers don't open it again.
 - An open detail shows each answer's sections for its item, and stays at the end of the text if the user scrolled there. Keep an item's `title` and `subtitle` the same throughout, as they say which item it is.
-- An `action` runs only as the last answer.
+- An `action` without `detail` runs only as the last answer.
 - An `error`, or the plugin exiting or timing out, ends the stream but keeps its last answer: the message shows below its rows, or as a last `Stopped` section of its detail.
 - `timeout_ms` bounds the wait for each answer, so a reply that keeps arriving never times out.
 - Launcher redraws at most every 50 ms, so a plugin can write as often as it likes.

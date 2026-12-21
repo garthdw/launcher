@@ -376,18 +376,42 @@ impl InvokeAnswer {
             } => Self::Failed(message),
             Response {
                 detail: Some(sections),
+                action,
+                actions,
+                data,
                 ..
-            } => Self::Rows {
-                rows: vec![ShownRow {
+            } => {
+                let detail: Vec<Section> =
+                    sections.into_iter().map(WireSection::into_core).collect();
+                let title = &from.item.title;
+                let action = action.map_or_else(
+                    || Action::Copy(copy_text(&detail)),
+                    |action| action.into_core(manifest.may_paste(), title),
+                );
+                let runs_again = actions.is_empty();
+                let row = Row {
                     item: Item {
+                        action,
                         has_detail: true,
                         ..from.item.clone()
                     },
-                    detail: sections.into_iter().map(WireSection::into_core).collect(),
-                    ..from.clone()
-                }],
-                detail: true,
-            },
+                    detail,
+                    actions: actions
+                        .into_iter()
+                        .map(|action| action.into_core(manifest.may_paste(), title))
+                        .collect(),
+                    data,
+                };
+                let mut shown = ShownRow::answered(row, manifest.timeout(None));
+                if runs_again {
+                    shown.actions.push(from.item.action.clone());
+                    shown.invokes.extend(from.invokes.iter().cloned());
+                }
+                Self::Rows {
+                    rows: vec![shown],
+                    detail: true,
+                }
+            }
             Response {
                 items: Some(items), ..
             } => Self::Rows {
@@ -403,7 +427,7 @@ impl InvokeAnswer {
             Response {
                 action: Some(action),
                 ..
-            } => Self::Run(match action {
+            } => Self::Run(match action.action {
                 WireAction::Invoke(_) => Action::Nothing,
                 other => other.into_core(manifest.may_paste()),
             }),
@@ -936,6 +960,15 @@ fn answer_invoke(shared: &Shared, cancel: &Cancel, answer: InvokeAnswer, last: b
     }
     drop(state);
     (shared.changed)();
+}
+
+/// The text of `detail` as plain text, each section's apart, as ⌘C copies one.
+fn copy_text(detail: &[Section]) -> String {
+    let sections: Vec<String> = detail
+        .iter()
+        .map(|section| launcher_core::plain_text(&section.blocks()))
+        .collect();
+    sections.join("\n\n")
 }
 
 /// Matches `query` against `prefix`, also accepting the prefix without its trailing space
@@ -1649,6 +1682,98 @@ exit 1
             ]
         );
         assert!(!plugin.loading());
+        Ok(())
+    }
+
+    /// A plugin whose `ask ` prefix answers with a detail of the request's `arg`, `data` and
+    /// `extra`, a JSON object's members to add to the answer.
+    fn replying(
+        folder: &Path,
+        extra: &str,
+    ) -> Result<(ExternalPlugin, mpsc::Receiver<()>), Box<dyn std::error::Error>> {
+        make_plugin(
+            folder,
+            "name = \"chat\"\nexec = \"chat.sh\"\n[[prefix]]\nid = \"ask\"\nprefix = \"ask \"\ntitle = \"Ask {arg}\"\n",
+            "chat.sh",
+            &format!(
+                r#"#!/bin/sh
+read -r line
+id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+arg=$(printf '%s' "$line" | sed -n 's/.*"arg":"\([^"]*\)".*/\1/p')
+chat=$(printf '%s' "$line" | sed -n 's/.*"chat":\([0-9]*\).*/\1/p')
+printf '{{"id":%s,"detail":[{{"title":"Reply","text":"%s%s"}}]{extra}}}\n' "$id" "$arg" "$chat"
+"#
+            ),
+        )
+    }
+
+    /// Invokes `item`, from `ask hi`, with `action`, and returns the reply's row once it's in.
+    fn reply_to(
+        plugin: &mut ExternalPlugin,
+        rx: &mpsc::Receiver<()>,
+        item: &Item,
+        action: Action,
+    ) -> Result<Item, Box<dyn std::error::Error>> {
+        plugin.invoke(
+            "ask hi",
+            &Item {
+                action,
+                ..item.clone()
+            },
+        );
+        rx.recv_timeout(Duration::from_secs(2))?;
+        plugin
+            .query("ask hi")
+            .into_iter()
+            .next()
+            .ok_or_else(|| "no reply".into())
+    }
+
+    #[test]
+    fn a_detail_answer_copies_on_return_and_runs_again_from_its_menu()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (mut plugin, rx) = replying(folder.path(), "")?;
+        let asked = plugin.query("ask hi");
+        let reply = reply_to(&mut plugin, &rx, &asked[0], asked[0].action.clone())?;
+        assert_eq!(
+            reply.action,
+            Action::Copy("hi".into()),
+            "↵ copies the reply"
+        );
+        let menu = plugin.actions("ask hi", &reply);
+        assert_eq!(menu, [asked[0].action.clone()], "⌘K runs it again");
+        let again = reply_to(&mut plugin, &rx, &reply, menu[0].clone())?;
+        assert_eq!(
+            plugin.detail("ask hi", &again)[0].text,
+            "hi",
+            "with the prefix's argument"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_detail_answer_can_give_its_row_actions_and_data() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let folder = tempfile::tempdir()?;
+        let (mut plugin, rx) = replying(
+            folder.path(),
+            r#","action":{"invoke":"more","title":"Continue"},"actions":[{"copy":"x"}],"data":{"chat":7}"#,
+        )?;
+        let asked = plugin.query("ask hi");
+        let reply = reply_to(&mut plugin, &rx, &asked[0], asked[0].action.clone())?;
+        let continuing = Action::Invoke {
+            id: "more".into(),
+            title: "Continue".into(),
+        };
+        assert_eq!(reply.action, continuing);
+        assert_eq!(plugin.actions("ask hi", &reply), [Action::Copy("x".into())]);
+        let continued = reply_to(&mut plugin, &rx, &reply, continuing)?;
+        assert_eq!(
+            plugin.detail("ask hi", &continued)[0].text,
+            "7",
+            "the answer's data goes with it"
+        );
         Ok(())
     }
 
