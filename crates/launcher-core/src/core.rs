@@ -5,7 +5,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub mod fuzzy;
 pub mod markdown;
@@ -213,6 +213,22 @@ pub enum Action {
     Invoke,
     /// The item only says something, such as that work is under way; the shell draws it muted.
     Nothing,
+    /// `action`, run only on a second ↵ within `CONFIRM_WINDOW`, for one a stray ↵ mustn't run,
+    /// such as a restart. The first turns the picked row into `prompt`.
+    Confirm {
+        prompt: String,
+        action: Box<Action>,
+    },
+}
+
+impl Action {
+    /// What runs once confirmed: the action itself when it needs no confirming.
+    pub fn confirmed(&self) -> &Action {
+        match self {
+            Self::Confirm { action, .. } => action.confirmed(),
+            action => action,
+        }
+    }
 }
 
 /// A duration in its largest whole unit, as in "3 h" or "12 min".
@@ -642,13 +658,15 @@ impl Plugins {
 
     /// The menu of `item`, which `plugin` returned for `query`: the item's own action, then what
     /// any text, file or web address offers, then the plugin's own actions, without repeats. Empty for
-    /// an item with nothing to run.
+    /// an item with nothing to run. What the text, file or address offers needs no confirming,
+    /// even when the item's own action does: copying a path or showing it in Finder is harmless.
     pub fn actions(&mut self, plugin: PluginId, query: &str, item: &Item) -> Vec<Action> {
-        let shared = match &item.action {
+        let shared = match item.action.confirmed() {
             Action::Nothing => return Vec::new(),
             Action::Copy(text) => vec![Action::Paste(text.clone())],
             Action::Paste(text) => vec![Action::Copy(text.clone())],
-            Action::Fill(_) | Action::Invoke => Vec::new(),
+            // `confirmed` leaves no confirmation.
+            Action::Fill(_) | Action::Invoke | Action::Confirm { .. } => Vec::new(),
             Action::Open(path) | Action::Reveal(path) => vec![
                 Action::Reveal(path.clone()),
                 Action::Copy(path.to_string_lossy().into_owned()),
@@ -766,37 +784,98 @@ pub struct Selection {
     shown: Vec<u64>,
     /// The item the user moved to; the top one while `None`.
     moved_to: Option<usize>,
+    /// An `Action::Confirm` waiting for its second ↵.
+    armed: Option<Armed>,
+}
+
+/// How long an `Action::Confirm` waits for its second ↵.
+pub const CONFIRM_WINDOW: Duration = Duration::from_secs(3);
+
+struct Armed {
+    /// The `shown` hash of the item it's on.
+    shown: u64,
+    plugin: PluginId,
+    /// The item, with the action to confirm as its own: the row's, or one from its menu.
+    item: Item,
+    until: Instant,
+}
+
+/// The `Selection::shown` hash of `item`, from `plugin`.
+fn shown_hash(plugin: PluginId, item: &Item) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    (plugin.0, &item.title, &item.subtitle).hash(&mut hasher);
+    hasher.finish()
 }
 
 impl Selection {
     /// Takes `groups`, shown for `query`, and returns the index of the picked item among their
-    /// items, counted across groups.
+    /// items, counted across groups. A new query, or the picked item going, ends a confirmation.
     pub fn show(&mut self, query: &str, groups: &[Group]) -> usize {
+        let same_query = query == self.query;
         let kept = self
             .moved_to
-            .filter(|_| query == self.query)
+            .filter(|_| same_query)
             .and_then(|index| self.shown.get(index).copied());
         // Refilled rather than rebuilt, as this runs on every keystroke.
         self.shown.clear();
         self.shown.extend(groups.iter().flat_map(|group| {
-            group.items.iter().map(|item| {
-                let mut hasher = DefaultHasher::new();
-                (group.plugin.0, &item.title, &item.subtitle).hash(&mut hasher);
-                hasher.finish()
-            })
+            group
+                .items
+                .iter()
+                .map(|item| shown_hash(group.plugin, item))
         }));
         self.moved_to = kept.and_then(|kept| self.shown.iter().position(|&item| item == kept));
         query.clone_into(&mut self.query);
+        let picked = self.shown.get(self.picked()).copied();
+        if !same_query || self.armed.as_ref().map(|armed| armed.shown) != picked {
+            self.armed = None;
+        }
         self.picked()
     }
 
     /// The user picked the `index`th item, by pointing at it or opening its detail. An index
-    /// past the items shown leaves the selection where it is.
+    /// past the items shown leaves the selection where it is; moving ends a confirmation.
     pub fn pick(&mut self, index: usize) -> usize {
         if index < self.shown.len() {
+            if index != self.picked() {
+                self.armed = None;
+            }
             self.moved_to = Some(index);
         }
         self.picked()
+    }
+
+    /// ↵ on `item` from `plugin`, whose action is an `Action::Confirm`: the row's own, or one
+    /// chosen from its menu. True when it's the second ↵ on that action within
+    /// `CONFIRM_WINDOW`, so the action runs; otherwise it waits for the next.
+    pub fn confirm(&mut self, plugin: PluginId, item: &Item, now: Instant) -> bool {
+        let shown = shown_hash(plugin, item);
+        let again = self.armed.take().is_some_and(|armed| {
+            armed.shown == shown && armed.item.action == item.action && now < armed.until
+        });
+        if !again {
+            self.armed = Some(Armed {
+                shown,
+                plugin,
+                item: item.clone(),
+                until: now + CONFIRM_WINDOW,
+            });
+        }
+        again
+    }
+
+    /// The item whose action waits for its second ↵, with that action as its own, if it's the
+    /// picked one, and how long it waits yet.
+    pub fn confirming(&self, now: Instant) -> Option<(PluginId, &Item, Duration)> {
+        let armed = self.armed.as_ref()?;
+        let picked = self.shown.get(self.picked()).copied();
+        (picked == Some(armed.shown) && now < armed.until)
+            .then(|| (armed.plugin, &armed.item, armed.until - now))
+    }
+
+    /// The panel closed, which ends a confirmation.
+    pub fn hidden(&mut self) {
+        self.armed = None;
     }
 
     /// ↓: the next item, wrapping from the last to the first.
@@ -1370,6 +1449,150 @@ mod tests {
             (selection.up(), selection.down()),
             (0, 0),
             "nothing to move through"
+        );
+    }
+
+    /// `group`'s `index`th item with `action`, as the shell hands it back on ↵ or from ⌘K.
+    fn chosen(group: &Group, index: usize, action: Action) -> (PluginId, Item) {
+        let Some(item) = group.items.get(index) else {
+            panic!("no item {index}");
+        };
+        (
+            group.plugin,
+            Item {
+                action,
+                ..item.clone()
+            },
+        )
+    }
+
+    fn restart() -> Action {
+        Action::Confirm {
+            prompt: "Restart now?".into(),
+            action: Box::new(Action::Invoke),
+        }
+    }
+
+    #[test]
+    fn a_second_return_on_the_same_action_within_the_window_confirms_it() {
+        let mut selection = Selection::default();
+        let system = groups(&[("System", &["Restart", "Shut Down"])]);
+        selection.show("re", &system);
+        let (plugin, restarting) = chosen(&system[0], 0, restart());
+        let start = Instant::now();
+        assert!(!selection.confirm(plugin, &restarting, start), "arms it");
+        assert_eq!(
+            selection.confirming(start + Duration::from_secs(1)),
+            Some((plugin, &restarting, Duration::from_secs(2))),
+            "the picked row asks, for what's left of the window"
+        );
+        assert!(selection.confirm(plugin, &restarting, start + Duration::from_secs(2)));
+        assert_eq!(
+            selection.confirming(start + Duration::from_secs(2)),
+            None,
+            "and is done asking"
+        );
+    }
+
+    #[test]
+    fn a_return_after_the_window_asks_again() {
+        let mut selection = Selection::default();
+        let system = groups(&[("System", &["Restart"])]);
+        selection.show("re", &system);
+        let (plugin, restarting) = chosen(&system[0], 0, restart());
+        let start = Instant::now();
+        selection.confirm(plugin, &restarting, start);
+        let late = start + CONFIRM_WINDOW;
+        assert_eq!(selection.confirming(late), None);
+        assert!(!selection.confirm(plugin, &restarting, late));
+        assert!(selection.confirm(plugin, &restarting, late + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn typing_moving_or_hiding_cancels_a_confirmation() {
+        let system = groups(&[("System", &["Restart", "Shut Down"])]);
+        let (plugin, restarting) = chosen(&system[0], 0, restart());
+        let now = Instant::now();
+        let cancelled_by = |cancel: &dyn Fn(&mut Selection)| {
+            let mut selection = Selection::default();
+            selection.show("re", &system);
+            selection.confirm(plugin, &restarting, now);
+            cancel(&mut selection);
+            selection.show("re", &system);
+            selection.confirming(now).is_none() && !selection.confirm(plugin, &restarting, now)
+        };
+        assert!(cancelled_by(&|selection| {
+            selection.show("res", &system);
+        }));
+        assert!(cancelled_by(&|selection| {
+            selection.down();
+            selection.up();
+        }));
+        assert!(cancelled_by(&|selection| {
+            selection.pick(1);
+        }));
+        assert!(cancelled_by(&Selection::hidden));
+        assert!(
+            !cancelled_by(&|selection| {
+                selection.pick(0);
+            }),
+            "pointing at the row it's on isn't a move"
+        );
+    }
+
+    #[test]
+    fn a_confirmation_follows_its_item_across_refreshes_until_it_goes() {
+        let mut selection = Selection::default();
+        let system = groups(&[("System", &["Restart", "Shut Down"])]);
+        selection.show("re", &system);
+        let (plugin, shutting_down) = chosen(&system[0], 1, restart());
+        selection.pick(1);
+        let now = Instant::now();
+        selection.confirm(plugin, &shutting_down, now);
+        let more = groups(&[("System", &["Lock", "Restart", "Shut Down"])]);
+        assert_eq!(selection.show("re", &more), 2);
+        assert!(selection.confirming(now).is_some(), "still on Shut Down");
+        let gone = groups(&[("System", &["Restart"])]);
+        selection.show("re", &gone);
+        selection.show("re", &more);
+        assert_eq!(selection.confirming(now), None, "and over once it went");
+    }
+
+    /// As when ↵ armed the row's own action and ⌘K then chose another that needs confirming.
+    #[test]
+    fn another_action_on_the_same_item_asks_for_itself() {
+        let mut selection = Selection::default();
+        let apps = groups(&[("Apps", &["Safari"])]);
+        selection.show("sa", &apps);
+        let force_quit = Action::Confirm {
+            prompt: "Force quit Safari?".into(),
+            action: Box::new(Action::Invoke),
+        };
+        let (plugin, quitting) = chosen(&apps[0], 0, restart());
+        let (_, force_quitting) = chosen(&apps[0], 0, force_quit);
+        let now = Instant::now();
+        selection.confirm(plugin, &quitting, now);
+        assert!(!selection.confirm(plugin, &force_quitting, now));
+        assert_eq!(
+            selection.confirming(now).map(|(_, item, _)| item),
+            Some(&force_quitting)
+        );
+        assert!(selection.confirm(plugin, &force_quitting, now));
+    }
+
+    #[test]
+    fn a_confirmed_items_menu_offers_its_text_without_confirming() {
+        let copy = Action::Confirm {
+            prompt: "Copy the key?".into(),
+            action: Box::new(Action::Copy("secret".into())),
+        };
+        assert_eq!(
+            menu(copy.clone(), &[]),
+            [
+                copy,
+                Action::Paste("secret".into()),
+                Action::Copy("query".into())
+            ]
         );
     }
 

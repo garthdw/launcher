@@ -538,6 +538,10 @@ impl Plugin for ExternalPlugin {
                 } else {
                     continue;
                 };
+                let action = match &command.confirm {
+                    Some(confirm) => confirm.ask(&command.title, action),
+                    None => action,
+                };
                 let item = Item {
                     title: command.title.clone(),
                     subtitle: command.subtitle.clone().unwrap_or_default(),
@@ -1021,6 +1025,25 @@ mod tests {
     }
 
     #[test]
+    fn a_static_command_can_ask_before_it_runs() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (mut plugin, _rx) = make_plugin(
+            folder.path(),
+            "name = \"system\"\nexec = \"run.sh\"\n[[command]]\nid = \"empty\"\ntitle = \"Empty Trash\"\ninvoke = \"empty\"\nconfirm = \"Empty the Trash for good?\"\n[[command]]\nid = \"restart\"\ntitle = \"Restart\"\ninvoke = \"restart\"\nconfirm = true\n",
+            "run.sh",
+            "#!/bin/sh\nexit 99\n",
+        )?;
+        let mut action = |query| plugin.query(query).first().map(|item| item.action.clone());
+        let asking = |prompt: &str| Action::Confirm {
+            prompt: prompt.into(),
+            action: Box::new(Action::Invoke),
+        };
+        assert_eq!(action("empty"), Some(asking("Empty the Trash for good?")));
+        assert_eq!(action("restart"), Some(asking("Restart")));
+        Ok(())
+    }
+
+    #[test]
     fn oneshot_dynamic_prefix_and_invoke_round_trip() -> Result<(), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;
         let script = r#"#!/bin/sh
@@ -1162,11 +1185,12 @@ done
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
         let (found, problems) = discover(&examples);
         assert!(problems.is_empty(), "{problems:?}");
-        assert!(
-            found
-                .iter()
-                .any(|plugin| plugin.manifest.name == "snippets")
-        );
+        let mut names: Vec<&str> = found
+            .iter()
+            .map(|plugin| plugin.manifest.name.as_str())
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, ["clipboard", "snippets"]);
     }
 
     #[test]
