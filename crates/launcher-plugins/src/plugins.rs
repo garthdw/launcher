@@ -8,7 +8,7 @@ use launcher_calc::Calc;
 use launcher_config::{Config, DefaultCurrency};
 use launcher_core::{
     Action, Fallback, Group, Item, Plugin, PluginId, Plugins, ResultsChanged, Selection,
-    cache_directory, config_directory, log, log_panics_without_their_messages,
+    cache_directory, config_directory, log, log_panics_without_their_messages, throttle,
 };
 use launcher_cron::Cron;
 use launcher_devtools::DevTools;
@@ -16,6 +16,10 @@ use launcher_ext::{ExternalPlugin, SharedEnv};
 use launcher_jwt::Jwt;
 use launcher_kagi::Kagi;
 use launcher_system_settings::SystemSettings;
+
+/// The least time between the shell's redraws for plugins' background work, so streamed answers
+/// show smoothly without costing a frame each.
+const REDRAW_INTERVAL: Duration = Duration::from_millis(50);
 
 /// The secrets plugins read, which the `secret` command sets.
 const SECRETS: [&str; 1] = [launcher_kagi::SECRET];
@@ -161,6 +165,7 @@ impl Launcher {
     /// `~/.config/launcher/plugins/`. The files are read again only on `reload`.
     pub fn start(results_changed: ResultsChanged) -> Self {
         log_panics_without_their_messages();
+        let results_changed = throttle(results_changed, REDRAW_INTERVAL);
         let (config, config_problem) = match launcher_config::load() {
             Ok(config) => (config, None),
             Err(problem) => (Config::default(), Some(problem)),
