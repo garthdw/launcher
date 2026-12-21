@@ -702,12 +702,14 @@ pub fn written() -> Written {
 
 /// Sets `key` in the table at `table` (empty for the top level) of the config file to `value`,
 /// or comments it out when that's `default`; see `edit`. Without a file, starts from what
-/// `config init` writes.
+/// `config init` writes. Refused when it would break a file that works, as a hotkey another
+/// setting has would; see `checked_edit`.
 pub fn set(
     table: &[&str],
     key: &str,
     value: &SettingValue,
     default: &SettingValue,
+    declared: &BTreeMap<String, Vec<Setting>>,
 ) -> Result<(), String> {
     let path = path()?;
     let text = match fs::read_to_string(&path) {
@@ -715,9 +717,25 @@ pub fn set(
         Err(error) if error.kind() == io::ErrorKind::NotFound => DEFAULT_FILE.to_owned(),
         Err(error) => return Err(format!("can't read {}: {error}", path.display())),
     };
-    let edited = edit(&text, table, key, value, default)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
+    let edited = checked_edit(&text, table, key, value, default, declared)?;
     write_whole(&path, &edited).map_err(|error| format!("can't write {}: {error}", path.display()))
+}
+
+/// `text` edited as `set` describes, unless the edit breaks the file, since a mistake rejects the
+/// whole file. A file already broken can take any edit, so the settings window can mend it.
+fn checked_edit(
+    text: &str,
+    table: &[&str],
+    key: &str,
+    value: &SettingValue,
+    default: &SettingValue,
+    declared: &BTreeMap<String, Vec<Setting>>,
+) -> Result<String, String> {
+    let edited = edit(text, table, key, value, default).map_err(|error| error.to_string())?;
+    if parse(text, declared).is_ok() {
+        parse(&edited, declared)?;
+    }
+    Ok(edited)
 }
 
 /// Writes `text` to `path` through a file beside it, so the launcher, reading it meanwhile, sees
@@ -1056,6 +1074,34 @@ mod tests {
             "hotkey and window.left_half both use `ctrl+alt+left`"
         );
         assert!(config("[window]\nleft_half = \"ctrl+alt+c\"\ncentre = \"none\"\n").is_ok());
+    }
+
+    #[test]
+    fn an_edit_that_breaks_the_file_is_refused() {
+        let hotkey = |text: &str| SettingValue::String(text.into());
+        let default = hotkey("ctrl+alt+right");
+        let edit = |text: &str| {
+            checked_edit(
+                text,
+                &["window"],
+                "right_half",
+                &hotkey("ctrl+alt+left"),
+                &default,
+                &declared(),
+            )
+        };
+        assert_eq!(
+            edit(""),
+            Err("window.left_half and window.right_half both use `ctrl+alt+left`".into())
+        );
+        assert!(
+            edit("[window]\nleft_half = \"none\"\n").is_ok(),
+            "freed first, the hotkey can move"
+        );
+        assert!(
+            edit("[window]\nleft_half = \"ctrl+alt+c\"\n").is_ok(),
+            "a file that was already broken can still be edited, to mend it"
+        );
     }
 
     #[test]

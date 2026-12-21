@@ -2,9 +2,11 @@
 //! from these descriptions, and the settings window builds its form from them, with the values
 //! the file gives.
 
+use std::collections::BTreeMap;
+
 use launcher_core::{Setting, SettingKind, SettingValue};
 
-use crate::{PLACES, load};
+use crate::{PLACES, declared, load};
 
 /// A table of the config file and the settings it takes.
 #[derive(Clone, Debug, PartialEq)]
@@ -99,6 +101,8 @@ pub struct SettingsForm {
     pub sections: Vec<FormSection>,
     /// Why the config file or an external plugin can't be used, as the launcher says it.
     pub problem: Option<String>,
+    /// The external plugins' settings, which `set` checks the edited file against.
+    declared: BTreeMap<String, Vec<Setting>>,
 }
 
 impl SettingsForm {
@@ -109,6 +113,7 @@ impl SettingsForm {
         if let Err(problem) = loaded {
             problems.insert(0, problem);
         }
+        let declared = declared(&discovered);
         let mut sections = settings_sections();
         let external = discovered.into_iter().map(|plugin| {
             let mut manifest = plugin.manifest;
@@ -129,11 +134,14 @@ impl SettingsForm {
             let plugin = section.group != SettingsGroup::Launcher;
             (section.group, plugin.then(|| section.title.to_lowercase()))
         });
-        Self::with_values(
-            sections,
-            &launcher_config::written(),
-            (!problems.is_empty()).then(|| problems.join("\n")),
-        )
+        Self {
+            declared,
+            ..Self::with_values(
+                sections,
+                &launcher_config::written(),
+                (!problems.is_empty()).then(|| problems.join("\n")),
+            )
+        }
     }
 
     /// `sections` with the values `written` gives them, when they can take them.
@@ -166,7 +174,11 @@ impl SettingsForm {
                 }
             })
             .collect();
-        Self { sections, problem }
+        Self {
+            sections,
+            problem,
+            declared: BTreeMap::new(),
+        }
     }
 
     /// Sets `key` in `table` to the value typed as `text`, as the form describes it, in the
@@ -182,7 +194,13 @@ impl SettingsForm {
             .ok_or_else(|| format!("no setting `{key}` in [{}]", table.join(".")))?;
         let value = field.setting.parse(text)?;
         let table: Vec<&str> = table.iter().map(String::as_str).collect();
-        launcher_config::set(&table, key, &value, &field.setting.default())
+        launcher_config::set(
+            &table,
+            key,
+            &value,
+            &field.setting.default(),
+            &self.declared,
+        )
     }
 }
 

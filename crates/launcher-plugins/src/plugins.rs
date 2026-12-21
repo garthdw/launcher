@@ -454,7 +454,13 @@ fn load() -> (Vec<Discovered>, Vec<String>, Result<Config, String>) {
         Some(directory) => launcher_ext::discover(&directory.join("plugins")),
         None => (Vec::new(), Vec::new()),
     };
-    let declared: BTreeMap<String, Vec<Setting>> = discovered
+    let loaded = launcher_config::load(&declared(&discovered));
+    (discovered, problems, loaded)
+}
+
+/// The settings each external plugin's manifest declares, by plugin name.
+pub(crate) fn declared(discovered: &[Discovered]) -> BTreeMap<String, Vec<Setting>> {
+    discovered
         .iter()
         .map(|plugin| {
             (
@@ -462,9 +468,7 @@ fn load() -> (Vec<Discovered>, Vec<String>, Result<Config, String>) {
                 plugin.manifest.settings.clone(),
             )
         })
-        .collect();
-    let loaded = launcher_config::load(&declared);
-    (discovered, problems, loaded)
+        .collect()
 }
 
 /// Starts the `discovered` plugins the settings turn on, in the places after the built-in ones.
