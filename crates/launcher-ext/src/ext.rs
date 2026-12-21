@@ -5,7 +5,7 @@ pub mod manifest;
 pub mod process;
 pub mod protocol;
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -204,8 +204,9 @@ struct WorkerState {
     wanted: Option<QueryJob>,
     /// Counts changes to `wanted`, so the worker can tell typing hasn't paused.
     typed: u64,
-    /// The request the worker sent, cancelled once it's no longer the one wanted.
-    in_flight: Option<(QueryKey, Cancel)>,
+    /// Cancels the request the worker sent, which is always for `wanted`: changing `wanted`
+    /// cancels it.
+    in_flight: Option<Cancel>,
     /// The latest answer, kept so asking again for its query doesn't send it again.
     answered: Option<(QueryKey, Answer)>,
     /// A worker thread is running; it exits once nothing is wanted.
@@ -220,7 +221,16 @@ struct WorkerState {
 impl WorkerState {
     /// Stops the request in flight, whose answer is then dropped.
     fn cancel_request(&mut self) {
-        if let Some((_, cancel)) = self.in_flight.take() {
+        if let Some(cancel) = self.in_flight.take() {
+            cancel.cancel();
+        }
+    }
+}
+
+impl InvokeStatus {
+    /// Stops the invoke in flight, if any, and forgets a failed one.
+    fn cancel(&mut self) {
+        if let Self::Busy { cancel, .. } = std::mem::take(self) {
             cancel.cancel();
         }
     }
@@ -296,15 +306,8 @@ impl ExternalPlugin {
             .filter(|(key, _)| Some(key) == job.as_ref().map(|job| &job.key))
             .map(|(_, answer)| answer.clone());
         let wanted = job.filter(|_| answer.is_none());
-        let wanted_key = wanted.as_ref().map(|job| &job.key);
-        if state
-            .in_flight
-            .as_ref()
-            .is_some_and(|(key, _)| Some(key) != wanted_key)
-        {
+        if state.wanted.as_ref().map(|job| &job.key) != wanted.as_ref().map(|job| &job.key) {
             state.cancel_request();
-        }
-        if state.wanted.as_ref().map(|job| &job.key) != wanted_key {
             state.wanted = wanted;
             state.typed += 1;
             self.shared.wake.notify_one();
@@ -352,34 +355,18 @@ impl ExternalPlugin {
         }
     }
 
+    /// Stops the query and invoke in flight, whose answers would go unseen.
     fn cancel_in_flight(&mut self) {
-        let mut state = lock(&self.shared.state);
-        state.wanted = None;
-        state.typed += 1;
-        state.cancel_request();
-        if let InvokeStatus::Busy { cancel, .. } =
-            std::mem::replace(&mut state.invoke_status, InvokeStatus::Idle)
-        {
-            cancel.cancel();
-        }
-        self.shared.wake.notify_one();
+        self.want_query(None);
+        lock(&self.shared.state).invoke_status.cancel();
     }
 }
 
 impl Drop for ExternalPlugin {
     fn drop(&mut self) {
-        {
-            let mut state = lock(&self.shared.state);
-            state.stopped = true;
-            state.wanted = None;
-            state.cancel_request();
-            if let InvokeStatus::Busy { cancel, .. } =
-                std::mem::replace(&mut state.invoke_status, InvokeStatus::Idle)
-            {
-                cancel.cancel();
-            }
-            self.shared.wake.notify_one();
-        }
+        lock(&self.shared.state).stopped = true;
+        self.cancel_in_flight();
+        self.shared.wake.notify_one();
         self.runner.shutdown();
     }
 }
@@ -393,23 +380,11 @@ impl Plugin for ExternalPlugin {
         self.last_rows.clear();
         if query != self.last_query {
             let mut state = lock(&self.shared.state);
-            match &state.invoke_status {
-                InvokeStatus::Busy {
-                    query: busy_query, ..
-                } if busy_query != query => {
-                    if let InvokeStatus::Busy { cancel, .. } =
-                        std::mem::replace(&mut state.invoke_status, InvokeStatus::Idle)
-                    {
-                        cancel.cancel();
-                    }
-                }
-                InvokeStatus::Failed {
-                    query: failed_query,
-                    ..
-                } if failed_query != query => {
-                    state.invoke_status = InvokeStatus::Idle;
-                }
-                _ => {}
+            if let InvokeStatus::Busy { query: shown, .. }
+            | InvokeStatus::Failed { query: shown, .. } = &state.invoke_status
+                && shown != query
+            {
+                state.invoke_status.cancel();
             }
             query.clone_into(&mut self.last_query);
         }
@@ -702,39 +677,21 @@ impl Plugin for ExternalPlugin {
         let Some(path_env) = self.env.path().cloned() else {
             return;
         };
-        let Some(executable) = find_executable(&self.manifest.exec, &self.directory, &path_env)
-        else {
-            let mut state = lock(&self.shared.state);
-            state.invoke_status = InvokeStatus::Failed {
-                query: query.to_owned(),
-                message: format!("Executable `{}` not found", self.manifest.exec),
-            };
-            drop(state);
-            (self.shared.changed)();
-            return;
-        };
 
         let cancel = Cancel::new();
         {
             let mut state = lock(&self.shared.state);
-            if let InvokeStatus::Busy {
-                cancel: previous, ..
-            } = std::mem::replace(
-                &mut state.invoke_status,
-                InvokeStatus::Busy {
-                    query: query.to_owned(),
-                    message: target.busy.clone(),
-                    cancel: cancel.clone(),
-                },
-            ) {
-                previous.cancel();
-            }
+            state.invoke_status.cancel();
+            state.invoke_status = InvokeStatus::Busy {
+                query: query.to_owned(),
+                message: target.busy.clone(),
+                cancel: cancel.clone(),
+            };
         }
 
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let request = Request::invoke(id, target.contribution, target.arg, target.data);
-        let mode = self.manifest.mode;
-        let may_paste = self.manifest.may_paste();
+        let manifest = self.manifest.clone();
         let directory = self.directory.clone();
         let shared = self.shared.clone();
         let runner = self.runner.clone();
@@ -744,24 +701,9 @@ impl Plugin for ExternalPlugin {
         let spawned = thread::Builder::new()
             .name(format!("ext invoke {}", self.manifest.name))
             .spawn(move || {
-                let outcome = match mode {
-                    Mode::Oneshot => call_oneshot(
-                        &executable,
-                        &directory,
-                        &path_env,
-                        &request,
-                        timeout,
-                        &cancel,
-                    ),
-                    Mode::Persistent => runner.call(
-                        &executable,
-                        &directory,
-                        &path_env,
-                        &request,
-                        timeout,
-                        &cancel,
-                    ),
-                };
+                let outcome = send(
+                    &manifest, &directory, &path_env, &runner, &request, timeout, &cancel,
+                );
                 if cancel.is_cancelled() {
                     return;
                 }
@@ -786,7 +728,7 @@ impl Plugin for ExternalPlugin {
                         state.invoke_status = InvokeStatus::Idle;
                         state.pending_action = Some(match action {
                             WireAction::Invoke(_) => Action::Nothing,
-                            other => other.into_core(may_paste),
+                            other => other.into_core(manifest.may_paste()),
                         });
                     }
                     Ok(_) => {
@@ -880,67 +822,56 @@ fn query_worker(
 ) {
     let pause = manifest.pause();
     while let Some((job, cancel)) = next_query_job(shared, pause) {
-        let answer = ask(&job, &cancel, manifest, directory, env, next_id, runner);
+        // Not sent until the login `PATH` resolves.
+        let answer = env.path().map(|path_env| {
+            let id = next_id.fetch_add(1, Ordering::Relaxed);
+            let request = Request::query(id, &job.key.contribution, &job.key.query);
+            match send(
+                manifest,
+                directory,
+                path_env,
+                runner,
+                &request,
+                job.timeout,
+                &cancel,
+            ) {
+                Ok(Response {
+                    error: Some(message),
+                    ..
+                }) => Answer::Failed(message),
+                Ok(Response {
+                    items: Some(items), ..
+                }) => Answer::Rows(
+                    items
+                        .into_iter()
+                        .map(|item| item.into_row(&job.default_icon, manifest.may_paste()))
+                        .collect(),
+                ),
+                Ok(_) => Answer::Rows(Vec::new()),
+                Err(message) => Answer::Failed(message),
+            }
+        });
         finish_query(shared, job.key, answer);
     }
 }
 
-/// Sends `job` to the plugin and reads its answer; `None` when cancelled or not sent.
-fn ask(
-    job: &QueryJob,
-    cancel: &Cancel,
+/// Sends `request` to the plugin's executable, found in `directory` or on `path_env`, in the
+/// manifest's mode.
+fn send(
     manifest: &Manifest,
     directory: &Path,
-    env: &SharedEnv,
-    next_id: &AtomicU64,
+    path_env: &OsStr,
     runner: &PersistentRunner,
-) -> Option<Answer> {
-    let path_env = env.path()?;
-    let Some(executable) = find_executable(&manifest.exec, directory, path_env) else {
-        return Some(Answer::Failed(format!(
-            "Executable `{}` not found",
-            manifest.exec
-        )));
-    };
-    let id = next_id.fetch_add(1, Ordering::Relaxed);
-    let request = Request::query(id, &job.key.contribution, &job.key.query);
-    let outcome = match manifest.mode {
-        Mode::Oneshot => call_oneshot(
-            &executable,
-            directory,
-            path_env,
-            &request,
-            job.timeout,
-            cancel,
-        ),
-        Mode::Persistent => runner.call(
-            &executable,
-            directory,
-            path_env,
-            &request,
-            job.timeout,
-            cancel,
-        ),
-    };
-    if cancel.is_cancelled() {
-        return None;
+    request: &Request,
+    timeout: Duration,
+    cancel: &Cancel,
+) -> Result<Response, String> {
+    let executable = find_executable(&manifest.exec, directory, path_env)
+        .ok_or_else(|| format!("Executable `{}` not found", manifest.exec))?;
+    match manifest.mode {
+        Mode::Oneshot => call_oneshot(&executable, directory, path_env, request, timeout, cancel),
+        Mode::Persistent => runner.call(&executable, directory, path_env, request, timeout, cancel),
     }
-    Some(match outcome {
-        Ok(Response {
-            error: Some(message),
-            ..
-        }) => Answer::Failed(message),
-        Ok(Response {
-            items: Some(items), ..
-        }) => Answer::Rows(
-            items
-                .into_iter()
-                .map(|item| item.into_row(&job.default_icon, manifest.may_paste()))
-                .collect(),
-        ),
-        Ok(_) => Answer::Rows(Vec::new()),
-        Err(message) => Answer::Failed(message),
-    })
 }
 
 /// Waits for typing to pause with a query wanted, and marks it in flight; `None` once nothing
@@ -965,32 +896,24 @@ fn next_query_job(shared: &Shared, pause: Duration) -> Option<(QueryJob, Cancel)
             && let Some(job) = state.wanted.clone()
         {
             let cancel = Cancel::new();
-            state.in_flight = Some((job.key.clone(), cancel.clone()));
+            state.in_flight = Some(cancel.clone());
             return Some((job, cancel));
         }
     }
 }
 
-/// The request for `key` is over. With an answer, it's kept, and the query that wanted it is no
-/// longer loading. Without one, a query still wanted is sent again once typing pauses.
+/// The request for `key` is over. One cancelled meanwhile is dropped, and one not sent leaves
+/// its query wanted, to send once typing pauses again; an answer is kept, and its query is no
+/// longer loading.
 fn finish_query(shared: &Shared, key: QueryKey, answer: Option<Answer>) {
     let mut state = lock(&shared.state);
-    if state
-        .in_flight
-        .as_ref()
-        .is_some_and(|(sent, _)| *sent == key)
-    {
-        state.in_flight = None;
+    if state.in_flight.take().is_none() {
+        return;
     }
     let Some(answer) = answer else {
         return;
     };
-    if state.stopped {
-        return;
-    }
-    if state.wanted.as_ref().is_some_and(|job| job.key == key) {
-        state.wanted = None;
-    }
+    state.wanted = None;
     state.answered = Some((key, answer));
     drop(state);
     (shared.changed)();
