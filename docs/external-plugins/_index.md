@@ -11,11 +11,12 @@ External plugins add rows to the panel: static commands, prefix queries, search 
 
 Launcher looks for external plugins, and the programs listed in `requires`, when it starts. After you add or edit a plugin, or install a program it needs, press ⌘R in the panel to load it again.
 
-To turn an external plugin off, set its name to `false` under `[plugins]` in the [settings file](../configuration.md#plugins), then press ⌘R:
+Each plugin has a table by its name in the [settings file](../configuration.md#plugins), which turns it off with `enabled = false` and holds the settings its manifest declares. Press ⌘R after changing it:
 
 ```toml
-[plugins]
-gh-repos = false
+[plugins.gh-repos]
+enabled = false
+org = "acme"
 ```
 
 ## Trust

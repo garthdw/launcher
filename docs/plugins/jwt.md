@@ -21,4 +21,4 @@ You can paste a whole `Authorization: Bearer …` header: Launcher takes the tok
 
 Launcher doesn't check the signature, so anyone could have forged or altered a token that it reads. The detail says so above the header. The token doesn't leave your Mac.
 
-To turn token decoding off, set `jwt = false` under `[plugins]` in the [settings file](../configuration.md).
+To turn token decoding off, set `enabled = false` under `[plugins.jwt]` in the [settings file](../configuration.md#plugins).

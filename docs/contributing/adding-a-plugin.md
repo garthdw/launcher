@@ -71,17 +71,15 @@ A panic in a plugin turns that plugin off and shows a notice, without taking dow
    - Add an arm for it to `Place::name`, `Place::settings` and `PluginSettings::start`.
    - If it reads a secret from the keychain, add the secret's name to `SECRETS`, so `secret set NAME` can store it.
 
-4. In `crates/launcher-config`:
-   - Add a `bool` for the plugin to `EnabledPlugins` and its `Default`.
-   - Add `#NAME = true` under `[plugins]` in `src/default.toml`, after a line that says what the plugin does. A setting takes a bare `#` in front, and prose takes `# `.
-   - Add the setting, with its description and default, to `config.schema.json`.
-   - For settings of the plugin's own, add a struct like `Kagi`, with `#[serde(default, deny_unknown_fields)]` and a check for each value that can be wrong.
+4. In `crates/launcher-config`, add the plugin's table to `PluginTables`, its `Default` and the `plugin_tables` reader:
+   - A `Toggle` when `enabled` is all it has.
+   - For settings of its own, a struct like `Kagi`, with `enabled`, `#[serde(default, deny_unknown_fields)]` and a check for each value that can be wrong.
 
-   The tests keep the struct, `default.toml` and the schema in step, and fail until all three agree. Update the tests that list every plugin, such as the message for an unknown field.
+5. Describe the plugin's settings in `Plugin::settings`, as `Kagi` does, and add an arm for it to `Place::section` in `crates/launcher-plugins/src/plugins.rs`, with the table's name and what the plugin does. Then run `cargo test` twice: the first run writes the plugin's table into `src/default.toml` and `config.schema.json` and fails, and the second checks the struct's defaults against them.
 
-5. If the plugin's state doesn't depend on the machine, add it to `crates/launcher-plugins/tests/memory.rs`, with queries for it in the typing script.
+6. If the plugin's state doesn't depend on the machine, add it to `crates/launcher-plugins/tests/memory.rs`, with queries for it in the typing script.
 
-6. Document the plugin, following [Writing docs](writing-docs.md):
+7. Document the plugin, following [Writing docs](writing-docs.md):
    - A page in `docs/plugins/`, and a row in the [plugins overview](../plugins/_index.md).
    - A row in [Configuration](../configuration.md#plugins).
    - A line in the README, and in AGENTS.md's list of crates.

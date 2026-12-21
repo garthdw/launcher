@@ -11,7 +11,7 @@ weight: 20
 
 Launcher scans `~/.config/launcher/plugins/` (or `$LAUNCHER_CONFIG_DIR/plugins/` when you set `LAUNCHER_CONFIG_DIR`) at start and on ⌘R. Launcher loads each immediate subfolder holding a `plugin.toml` file as one plugin.
 
-- Setting a plugin's `name` to `false` under `[plugins]` in `config.toml` keeps it off.
+- `enabled = false` in the plugin's table in `config.toml`, `[plugins.<name>]`, keeps it off.
 - A plugin whose `requires` lists a command missing from your login shell's `PATH` stays hidden.
 - A broken manifest reports its error in the settings alert without blocking other plugins.
 
@@ -21,7 +21,7 @@ Run `Launcher plugin schema` to print the JSON schema for `plugin.toml`.
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `name` | | Unique plugin name, also used to toggle it under `[plugins]` in `config.toml`. |
+| `name` | | Unique plugin name, which also names its table in `config.toml`, `[plugins.<name>]`. |
 | `title` | `name` | Group header shown in the panel. |
 | `description` | None | What the plugin does. |
 | `exec` | | Executable name or path, found in the plugin folder first and then on your login shell's `PATH`. |
@@ -34,6 +34,7 @@ Run `Launcher plugin schema` to print the JSON schema for `plugin.toml`.
 | `prefix` | `[]` | Prefix rows in `[[prefix]]` tables. |
 | `provider` | `[]` | Search sources in `[[provider]]` tables. |
 | `fallback` | `[]` | Rows for queries nothing else answers, in `[[fallback]]` tables. |
+| `setting` | `[]` | Settings the user sets in `config.toml`, in `[[setting]]` tables. See [Settings](#settings). |
 
 ### Commands
 
@@ -100,6 +101,41 @@ fallbacks = ["web-search.duckduckgo"]
 
 The [web search example](https://github.com/garthdw/launcher/tree/main/examples/plugins/web-search) offers a DuckDuckGo search.
 
+### Settings
+
+A `[[setting]]` declares something the user can set in the plugin's table in `config.toml`, beside `enabled`:
+
+```toml
+[[setting]]
+key = "org"
+title = "Organisation"
+description = "Whose repositories `repo <name>` opens."
+type = "string"
+default = "rust-lang"
+```
+
+```toml
+# config.toml
+[plugins.repos]
+org = "acme"
+```
+
+| Setting | Description |
+|---------|-------------|
+| `key` | The setting's name in `config.toml` and in `context.settings`. No spaces or dots, and not `enabled`. |
+| `title` | A short name for the setting. |
+| `description` | Optional: what the setting does. |
+| `type` | `bool`, `string`, `integer` or `choice`. |
+| `default` | The value until the user sets one, of the setting's type. |
+| `choices` | A `choice`'s values, as strings. |
+| `min`, `max` | Optional bounds of an `integer`. |
+
+- Every request carries each setting in `context.settings`, at the value the user set or its default. See [Requests](#requests).
+- Launcher checks the plugin's table when it reads `config.toml`, at start and on ⌘R. A key the manifest doesn't declare is a mistake, as is a value of the wrong type, out of range or not among the choices. Like any other, it rejects the file with an alert naming the line.
+- A change takes effect on the next request after ⌘R, for `persistent` plugins too.
+
+The [repositories example](https://github.com/garthdw/launcher/tree/main/examples/plugins/repos) opens a repository in the organisation and on the site its settings name.
+
 ## Protocol
 
 Launcher and the plugin exchange one JSON object per line over stdin and stdout.
@@ -109,14 +145,16 @@ Launcher and the plugin exchange one JSON object per line over stdin and stdout.
 Launcher sends one request per line on stdin:
 
 ```json
-{"v":1,"id":1,"method":"query","contribution":"repos","query":"launcher","context":{"platform":"macos"}}
-{"v":1,"id":2,"method":"invoke","contribution":"run","arg":"now","data":{"key":"value"},"context":{"platform":"macos"}}
+{"v":1,"id":1,"method":"query","contribution":"repos","query":"launcher","context":{"platform":"macos","settings":{"org":"acme"}}}
+{"v":1,"id":2,"method":"invoke","contribution":"run","arg":"now","data":{"key":"value"},"context":{"platform":"macos","settings":{"org":"acme"}}}
 {"v":1,"id":2,"method":"cancel"}
 ```
 
 - `query`: asks a dynamic `[[prefix]]` or `[[provider]]` for items.
 - `invoke`: runs a `[[command]]`, a non-dynamic `[[prefix]]`, a `[[fallback]]`, or an item's `{"invoke": "..."}` action or ⌘K entry, with that entry's contribution. Includes `arg` for prefixes and fallbacks, and `data` when the item provided it.
 - `cancel`: sent to a `persistent` plugin when the user types again, hides the panel or the request times out.
+
+A `query` or `invoke` carries `context`: the `platform`, `macos` or `linux`, and `settings`, an object holding every [setting](#settings) the manifest declares, empty when it declares none.
 
 ### Answers
 

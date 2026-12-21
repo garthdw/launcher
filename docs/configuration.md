@@ -15,8 +15,8 @@ To change a setting, remove the `#` in front of it and edit its value. Leave the
 hotkey = "cmd+space"
 menu_bar = true
 
-[plugins]
-kagi = false
+[plugins.kagi]
+enabled = false
 
 [window]
 centre = "none"
@@ -55,27 +55,41 @@ No two settings can use the same hotkey.
 
 ## `[plugins]`
 
-Each plugin is on unless set to `false`.
+Each plugin has a table of its own under `[plugins]`, which holds `enabled` and the plugin's settings. Every plugin is on unless its table sets `enabled = false`:
 
-| Setting | Plugin |
-|---------|--------|
-| `calculator` | [Calculator](plugins/calculator/_index.md): arithmetic, units, currencies and dates |
-| `jwt` | [JSON Web Tokens](plugins/jwt.md) |
-| `cron` | [Cron schedules](plugins/cron.md) |
-| `devtools` | [Developer tools](plugins/devtools.md): base64, URL encoding, JSON, hashes, UUIDs and colours |
-| `apps` | [Apps](plugins/apps-and-settings.md#apps) |
-| `system_settings` | [System Settings](plugins/apps-and-settings.md#system-settings) panes and settings |
-| `kagi` | [Kagi web search](plugins/kagi.md) |
+```toml
+[plugins.jwt]
+enabled = false
 
-You can also disable an [external plugin](external-plugins/_index.md) here by setting its `name` to `false`.
+[plugins.calculator]
+currency = "EUR"
+```
 
-## `[calculator]`
+| Table | Plugin |
+|-------|--------|
+| `[plugins.calculator]` | [Calculator](plugins/calculator/_index.md): arithmetic, units, currencies and dates |
+| `[plugins.jwt]` | [JSON Web Tokens](plugins/jwt.md) |
+| `[plugins.cron]` | [Cron schedules](plugins/cron.md) |
+| `[plugins.devtools]` | [Developer tools](plugins/devtools.md): base64, URL encoding, JSON, hashes, UUIDs and colours |
+| `[plugins.apps]` | [Apps](plugins/apps-and-settings.md#apps) |
+| `[plugins.system_settings]` | [System Settings](plugins/apps-and-settings.md#system-settings) panes and settings |
+| `[plugins.kagi]` | [Kagi web search](plugins/kagi.md) |
+
+An [external plugin](external-plugins/_index.md) has a table by its `name` too, with `enabled` and the settings its `plugin.toml` declares. Launcher checks the table against them, so a setting the plugin doesn't declare, or a value it can't take, is a mistake like any other.
+
+Earlier versions turned a plugin off with `kagi = false` under `[plugins]`, and kept settings in `[calculator]` and `[kagi]`. Launcher now rejects those, and its alert names each one's new place.
+
+### Calculator
+
+In `[plugins.calculator]`:
 
 | Setting | Default | Does |
 |---------|---------|------|
 | `currency` | `"auto"` | Currency that bare foreign amounts (`$50`) and trailing conversions (`$50 + $20 in`) convert to. `"auto"` uses your Mac's region currency when the ECB publishes rates for it, `"none"` turns auto-conversion off, or use an ECB currency code such as `"EUR"`. |
 
-## `[kagi]`
+### Kagi
+
+In `[plugins.kagi]`:
 
 | Setting | Default | Does |
 |---------|---------|------|

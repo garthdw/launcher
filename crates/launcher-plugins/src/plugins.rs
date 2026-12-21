@@ -6,13 +6,15 @@ use std::time::{Duration, Instant};
 use launcher_apps::Apps;
 use launcher_calc::Calc;
 use launcher_config::{Config, DefaultCurrency};
+use std::collections::BTreeMap;
+
 use launcher_core::{
-    Action, Fallback, Group, Item, Plugin, PluginId, Plugins, ResultsChanged, Selection,
+    Action, Fallback, Group, Item, Plugin, PluginId, Plugins, ResultsChanged, Selection, Setting,
     cache_directory, config_directory, log, log_panics_without_their_messages, throttle,
 };
 use launcher_cron::Cron;
 use launcher_devtools::DevTools;
-use launcher_ext::{ExternalPlugin, SharedEnv};
+use launcher_ext::{Discovered, ExternalPlugin, SharedEnv};
 use launcher_jwt::Jwt;
 use launcher_kagi::Kagi;
 use launcher_system_settings::SystemSettings;
@@ -55,6 +57,21 @@ const PLACES: [Place; 7] = [
     Place::Kagi,
 ];
 
+/// A built-in plugin's table in the config file.
+pub struct PluginSection {
+    /// Its name under `[plugins]`.
+    pub key: &'static str,
+    /// What the plugin does.
+    pub description: &'static str,
+    /// The settings beside `enabled`.
+    pub settings: Vec<Setting>,
+}
+
+/// The tables of the built-in plugins in the config file, in the order their results show.
+pub fn plugin_sections() -> Vec<PluginSection> {
+    PLACES.into_iter().map(Place::section).collect()
+}
+
 /// Everything a plugin reads from the settings, and all `start` has to go on, so a plugin
 /// restarts whenever any of it changes.
 #[derive(PartialEq)]
@@ -93,21 +110,71 @@ impl Place {
 
     /// What the plugin in this place reads from `config`; `None` while it's off.
     fn settings(self, config: &Config) -> Option<PluginSettings> {
-        let enabled = &config.plugins;
+        let tables = &config.plugins;
         match self {
-            Self::Calculator => enabled
+            Self::Calculator => tables
                 .calculator
-                .then_some(PluginSettings::Calculator(config.calculator)),
-            Self::Jwt => enabled.jwt.then_some(PluginSettings::Jwt),
-            Self::Cron => enabled.cron.then_some(PluginSettings::Cron),
-            Self::DevTools => enabled.devtools.then_some(PluginSettings::DevTools),
-            Self::Apps => enabled.apps.then_some(PluginSettings::Apps),
-            Self::SystemSettings => enabled
+                .enabled
+                .then_some(PluginSettings::Calculator(tables.calculator)),
+            Self::Jwt => tables.jwt.enabled.then_some(PluginSettings::Jwt),
+            Self::Cron => tables.cron.enabled.then_some(PluginSettings::Cron),
+            Self::DevTools => tables.devtools.enabled.then_some(PluginSettings::DevTools),
+            Self::Apps => tables.apps.enabled.then_some(PluginSettings::Apps),
+            Self::SystemSettings => tables
                 .system_settings
+                .enabled
                 .then_some(PluginSettings::SystemSettings),
-            Self::Kagi => enabled
+            Self::Kagi => tables
                 .kagi
-                .then(|| PluginSettings::Kagi(config.kagi.clone())),
+                .enabled
+                .then(|| PluginSettings::Kagi(tables.kagi.clone())),
+        }
+    }
+
+    /// The plugin's table in the config file, `[plugins.<key>]`, with what the plugin does and
+    /// the settings it describes.
+    fn section(self) -> PluginSection {
+        let (key, description, settings) = match self {
+            Self::Calculator => (
+                "calculator",
+                "Arithmetic, units and currencies.",
+                Calc::settings(),
+            ),
+            Self::Jwt => ("jwt", "Decodes a pasted JSON Web Token.", Jwt::settings()),
+            Self::Cron => (
+                "cron",
+                "Says when a cron schedule runs, such as \"0 10 * * *\".",
+                Cron::settings(),
+            ),
+            Self::DevTools => (
+                "devtools",
+                "Developer tools: \"encode a b\" and \"decode YSBi\" in base64 and URL encoding; \
+                \"hash a b\", or \"md5\", \"sha1\" or \"sha256\" with text; \"uuid\" for new UUIDs; \
+                pasted base64 or URL encoding decodes, pasted JSON shows pretty-printed and \
+                minified, and a colour such as \"#ff8800\" shows in its other forms.",
+                DevTools::settings(),
+            ),
+            Self::Apps => ("apps", "Finds and opens apps.", Apps::settings()),
+            Self::SystemSettings => (
+                "system_settings",
+                "Finds the panes of System Settings and the settings in them.",
+                SystemSettings::settings(),
+            ),
+            Self::Kagi => (
+                "kagi",
+                "Searches the web with Kagi, only for queries that start with its prefix and a \
+                space, such as \"k rust\", offering to search kagi.com in the browser. With an \
+                API token it also shows Kagi's results once typing pauses, at Kagi's price per \
+                search. Store the token with `Launcher secret set kagi`, which reads it from \
+                stdin, and remove it with `Launcher secret remove kagi`; it's kept in the \
+                keychain.",
+                Kagi::settings(),
+            ),
+        };
+        PluginSection {
+            key,
+            description,
+            settings,
         }
     }
 }
@@ -166,7 +233,8 @@ impl Launcher {
     pub fn start(results_changed: ResultsChanged) -> Self {
         log_panics_without_their_messages();
         let results_changed = throttle(results_changed, REDRAW_INTERVAL);
-        let (config, config_problem) = match launcher_config::load() {
+        let (discovered, discovery_problems, loaded) = load();
+        let (config, config_problem) = match loaded {
             Ok(config) => (config, None),
             Err(problem) => (Config::default(), Some(problem)),
         };
@@ -174,8 +242,13 @@ impl Launcher {
         for (index, place) in PLACES.into_iter().enumerate() {
             place.start(&mut plugins, index, &config, &results_changed);
         }
-        let (fallbacks, external_problems) =
-            start_external_plugins(&mut plugins, &config, &results_changed);
+        let (fallbacks, external_problems) = start_external_plugins(
+            &mut plugins,
+            discovered,
+            discovery_problems,
+            &config,
+            &results_changed,
+        );
         let problem = combine_problems(config_problem.as_deref(), &external_problems);
         Self {
             plugins,
@@ -284,16 +357,26 @@ impl Launcher {
     /// Reads the config file and external plugin manifests again, restarting crashed built-ins
     /// and all external plugins; returns whether the settings or their problems changed.
     pub fn reload(&mut self) -> bool {
-        let config_changed = self.apply(launcher_config::load());
-        let external_changed = self.reload_external();
+        let (discovered, discovery_problems, loaded) = load();
+        let config_changed = self.apply(loaded);
+        let external_changed = self.restart_external(discovered, discovery_problems);
         config_changed || external_changed
     }
 
-    fn reload_external(&mut self) -> bool {
+    fn restart_external(
+        &mut self,
+        discovered: Vec<Discovered>,
+        discovery_problems: Vec<String>,
+    ) -> bool {
         self.plugins.truncate(PLACES.len());
         let previous_problems = std::mem::take(&mut self.external_problems);
-        (self.fallbacks, self.external_problems) =
-            start_external_plugins(&mut self.plugins, &self.config, &self.results_changed);
+        (self.fallbacks, self.external_problems) = start_external_plugins(
+            &mut self.plugins,
+            discovered,
+            discovery_problems,
+            &self.config,
+            &self.results_changed,
+        );
         self.problem = combine_problems(self.config_problem.as_deref(), &self.external_problems);
         (self.results_changed)();
         !self.external_problems.is_empty() || !previous_problems.is_empty()
@@ -328,23 +411,42 @@ impl Launcher {
     }
 }
 
-/// Starts the external plugins the settings turn on, in the places after the built-in ones.
-/// Returns the fallbacks the settings list, and the problems with the plugins or that list.
-fn start_external_plugins(
-    plugins: &mut Plugins,
-    config: &Config,
-    results_changed: &ResultsChanged,
-) -> (Vec<Fallback>, Vec<String>) {
+/// The external plugins in `~/.config/launcher/plugins/`, the problems with those that can't be
+/// used, and the config file, checked against the settings the plugins declare.
+fn load() -> (Vec<Discovered>, Vec<String>, Result<Config, String>) {
     let (discovered, problems) = match config_directory() {
         Some(directory) => launcher_ext::discover(&directory.join("plugins")),
         None => (Vec::new(), Vec::new()),
     };
+    let declared: BTreeMap<String, Vec<Setting>> = discovered
+        .iter()
+        .map(|plugin| {
+            (
+                plugin.manifest.name.clone(),
+                plugin.manifest.settings.clone(),
+            )
+        })
+        .collect();
+    let loaded = launcher_config::load(&declared);
+    (discovered, problems, loaded)
+}
+
+/// Starts the `discovered` plugins the settings turn on, in the places after the built-in ones.
+/// Returns the fallbacks the settings list, and the problems with the plugins, from `problems`
+/// on, or that list.
+fn start_external_plugins(
+    plugins: &mut Plugins,
+    discovered: Vec<Discovered>,
+    problems: Vec<String>,
+    config: &Config,
+    results_changed: &ResultsChanged,
+) -> (Vec<Fallback>, Vec<String>) {
     for configured in config.plugins.external.keys() {
         if !discovered
             .iter()
             .any(|plugin| plugin.manifest.name == *configured)
         {
-            log!("unknown plugin `{configured}` in [plugins]");
+            log!("no plugin `{configured}` for [plugins.{configured}]");
         }
     }
     // Each fallback by the name the settings give it; `None` while its plugin is off.
@@ -364,8 +466,14 @@ fn start_external_plugins(
                 .clone();
             let changed = results_changed.clone();
             let title = entry.manifest.display_name().to_owned();
+            let set = config
+                .plugins
+                .external
+                .get(&name)
+                .map(|external| external.settings.clone())
+                .unwrap_or_default();
             plugins.push_start(&title, move || {
-                Box::new(ExternalPlugin::new(entry, env, changed))
+                Box::new(ExternalPlugin::new(entry, &set, env, changed))
             })
         });
         offered.extend(fallback_ids.into_iter().map(|id| {
@@ -412,7 +520,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    use launcher_config::EnabledPlugins;
+    use launcher_config::{PluginTables, Toggle};
     use launcher_core::Item;
 
     use super::*;
@@ -526,9 +634,9 @@ mod tests {
             Arc::new(|| {}),
         );
         let jwt_off = Config {
-            plugins: EnabledPlugins {
-                jwt: false,
-                ..EnabledPlugins::default()
+            plugins: PluginTables {
+                jwt: Toggle { enabled: false },
+                ..PluginTables::default()
             },
             ..Config::default()
         };
@@ -553,7 +661,7 @@ mod tests {
             Arc::new(|| {}),
         );
         let mut kagi_prefix = Config::default();
-        kagi_prefix.kagi.prefix = "kagi".into();
+        kagi_prefix.plugins.kagi.prefix = "kagi".into();
         assert!(launcher.apply(Ok(kagi_prefix)));
         assert_eq!(
             answering(&mut launcher, "anything"),

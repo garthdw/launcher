@@ -32,10 +32,10 @@ Launcher reads the token from the keychain for each search and keeps no copy. It
 
 ## Change the prefix or the pause
 
-Set them under `[kagi]` in the [settings file](../configuration.md#kagi):
+Set them under `[plugins.kagi]` in the [settings file](../configuration.md#kagi):
 
 ```toml
-[kagi]
+[plugins.kagi]
 prefix = "kg"
 pause_ms = 600
 ```

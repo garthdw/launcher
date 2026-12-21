@@ -9,7 +9,7 @@
     "name": {
       "type": "string",
       "minLength": 1,
-      "description": "Unique plugin identifier, also used to toggle the plugin under [plugins] in config.toml."
+      "description": "Unique plugin identifier, which also names its table, [plugins.<name>], in config.toml."
     },
     "title": {
       "type": "string",
@@ -241,6 +241,77 @@
             "maximum": 120000
           }
         }
+      }
+    },
+    "setting": {
+      "type": "array",
+      "default": [],
+      "description": "Settings the user sets under [plugins.<name>] in config.toml, sent in each request as context.settings at their value or default.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "title", "type", "default"],
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[^\\s.]+$",
+            "not": { "const": "enabled" },
+            "description": "The setting's name in config.toml and in context.settings. enabled is every plugin's toggle, so no setting can use it."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A short name for the setting."
+          },
+          "description": {
+            "type": "string",
+            "description": "What the setting does."
+          },
+          "type": {
+            "type": "string",
+            "enum": ["bool", "string", "integer", "choice"],
+            "description": "What the setting takes: true or false, text, a whole number, or one of choices."
+          },
+          "default": {
+            "type": ["boolean", "string", "integer"],
+            "description": "The value until the user sets one, of the setting's type."
+          },
+          "choices": {
+            "type": "array",
+            "items": { "type": "string" },
+            "minItems": 1,
+            "uniqueItems": true,
+            "description": "A choice's values."
+          },
+          "min": {
+            "type": "integer",
+            "description": "An integer's least value."
+          },
+          "max": {
+            "type": "integer",
+            "description": "An integer's greatest value."
+          }
+        },
+        "allOf": [
+          {
+            "if": { "properties": { "type": { "const": "bool" } } },
+            "then": { "properties": { "default": { "type": "boolean" } } }
+          },
+          {
+            "if": { "properties": { "type": { "const": "string" } } },
+            "then": { "properties": { "default": { "type": "string" } } }
+          },
+          {
+            "if": { "properties": { "type": { "const": "integer" } } },
+            "then": { "properties": { "default": { "type": "integer" } } },
+            "else": { "not": { "anyOf": [{ "required": ["min"] }, { "required": ["max"] }] } }
+          },
+          {
+            "if": { "properties": { "type": { "const": "choice" } } },
+            "then": { "required": ["choices"], "properties": { "default": { "type": "string" } } },
+            "else": { "not": { "required": ["choices"] } }
+          }
+        ]
       }
     }
   },

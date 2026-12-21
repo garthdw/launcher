@@ -85,7 +85,7 @@ Currencies convert at the day's reference rates from the European Central Bank:
 
 - Write a currency by its code, in capitals or in lowercase (`USD`, `usd`), or by its symbol before or after the amount (`$5`, `5 €`).
 - `€`, `$`, `£` and `¥` are the euro, the American dollar, the pound and the yen, and `₹`, `₩`, `₺` and `₪` the rupee, won, lira and shekel.
-- A bare foreign amount (`$50`, `50 usd`) converts into your Mac's region currency automatically, as does a trailing `in`, `to`, `as` or `->` (`$50 + $20 in`). Arithmetic stays in the currency you typed unless you convert it. Set `currency` under `[calculator]` in the [settings file](../../configuration.md#calculator) to pick another currency or `"none"` to turn this off.
+- A bare foreign amount (`$50`, `50 usd`) converts into your Mac's region currency automatically, as does a trailing `in`, `to`, `as` or `->` (`$50 + $20 in`). Arithmetic stays in the currency you typed unless you convert it. Set `currency` under `[plugins.calculator]` in the [settings file](../../configuration.md#calculator) to pick another currency or `"none"` to turn this off.
 - Answers round to the currency's smallest unit: two decimals for most, none for the yen, won and króna.
 - The row says how old the rates are, such as `ECB rates from 18 h ago`. The ECB fixes its rates each weekday at 14:10 in Frankfurt, so on a Monday morning they're 2 days old. → shows when the ECB fixed them, in your time zone.
 
@@ -146,4 +146,4 @@ Numbers are 64-bit floating point, which holds integers exactly up to 2⁵³ and
 - Quantities of different kinds don't add up: `3 m + 2 s` gives no answer.
 - Text that isn't a calculation, such as `x + 1` or `let x = 3`, gives no answer. There are no variables.
 
-To turn the calculator off, set `calculator = false` under `[plugins]` in the [settings file](../../configuration.md).
+To turn the calculator off, set `enabled = false` under `[plugins.calculator]` in the [settings file](../../configuration.md#plugins).

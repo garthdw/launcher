@@ -749,6 +749,7 @@ version = "0.1.0"
 dependencies = [
  "launcher-calc",
  "launcher-core",
+ "launcher-kagi",
  "launcher-window",
  "serde",
  "serde_json",
@@ -848,6 +849,7 @@ dependencies = [
  "launcher-kagi",
  "launcher-secret",
  "launcher-system-settings",
+ "serde_json",
 ]
 
 [[package]]
