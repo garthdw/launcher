@@ -17,8 +17,25 @@ enum Metrics {
     static let inset: CGFloat = 6
     /// Concentric with the panel: its radius less the inset.
     static let selectionRadius = panelRadius - inset
-    /// A row's icon, square.
-    static let icon: CGFloat = 28
+}
+
+/// The sizes of a result's row, each centred in its height.
+struct RowMetrics {
+    let height: CGFloat
+    /// Square.
+    let icon: CGFloat
+    let titleSize: CGFloat
+    let titleHeight: CGFloat
+    let subtitleSize: CGFloat
+    let subtitleHeight: CGFloat
+
+    static let comfortable = RowMetrics(
+        height: 44, icon: 28, titleSize: 17, titleHeight: 22, subtitleSize: 13, subtitleHeight: 18
+    )
+
+    func centred(_ height: CGFloat) -> CGFloat {
+        (self.height - height) / 2
+    }
 }
 
 /// Borderless panels refuse key status by default, and the query field needs it.
@@ -585,6 +602,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     /// The picked item's action waiting for a second ↵, which its row shows.
     var confirming: Confirming?
     var summoned: CFAbsoluteTime?
+    var rowMetrics = RowMetrics.comfortable
     /// A plugin's results changed while the panel was hidden or showed a detail.
     var resultsStale = false
     /// The registered hotkeys by their Carbon hotkey IDs: the ref to unregister each, and what it
@@ -943,7 +961,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         }
         rows = []
         list.subviews.forEach { $0.removeFromSuperview() }
-        let rowHeight: CGFloat = 44
+        let rowHeight = rowMetrics.height
         let headerHeight: CGFloat = 28
         // Eight rows under their header, and room for the next group's header to show there's more.
         let maxHeight = Metrics.inset * 2 + headerHeight * 2 + 8 * (rowHeight + 2)
@@ -992,8 +1010,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             picked = Int(launcher.pick(index: UInt32(index)))
             redrawEndedConfirmation()
         }
-        row.icon.image = (asking == nil ? item.icon : .warning).image(side: Metrics.icon)
-        row.icon.frame = NSRect(x: 10, y: 8, width: Metrics.icon, height: Metrics.icon)
+        let metrics = rowMetrics
+        row.icon.image = (asking == nil ? item.icon : .warning).image(side: metrics.icon)
+        row.icon.frame = NSRect(x: 10, y: metrics.centred(metrics.icon), width: metrics.icon, height: metrics.icon)
+        row.title.font = .systemFont(ofSize: metrics.titleSize, weight: .semibold)
+        row.subtitle.font = .systemFont(ofSize: metrics.subtitleSize)
         let titleX = row.icon.frame.maxX + 8
         row.title.stringValue = asking ?? item.title
         // The shell names its own keys, so plugins' subtitles say only what an item is.
@@ -1018,8 +1039,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             titleX: titleX, end: row.frame.width - 12,
             title: row.title.fittingSize.width, subtitle: row.subtitle.fittingSize.width
         )
-        row.subtitle.frame = NSRect(x: layout.subtitleX, y: 13, width: layout.subtitleWidth, height: 18)
-        row.title.frame = NSRect(x: titleX, y: 11, width: layout.titleWidth, height: 22)
+        row.subtitle.frame = NSRect(
+            x: layout.subtitleX, y: metrics.centred(metrics.subtitleHeight),
+            width: layout.subtitleWidth, height: metrics.subtitleHeight
+        )
+        row.title.frame = NSRect(
+            x: titleX, y: metrics.centred(metrics.titleHeight), width: layout.titleWidth, height: metrics.titleHeight
+        )
         return row
     }
 
