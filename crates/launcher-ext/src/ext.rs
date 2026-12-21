@@ -291,6 +291,8 @@ struct Invoked {
     rows: Vec<ShownRow>,
     /// Cancels it while it runs.
     running: Option<Cancel>,
+    /// Whether the plugin answered with rows yet, which a later failure keeps.
+    answered: bool,
     detail: InvokedDetail,
 }
 
@@ -309,7 +311,21 @@ impl Invoked {
             query,
             rows: vec![failed_row(message)],
             running: None,
+            answered: false,
             detail: InvokedDetail::None,
+        }
+    }
+
+    /// Says why it failed: below its rows, or at the end of the detail it answered with, which
+    /// shows in place of the rows. With no answer yet, in place of the busy row.
+    fn fail(&mut self, message: &str) {
+        if !self.answered {
+            self.rows = vec![failed_row(message)];
+            return;
+        }
+        match (self.detail, self.rows.first_mut()) {
+            (InvokedDetail::None, _) | (_, None) => self.rows.push(failed_row(message)),
+            (_, Some(row)) => row.detail.push(Section::mono("Stopped", message)),
         }
     }
 }
@@ -325,6 +341,7 @@ enum InvokeAnswer {
         rows: Vec<ShownRow>,
         detail: bool,
     },
+    Failed(String),
     Run(Action),
 }
 
@@ -336,10 +353,7 @@ impl InvokeAnswer {
             Response {
                 error: Some(message),
                 ..
-            } => Self::Rows {
-                rows: vec![failed_row(&message)],
-                detail: false,
-            },
+            } => Self::Failed(message),
             Response {
                 detail: Some(sections),
                 ..
@@ -789,6 +803,7 @@ impl Plugin for ExternalPlugin {
                     100,
                 ))],
                 running: Some(cancel.clone()),
+                answered: false,
                 detail: InvokedDetail::None,
             });
         }
@@ -799,7 +814,6 @@ impl Plugin for ExternalPlugin {
         let directory = self.directory.clone();
         let shared = self.shared.clone();
         let runner = self.runner.clone();
-        let query_owned = query.to_owned();
         let timeout = target.timeout;
 
         let spawned = thread::Builder::new()
@@ -816,18 +830,8 @@ impl Plugin for ExternalPlugin {
                     &cancel,
                     &mut |response| answer_invoke(&shared, &cancel, answer(response), false),
                 );
-                match outcome {
-                    Ok(response) => answer_invoke(&shared, &cancel, answer(response), true),
-                    Err(message) => {
-                        let mut state = lock(&shared.state);
-                        if state.stopped || cancel.is_cancelled() {
-                            return;
-                        }
-                        state.invoked = Some(Invoked::failed(query_owned, &message));
-                        drop(state);
-                        (shared.changed)();
-                    }
-                }
+                let last = outcome.map_or_else(InvokeAnswer::Failed, answer);
+                answer_invoke(&shared, &cancel, last, true);
             });
         if let Err(error) = spawned {
             log!(
@@ -909,11 +913,21 @@ fn answer_invoke(shared: &Shared, cancel: &Cancel, answer: InvokeAnswer, last: b
                 return;
             };
             invoked.rows = rows;
+            invoked.answered = true;
             if last {
                 invoked.running = None;
             }
             if detail && invoked.detail == InvokedDetail::None {
                 invoked.detail = InvokedDetail::ToOpen;
+            }
+        }
+        InvokeAnswer::Failed(message) => {
+            let Some(invoked) = state.invoked.as_mut() else {
+                return;
+            };
+            invoked.fail(&message);
+            if last {
+                invoked.running = None;
             }
         }
         InvokeAnswer::Run(_) if !last => return,
@@ -1064,6 +1078,26 @@ fn finish_query(shared: &Shared, key: QueryKey, answer: Option<Answer>) {
         return;
     };
     state.wanted = None;
+    // A stream that fails keeps what it showed, with why below.
+    let answer = match (answer, state.answered.take()) {
+        (
+            Answer::Failed(message),
+            Some(Answered {
+                key: streamed,
+                answer: Answer::Rows(mut rows),
+                complete: false,
+            }),
+        ) if streamed == key => {
+            rows.push(Row {
+                item: Item::notice(&message, "", Icon::Warning, 40),
+                detail: Vec::new(),
+                actions: Vec::new(),
+                data: None,
+            });
+            Answer::Rows(rows)
+        }
+        (answer, _) => answer,
+    };
     state.answered = Some(Answered {
         key,
         answer,
@@ -1539,6 +1573,83 @@ done
                 Some(text)
             );
         }
+        assert!(!plugin.loading());
+        Ok(())
+    }
+
+    /// The titles `plugin` shows for `query`.
+    fn titles(plugin: &mut ExternalPlugin, query: &str) -> Vec<String> {
+        plugin
+            .query(query)
+            .into_iter()
+            .map(|item| item.title)
+            .collect()
+    }
+
+    #[test]
+    fn a_failing_stream_keeps_what_it_showed() -> Result<(), Box<dyn std::error::Error>> {
+        let failing = r#"'"items":[{"title":"Hel"}]' '"error":"Lost the connection"'"#;
+        let folder = tempfile::tempdir()?;
+        let (mut plugin, rx) = make_plugin(
+            folder.path(),
+            "name = \"chat\"\nexec = \"chat.sh\"\npause_ms = 50\n[[provider]]\nid = \"ask\"\n",
+            "chat.sh",
+            &format!("#!/bin/sh\n{STREAM}read -r line\nstream \"$line\" {failing}\n"),
+        )?;
+        plugin.query("hi");
+        rx.recv_timeout(Duration::from_secs(2))?;
+        rx.recv_timeout(Duration::from_secs(2))?;
+        assert_eq!(titles(&mut plugin, "hi"), ["Hel", "Lost the connection"]);
+        assert!(!plugin.loading());
+
+        let (mut plugin, rx) = asking(folder.path(), failing)?;
+        let asked = plugin.query("ask hi");
+        plugin.invoke("ask hi", &asked[0]);
+        rx.recv_timeout(Duration::from_secs(2))?;
+        rx.recv_timeout(Duration::from_secs(2))?;
+        assert_eq!(
+            titles(&mut plugin, "ask hi"),
+            ["Hel", "Lost the connection"]
+        );
+        assert!(!plugin.loading());
+        Ok(())
+    }
+
+    #[test]
+    fn a_detail_that_stops_streaming_says_why_at_its_end() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let folder = tempfile::tempdir()?;
+        let (mut plugin, rx) = make_plugin(
+            folder.path(),
+            "name = \"chat\"\nexec = \"chat.sh\"\n[[prefix]]\nid = \"ask\"\nprefix = \"ask \"\ntitle = \"Ask {arg}\"\n",
+            "chat.sh",
+            r#"#!/bin/sh
+read -r line
+id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+printf '{"id":%s,"partial":true,"detail":[{"title":"Reply","text":"Hel"}]}\n' "$id"
+sleep 0.2
+echo "Lost the connection" >&2
+exit 1
+"#,
+        )?;
+        let asked = plugin.query("ask hi");
+        plugin.invoke("ask hi", &asked[0]);
+        rx.recv_timeout(Duration::from_secs(2))?;
+        rx.recv_timeout(Duration::from_secs(2))?;
+        let shown = plugin.query("ask hi");
+        assert_eq!(shown.len(), 1, "still the reply's row");
+        let detail: Vec<(String, String)> = plugin
+            .detail("ask hi", &shown[0])
+            .into_iter()
+            .map(|section| (section.title, section.text))
+            .collect();
+        assert_eq!(
+            detail,
+            [
+                ("Reply".into(), "Hel".into()),
+                ("Stopped".into(), "Lost the connection".into())
+            ]
+        );
         assert!(!plugin.loading());
         Ok(())
     }

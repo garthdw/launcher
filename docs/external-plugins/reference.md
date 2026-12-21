@@ -151,6 +151,7 @@ A slow answer, such as a reply from a language model, can show as it arrives. Ad
 - A `detail` opens with the first answer; if the user goes back, later answers don't open it again.
 - An open detail shows each answer's sections for its item, and stays at the end of the text if the user scrolled there. Keep an item's `title` and `subtitle` the same throughout, as they say which item it is.
 - An `action` runs only as the last answer.
+- An `error`, or the plugin exiting or timing out, ends the stream but keeps its last answer: the message shows below its rows, or as a last `Stopped` section of its detail.
 - `timeout_ms` bounds the wait for each answer, so a reply that keeps arriving never times out.
 - Launcher redraws at most every 50 ms, so a plugin can write as often as it likes.
 - Typing again, closing the panel or a timeout stops the stream: Launcher sends a `persistent` plugin `cancel` and kills a `oneshot` one.
