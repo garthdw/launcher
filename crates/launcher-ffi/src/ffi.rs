@@ -37,6 +37,19 @@ pub struct Results {
     pub picked: u32,
     /// True while any plugin has background work in flight for this query.
     pub loading: bool,
+    /// The picked item's action waiting for its second ↵, which the item's row shows in its place.
+    pub confirming: Option<Confirming>,
+}
+
+/// An action that runs on a second ↵, and what to ask meanwhile.
+#[derive(uniffi::Record)]
+pub struct Confirming {
+    /// Shown in place of the picked item's title.
+    pub prompt: String,
+    /// Run on the second ↵, through `Launcher::confirm`.
+    pub entry: MenuAction,
+    /// Until it stops waiting, when the row should show its item again.
+    pub remaining_ms: u32,
 }
 
 #[derive(uniffi::Record)]
@@ -45,6 +58,8 @@ pub struct Item {
     pub subtitle: String,
     pub icon: Icon,
     pub action: Action,
+    /// Whether `action` runs only once `Launcher::confirm` says so.
+    pub confirms: bool,
     /// Whether `Launcher::detail` has sections for it.
     pub has_detail: bool,
     /// Handed back to `Launcher::detail` to show its detail, and to `Launcher::ran` once its
@@ -182,6 +197,8 @@ impl From<&launcher_core::Action> for Action {
             launcher_core::Action::Fill(text) => Self::Fill { text: text.clone() },
             launcher_core::Action::Invoke => Self::Invoke,
             launcher_core::Action::Nothing => Self::Nothing,
+            // The shell sees what runs; `confirms` says it asks first.
+            launcher_core::Action::Confirm { action, .. } => action.as_ref().into(),
         }
     }
 }
@@ -190,8 +207,33 @@ impl From<&launcher_core::Action> for Action {
 #[derive(uniffi::Record)]
 pub struct MenuAction {
     pub action: Action,
+    /// Whether `action` runs only once `Launcher::confirm` says so.
+    pub confirms: bool,
     /// Handed to `Launcher::ran` once `action` has run.
     pub choice: Arc<Choice>,
+}
+
+impl MenuAction {
+    /// `action` on `item`, which `plugin` returned for `query`.
+    fn new(
+        plugin: PluginId,
+        query: Arc<str>,
+        item: &launcher_core::Item,
+        action: launcher_core::Action,
+    ) -> Self {
+        Self {
+            action: (&action).into(),
+            confirms: matches!(action, launcher_core::Action::Confirm { .. }),
+            choice: Arc::new(Choice {
+                plugin,
+                query,
+                item: launcher_core::Item {
+                    action,
+                    ..item.clone()
+                },
+            }),
+        }
+    }
 }
 
 /// Which plugin an item came from, for which query, and the item as the plugin made it: paths
@@ -212,6 +254,7 @@ impl Item {
             subtitle: item.subtitle.clone(),
             icon: item.icon.clone().into(),
             action: (&item.action).into(),
+            confirms: matches!(item.action, launcher_core::Action::Confirm { .. }),
             has_detail: item.has_detail,
             choice: Arc::new(Choice {
                 plugin,
@@ -503,6 +546,16 @@ impl Launcher {
         let (groups, picked) = launcher.query(&query);
         let loading = launcher.plugins().loading();
         let query: Arc<str> = query.into();
+        let confirming = launcher.confirming().and_then(|(plugin, item, remaining)| {
+            let launcher_core::Action::Confirm { prompt, .. } = &item.action else {
+                return None;
+            };
+            Some(Confirming {
+                prompt: prompt.clone(),
+                entry: MenuAction::new(plugin, query.clone(), item, item.action.clone()),
+                remaining_ms: u32::try_from(remaining.as_millis()).unwrap_or(u32::MAX),
+            })
+        });
         Results {
             groups: groups
                 .into_iter()
@@ -510,6 +563,7 @@ impl Launcher {
                 .collect(),
             picked: to_u32(picked),
             loading,
+            confirming,
         }
     }
 
@@ -535,7 +589,7 @@ impl Launcher {
     /// the query it showed.
     pub fn hidden(&self) {
         if let Some(mut launcher) = self.lock() {
-            launcher.plugins().hidden();
+            launcher.hidden();
         }
     }
 
@@ -560,18 +614,18 @@ impl Launcher {
             .plugins()
             .actions(choice.plugin, &choice.query, &choice.item)
             .into_iter()
-            .map(|action| MenuAction {
-                action: (&action).into(),
-                choice: Arc::new(Choice {
-                    plugin: choice.plugin,
-                    query: choice.query.clone(),
-                    item: launcher_core::Item {
-                        action,
-                        ..choice.item.clone()
-                    },
-                }),
+            .map(|action| {
+                MenuAction::new(choice.plugin, choice.query.clone(), &choice.item, action)
             })
             .collect()
+    }
+
+    /// ↵ on an item, or an entry of its menu, whose action `confirms`: true when it's the
+    /// second ↵ on it within a few seconds, so the shell runs it now. Otherwise the shell shows
+    /// the results again, where `Results::confirming` asks for the next.
+    pub fn confirm(&self, choice: Arc<Choice>) -> bool {
+        self.lock()
+            .is_some_and(|mut launcher| launcher.confirm(choice.plugin, &choice.item))
     }
 
     /// The user chose an `Action::Invoke` item; starts it asynchronously.
@@ -685,6 +739,67 @@ mod tests {
         fn query(&mut self, _query: &str) -> Vec<launcher_core::Item> {
             panic!("a bug in query");
         }
+    }
+
+    /// Offers to restart, asking first, and to copy the uptime, which doesn't.
+    struct System;
+
+    impl Plugin for System {
+        fn name(&self) -> &str {
+            "System"
+        }
+
+        fn query(&mut self, _query: &str) -> Vec<launcher_core::Item> {
+            vec![launcher_core::Item {
+                action: launcher_core::Action::Confirm {
+                    prompt: "Restart now?".into(),
+                    action: Box::new(launcher_core::Action::Invoke),
+                },
+                ..launcher_core::Item::notice("Restart", "", launcher_core::Icon::Plugin, 90)
+            }]
+        }
+
+        fn actions(
+            &mut self,
+            _query: &str,
+            _item: &launcher_core::Item,
+        ) -> Vec<launcher_core::Action> {
+            vec![launcher_core::Action::Copy("3 days".into())]
+        }
+    }
+
+    #[test]
+    fn an_action_that_confirms_runs_on_the_second_return() {
+        let launcher = launcher(Plugins::new(vec![Box::new(System)]));
+        let results = launcher.query("re".into());
+        let Some(restart) = results.groups.first().and_then(|group| group.items.first()) else {
+            panic!("expected the restart item");
+        };
+        assert!(restart.confirms);
+        assert!(
+            matches!(restart.action, Action::Invoke),
+            "what runs, once confirmed"
+        );
+        let menu = launcher.actions(restart.choice.clone());
+        assert_eq!(
+            menu.iter().map(|entry| entry.confirms).collect::<Vec<_>>(),
+            [true, false]
+        );
+        assert!(
+            !launcher.confirm(restart.choice.clone()),
+            "the first ↵ asks"
+        );
+        let confirming = launcher.query("re".into()).confirming;
+        let Some(confirming) = confirming else {
+            panic!("expected the picked row to ask");
+        };
+        assert_eq!(confirming.prompt, "Restart now?");
+        assert!(confirming.remaining_ms <= 3_000);
+        assert!(
+            launcher.confirm(confirming.entry.choice),
+            "the second runs it"
+        );
+        assert!(launcher.query("re".into()).confirming.is_none());
     }
 
     #[test]

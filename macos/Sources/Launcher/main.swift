@@ -563,6 +563,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     var picked = 0 {
         didSet { highlightPicked() }
     }
+    /// The picked item's action waiting for a second ↵, which its row shows.
+    var confirming: Confirming?
     var summoned: CFAbsoluteTime?
     /// A plugin's results changed while the panel was hidden or showed a detail.
     var resultsStale = false
@@ -802,6 +804,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         closeDetail()
         panel.orderOut(nil)
         launcher.hidden()
+        // Hiding ended it, so the row must show its item when the panel comes back.
+        if confirming != nil { resultsStale = true }
     }
 
     func windowDidBecomeKey(_: Notification) {
@@ -876,6 +880,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         loadingBar.isLoading = shown.loading && detail == nil
         let groups = shown.groups
         items = groups.flatMap(\.items)
+        confirming = shown.confirming
+        if let confirming {
+            // Shows the item again once the confirmation stops waiting.
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(confirming.remainingMs) / 1000) { [weak self] in
+                guard let self, self.confirming != nil, panel.isVisible, detail == nil else { return }
+                refresh()
+            }
+        }
         rows = []
         list.subviews.forEach { $0.removeFromSuperview() }
         let rowHeight: CGFloat = 44
@@ -894,7 +906,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             var top = y - Metrics.inset
             y += headerHeight
             for item in group.items {
-                let row = row(for: item, at: rows.count, frame: NSRect(
+                let asking = rows.count == Int(shown.picked) ? confirming?.prompt : nil
+                let row = row(for: item, at: rows.count, asking: asking, frame: NSRect(
                     x: Metrics.inset, y: y, width: Metrics.width - Metrics.inset * 2, height: rowHeight
                 ))
                 row.reach = NSRect(x: 0, y: top, width: Metrics.width, height: y + rowHeight + Metrics.inset - top)
@@ -911,15 +924,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         show(Int(shown.picked))
     }
 
-    /// `item`'s row, the `index`th in `items`.
-    func row(for item: Item, at index: Int, frame: NSRect) -> Row {
+    /// `item`'s row, the `index`th in `items`, or while an action of it waits for a second ↵,
+    /// the confirmation `asking`.
+    func row(for item: Item, at index: Int, asking: String?, frame: NSRect) -> Row {
         let row = Row(frame: frame)
         row.clicked = { [unowned self] in choose(index) }
-        row.hovered = { [unowned self] in if picked != index { picked = Int(launcher.pick(index: UInt32(index))) } }
-        row.icon.image = item.icon.image(side: Metrics.icon)
+        row.hovered = { [unowned self] in
+            guard picked != index else { return }
+            picked = Int(launcher.pick(index: UInt32(index)))
+            redrawEndedConfirmation()
+        }
+        row.icon.image = (asking == nil ? item.icon : .warning).image(side: Metrics.icon)
         row.icon.frame = NSRect(x: 10, y: 8, width: Metrics.icon, height: Metrics.icon)
         let titleX = row.icon.frame.maxX + 8
-        row.title.stringValue = item.title
+        row.title.stringValue = asking ?? item.title
         // The shell names its own keys, so plugins' subtitles say only what an item is.
         var keys = ""
         switch item.action {
@@ -931,7 +949,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         case .invoke: keys = "↵ runs"
         case .nothing: row.titleColor = .secondaryLabelColor
         }
-        row.subtitle.stringValue = ([item.subtitle, keys] + (item.hasDetail ? ["→ details"] : []))
+        let subtitle = asking == nil ? [item.subtitle, keys] + (item.hasDetail ? ["→ details"] : []) : ["↵ again to confirm"]
+        row.subtitle.stringValue = subtitle
             .filter { !$0.isEmpty }
             .joined(separator: " · ")
         // A long subtitle loses its start, such as an app's folder, rather than the keys.
@@ -975,9 +994,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         if rows.indices.contains(index) { list.scrollToVisible(rows[index].reach) }
     }
 
+    /// The core ends a confirmation when the selection moves, so its row shows its item again.
+    func redrawEndedConfirmation() {
+        if confirming != nil { refresh() }
+    }
+
     func showDetail(of index: Int) {
         // Going back after a refresh returns to the item the detail showed.
         picked = Int(launcher.pick(index: UInt32(index)))
+        redrawEndedConfirmation()
         // Built only now, as most items are never opened.
         let pane = DetailPane(item: items[index], sections: launcher.detail(choice: items[index].choice))
         pane.text.back = { [unowned self] in
@@ -1006,10 +1031,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             clearAndHide()
             return
         }
-        activate(items[index].action, choice: items[index].choice)
+        // The row shows the confirmation in place of its item, so ↵ runs what it asks about.
+        if index == picked, let confirming {
+            activate(confirming.entry.action, confirms: true, choice: confirming.entry.choice)
+        } else {
+            activate(items[index].action, confirms: items[index].confirms, choice: items[index].choice)
+        }
     }
 
-    func activate(_ action: Action, choice: Choice) {
+    /// Runs `action`, or when it `confirms` and this is the first ↵ on it, shows the row asking
+    /// for a second.
+    func activate(_ action: Action, confirms: Bool, choice: Choice) {
+        if confirms, !launcher.confirm(choice: choice) {
+            closeDetail()
+            refresh()
+            return
+        }
         switch action {
         case .nothing:
             return
@@ -1051,7 +1088,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         menu.autoenablesItems = false
         for entry in entries {
             let menuItem = menu.addItem(
-                withTitle: entry.action.menuTitle, action: #selector(runMenuAction), keyEquivalent: ""
+                // An ellipsis, as macOS marks a command that asks before it acts.
+                withTitle: entry.action.menuTitle + (entry.confirms ? "…" : ""),
+                action: #selector(runMenuAction), keyEquivalent: ""
             )
             menuItem.target = self
             menuItem.representedObject = entry
@@ -1069,7 +1108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
 
     @objc func runMenuAction(_ sender: NSMenuItem) {
         guard let entry = sender.representedObject as? MenuAction else { return }
-        activate(entry.action, choice: entry.choice)
+        activate(entry.action, confirms: entry.confirms, choice: entry.choice)
     }
 
     func run(_ action: Action, choice: Choice?) {
@@ -1111,8 +1150,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         switch selector {
         case #selector(NSResponder.moveDown(_:)) where !items.isEmpty:
             show(Int(launcher.down()))
+            redrawEndedConfirmation()
         case #selector(NSResponder.moveUp(_:)) where !items.isEmpty:
             show(Int(launcher.up()))
+            redrawEndedConfirmation()
         // Only from the end of the query, so → still moves the caret elsewhere.
         case #selector(NSResponder.moveRight(_:))
             where textView.selectedRange() == NSRange(location: (textView.string as NSString).length, length: 0)

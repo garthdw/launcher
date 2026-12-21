@@ -47,6 +47,7 @@ A `[[command]]` row fuzzy-matches against what you type. Each sets one of `fill`
 | `fill` | Text placed in the query field without running the plugin. |
 | `invoke` | Contribution sent to the plugin when you press ↵. |
 | `paste` | Text pasted into the app you were in without running the plugin, such as a snippet. |
+| `confirm` | Asks before the command runs. See [Confirming](#confirming). |
 | `busy` | Status text shown while `invoke` runs. Defaults to `Running…`. |
 | `timeout_ms` | Optional timeout override. |
 
@@ -129,6 +130,30 @@ Launcher skips non-JSON lines on stdout and shows the last line of stderr if the
 - `{"fill": "text"}`: sets the query field and keeps the panel open.
 - `{"invoke": "contribution"}`: invokes the plugin on ↵.
 - `"nothing"`: draws the row muted, or closes the panel when returned by `invoke`.
+
+### Confirming
+
+An action that can't be undone can ask before it runs. Add `confirm` beside the action's key, in an item's `action` or `actions`, or to a `[[command]]`:
+
+```json
+{"title":"Safari","action":{"open":"/Applications/Safari.app"},"actions":[{"invoke":"force-quit","confirm":"Force quit Safari?"}]}
+```
+
+```toml
+[[command]]
+id = "clear"
+title = "Clear Clipboard"
+invoke = "clear"
+confirm = "Clear the clipboard for good?"
+```
+
+- Text: the first ↵ shows it in place of the row's title, with `↵ again to confirm`.
+- `true`: shows the row's title instead. `false` runs on the first ↵.
+- A second ↵ within 3 seconds runs the action. Typing, moving the selection or closing the panel cancels.
+- In the ⌘K menu, an entry that asks ends in `…`, and its question shows in the row.
+- The action an `invoke` answers with runs straight away: the user already confirmed.
+
+The [clipboard example](https://github.com/garthdw/launcher/tree/main/examples/plugins/clipboard) asks before it clears the clipboard.
 
 ### Permissions
 

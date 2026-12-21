@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::protocol::WireIcon;
+use crate::protocol::{WireConfirm, WireIcon};
 
 pub const MANIFEST_FILE: &str = "plugin.toml";
 const DEFAULT_TIMEOUT_MS: u64 = 5_000;
@@ -86,6 +86,8 @@ pub struct CommandContribution {
     pub invoke: Option<String>,
     /// Pastes text into the app that was in front without running the plugin.
     pub paste: Option<String>,
+    /// Asks before the action runs.
+    pub confirm: Option<WireConfirm>,
     /// Muted status shown while `invoke` runs; defaults to `Running…`.
     pub busy: Option<String>,
     pub timeout_ms: Option<u64>,

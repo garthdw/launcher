@@ -1,14 +1,14 @@
 //! The plugins every shell runs and the settings that choose them, so a shell only draws
 //! results, registers hotkeys and runs actions.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use launcher_apps::Apps;
 use launcher_calc::Calc;
 use launcher_config::{Config, DefaultCurrency};
 use launcher_core::{
-    Group, Plugin, Plugins, ResultsChanged, Selection, cache_directory, config_directory, log,
-    log_panics_without_their_messages,
+    Group, Item, Plugin, PluginId, Plugins, ResultsChanged, Selection, cache_directory,
+    config_directory, log, log_panics_without_their_messages,
 };
 use launcher_cron::Cron;
 use launcher_devtools::DevTools;
@@ -222,6 +222,24 @@ impl Launcher {
     /// ↓, wrapping to the first item; returns the item picked.
     pub fn down(&mut self) -> usize {
         self.selection.down()
+    }
+
+    /// ↵ on `item`, from `plugin`, whose action needs confirming: true when it's the second ↵
+    /// on that action in time, so it runs now; see `Selection::confirm`.
+    pub fn confirm(&mut self, plugin: PluginId, item: &Item) -> bool {
+        self.selection.confirm(plugin, item, Instant::now())
+    }
+
+    /// The picked item, with the action waiting for its second ↵ as its own, and how long it
+    /// waits yet.
+    pub fn confirming(&self) -> Option<(PluginId, &Item, Duration)> {
+        self.selection.confirming(Instant::now())
+    }
+
+    /// The shell hid the panel, or is about to run an item's action.
+    pub fn hidden(&mut self) {
+        self.selection.hidden();
+        self.plugins.hidden();
     }
 
     pub fn config(&self) -> &Config {

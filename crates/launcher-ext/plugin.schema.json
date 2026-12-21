@@ -107,6 +107,10 @@
             "type": "string",
             "description": "Text pasted into the app that was in front without running the plugin; copied without the paste permission."
           },
+          "confirm": {
+            "type": ["boolean", "string"],
+            "description": "Asks before the command runs: the first Return shows this text, or the title when true, and a second within 3 seconds runs it."
+          },
           "busy": {
             "type": "string",
             "description": "Status text shown while invoke runs."

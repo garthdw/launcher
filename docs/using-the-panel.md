@@ -26,6 +26,10 @@ Each row's subtitle ends with what its keys do:
 
 A grey row, such as `Loading exchange rates…`, is a notice: ↵ does nothing.
 
+## Confirming
+
+A result that can't be undone, such as clearing the clipboard, asks before it runs. The first ↵ turns its row into a question, such as `Clear the clipboard for good?`, with `↵ again to confirm` beside it. Press ↵ again within 3 seconds to run it. Typing, moving to another result or closing the panel cancels, and so does waiting: the row then shows the result again.
+
 ## Keys
 
 | Key | In the list | In a detail |
@@ -55,7 +59,7 @@ Pressing ⌥Space while the panel is open brings you back to the query, closing 
 4. For a web page: copy its address.
 5. What the plugin offers. The [calculator](plugins/calculator/_index.md#answers) offers its answer without the unit, at full precision, and a Unix time as a date and time, or the other way round.
 
-Choose an entry with ↑, ↓ and ↵, or click it. It runs and the panel closes, as ↵ does. Esc closes the menu. A grey notice has no menu.
+Choose an entry with ↑, ↓ and ↵, or click it. It runs and the panel closes, as ↵ does. An entry ending in `…` asks first: its question shows in the result's row, and ↵ there runs it, as in [Confirming](#confirming). Esc closes the menu. A grey notice has no menu.
 
 Pasting puts the text on the clipboard and presses ⌘V for you, then puts back what the clipboard held a second later. Pressing ⌘V needs Launcher turned on under System Settings › Privacy & Security › Accessibility, as [window management](window-management.md) does. Without it, Launcher copies the text and says so.
 

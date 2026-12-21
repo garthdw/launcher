@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use launcher_core::{Action, Format, Icon, Item, Section};
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -119,9 +120,9 @@ pub struct WireItem {
     #[serde(default = "default_relevance")]
     pub relevance: u8,
     #[serde(default)]
-    pub action: WireAction,
+    pub action: ItemAction,
     #[serde(default)]
-    pub actions: Vec<WireAction>,
+    pub actions: Vec<ItemAction>,
     #[serde(default)]
     pub detail: Vec<WireSection>,
     #[serde(default)]
@@ -130,6 +131,64 @@ pub struct WireItem {
 
 fn default_relevance() -> u8 {
     DEFAULT_RELEVANCE
+}
+
+/// An item's action, which can ask before it runs with `"confirm"` beside its key, as in
+/// `{"invoke": "quit", "confirm": "Force quit Safari?"}`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ItemAction {
+    pub action: WireAction,
+    pub confirm: Option<WireConfirm>,
+}
+
+impl<'de> Deserialize<'de> for ItemAction {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut value = Value::deserialize(deserializer)?;
+        let confirm = value
+            .as_object_mut()
+            .and_then(|object| object.remove("confirm"))
+            .map(WireConfirm::deserialize)
+            .transpose()
+            .map_err(D::Error::custom)?;
+        let action = WireAction::deserialize(value).map_err(D::Error::custom)?;
+        Ok(Self { action, confirm })
+    }
+}
+
+impl ItemAction {
+    /// The action of the item titled `title`; see `WireAction::into_core`.
+    pub fn into_core(self, may_paste: bool, title: &str) -> Action {
+        let action = self.action.into_core(may_paste);
+        match &self.confirm {
+            Some(confirm) => confirm.ask(title, action),
+            None => action,
+        }
+    }
+}
+
+/// Whether an action asks before it runs: `true` shows the item's title meanwhile, text shows
+/// itself.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum WireConfirm {
+    Asks(bool),
+    Prompt(String),
+}
+
+impl WireConfirm {
+    /// `action`, asking first if this says to, on an item titled `title`.
+    pub fn ask(&self, title: &str, action: Action) -> Action {
+        let prompt = match self {
+            Self::Asks(false) => return action,
+            Self::Asks(true) => title,
+            Self::Prompt(prompt) => prompt,
+        };
+        let prompt = prompt.to_owned();
+        Action::Confirm {
+            prompt,
+            action: Box::new(action),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -271,7 +330,7 @@ impl WireItem {
             .icon
             .as_ref()
             .map_or_else(|| default_icon.clone(), WireIcon::to_core);
-        let invoke_contribution = self.action.invoke_contribution().map(str::to_owned);
+        let invoke_contribution = self.action.action.invoke_contribution().map(str::to_owned);
         let detail: Vec<Section> = self
             .detail
             .into_iter()
@@ -280,13 +339,13 @@ impl WireItem {
         let actions: Vec<Action> = self
             .actions
             .into_iter()
-            .map(|action| action.into_core(may_paste))
+            .map(|action| action.into_core(may_paste, &self.title))
             .collect();
         let item = Item {
+            action: self.action.into_core(may_paste, &self.title),
             title: self.title,
             subtitle: self.subtitle,
             icon,
-            action: self.action.into_core(may_paste),
             has_detail: !detail.is_empty(),
             relevance: self.relevance.min(100),
         };
@@ -372,5 +431,37 @@ mod tests {
         assert_eq!(row(true).actions, [Action::Paste("smile".into())]);
         assert_eq!(row(false).item.action, Action::Copy("🙂".into()));
         assert_eq!(row(false).actions, [Action::Copy("smile".into())]);
+    }
+
+    #[test]
+    fn an_action_asks_first_with_confirm_beside_its_key() {
+        let line = r#"{"id":1,"items":[{"title":"Safari","action":{"open":"/Applications/Safari.app","confirm":false},"actions":[{"invoke":"quit","confirm":true},{"invoke":"force","confirm":"Force quit Safari?"}]}]}"#;
+        let row = parse_response_line(line.as_bytes())
+            .and_then(|response| response.items)
+            .and_then(|items| items.into_iter().next())
+            .map(|item| item.into_row(&Icon::Plugin, false));
+        let Some(row) = row else {
+            panic!("expected an item");
+        };
+        let asking = |prompt: &str| Action::Confirm {
+            prompt: prompt.into(),
+            action: Box::new(Action::Invoke),
+        };
+        assert_eq!(
+            row.item.action,
+            Action::Open("/Applications/Safari.app".into())
+        );
+        assert_eq!(
+            row.actions,
+            [asking("Safari"), asking("Force quit Safari?")],
+            "true shows the item's title"
+        );
+    }
+
+    #[test]
+    fn a_confirm_that_isnt_true_false_or_text_is_a_broken_answer() {
+        let line =
+            br#"{"id":1,"items":[{"title":"Restart","action":{"invoke":"restart","confirm":3}}]}"#;
+        assert_eq!(parse_response_line(line), None);
     }
 }
