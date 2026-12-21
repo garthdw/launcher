@@ -894,7 +894,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     func refresh() {
         resultsStale = false
         let shown = launcher.query(query: field.stringValue)
-        loadingBar.isLoading = shown.loading && detail == nil
+        loadingBar.isLoading = shown.loading
         let groups = shown.groups
         items = groups.flatMap(\.items)
         confirming = shown.confirming
@@ -998,7 +998,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         field.isHidden = detail != nil
         results.isHidden = detail != nil
         loadingBar.frame = NSRect(x: 0, y: height - Metrics.headerHeight, width: Metrics.width, height: 2)
-        if detail != nil { loadingBar.isLoading = false }
         detail?.frame = NSRect(x: 0, y: 0, width: Metrics.width, height: height)
     }
 
@@ -1028,7 +1027,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         // Built only now, as most items are never opened.
         let pane = detailPane(of: index, sections: launcher.detail(choice: items[index].choice))
         detail = pane
-        content.addSubview(pane)
+        // Below the loading bar, which shows while an answer streams into it.
+        content.addSubview(pane, positioned: .below, relativeTo: loadingBar)
         resize()
         panel.makeFirstResponder(pane.text)
     }

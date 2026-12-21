@@ -153,6 +153,7 @@ A slow answer, such as a reply from a language model, can show as it arrives. Ad
 ```
 
 - Each answer carries everything to show, not just what's new.
+- The loading bar shows until the last answer, in the panel and over an open detail.
 - A `detail` opens with the first answer; if the user goes back, later answers don't open it again.
 - An open detail shows each answer's sections for its item, and stays at the end of the text if the user scrolled there. Keep an item's `title` and `subtitle` the same throughout, as they say which item it is.
 - An `action` without `detail` runs only as the last answer.
