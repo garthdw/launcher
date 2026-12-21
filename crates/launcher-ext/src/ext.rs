@@ -181,6 +181,26 @@ struct ShownRow {
 }
 
 impl ShownRow {
+    /// `row` from a plugin's answer, whose invocations send its data and wait `timeout`.
+    fn answered(row: Row, timeout: Duration) -> Self {
+        let invokes = row
+            .invoked()
+            .map(|contribution| InvokeTarget {
+                contribution: contribution.to_owned(),
+                arg: None,
+                data: row.data.clone(),
+                busy: BUSY.into(),
+                timeout,
+            })
+            .collect();
+        Self {
+            item: row.item,
+            detail: row.detail,
+            actions: row.actions,
+            invokes,
+        }
+    }
+
     /// A row that's only its item, with no detail, menu or invocations.
     fn bare(item: Item) -> Self {
         Self {
@@ -370,21 +390,16 @@ impl InvokeAnswer {
             },
             Response {
                 items: Some(items), ..
-            } => {
-                let mut rows = Vec::new();
-                push_dynamic_rows(
-                    &mut rows,
-                    items
-                        .into_iter()
-                        .map(|item| item.into_row(&Icon::Plugin, manifest.may_paste()))
-                        .collect(),
-                    manifest.timeout(None),
-                );
-                Self::Rows {
-                    rows,
-                    detail: false,
-                }
-            }
+            } => Self::Rows {
+                rows: items
+                    .into_iter()
+                    .map(|item| {
+                        let row = item.into_row(&Icon::Plugin, manifest.may_paste());
+                        ShownRow::answered(row, manifest.timeout(None))
+                    })
+                    .collect(),
+                detail: false,
+            },
             Response {
                 action: Some(action),
                 ..
@@ -692,7 +707,11 @@ impl Plugin for ExternalPlugin {
         let timeout = self.manifest.timeout(None);
         match self.want_query(dynamic_job) {
             Some(Latest::Answer(Answer::Rows(dynamic_rows)) | Latest::Matching(dynamic_rows)) => {
-                push_dynamic_rows(&mut rows, dynamic_rows, timeout);
+                rows.extend(
+                    dynamic_rows
+                        .into_iter()
+                        .map(|row| ShownRow::answered(row, timeout)),
+                );
             }
             Some(Latest::Answer(Answer::Failed(message))) => {
                 rows.push(ShownRow::bare(Item::notice(
@@ -876,27 +895,6 @@ impl Plugin for ExternalPlugin {
 /// A contribution's icon from its manifest, or the plugin icon without one.
 fn icon_or_plugin(icon: Option<&WireIcon>) -> Icon {
     icon.map_or(Icon::Plugin, WireIcon::to_core)
-}
-
-fn push_dynamic_rows(rows: &mut Vec<ShownRow>, dynamic_rows: Vec<Row>, timeout: Duration) {
-    for row in dynamic_rows {
-        let invokes = row
-            .invoked()
-            .map(|contribution| InvokeTarget {
-                contribution: contribution.to_owned(),
-                arg: None,
-                data: row.data.clone(),
-                busy: BUSY.into(),
-                timeout,
-            })
-            .collect();
-        rows.push(ShownRow {
-            item: row.item,
-            detail: row.detail,
-            actions: row.actions,
-            invokes,
-        });
-    }
 }
 
 /// Shows `answer`, the `last` to an invoke or one more may replace, unless the invoke was
