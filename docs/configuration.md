@@ -7,7 +7,7 @@ weight: 80
 
 # Configuration
 
-Launcher works without a settings file. Press ⌘, in the panel to open the settings window, which lists every setting with its description. The window writes each change to `~/.config/launcher/config.toml`, and the change takes effect at once.
+Launcher works without a settings file. Press ⌘, in the panel, or search for `settings`, to open the settings window, which lists every setting with its description. The window writes each change to `~/.config/launcher/config.toml`, and the change takes effect at once.
 
 To edit the file itself, press ⌥⌘, in the panel, or click the settings window's button for the file. Launcher first writes the file with every setting commented out at its default, then opens it in your editor. The settings window edits the same file, uncommenting a setting you change and commenting it out again when you set it back to its default.
 

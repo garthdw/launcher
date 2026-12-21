@@ -71,7 +71,7 @@ pub fn settings_sections() -> Vec<SettingsSection> {
         settings: launcher_config::window_settings(),
     };
     std::iter::once(top_level)
-        .chain(PLACES.into_iter().map(|place| place.section()))
+        .chain(PLACES.into_iter().filter_map(|place| place.section()))
         .chain(std::iter::once(window))
         .collect()
 }

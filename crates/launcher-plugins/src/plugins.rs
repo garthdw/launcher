@@ -16,8 +16,10 @@ use launcher_cron::Cron;
 use launcher_devtools::DevTools;
 use launcher_ext::{Discovered, ExternalPlugin, SharedEnv};
 
+mod commands;
 mod settings;
 
+use commands::Commands;
 use launcher_jwt::Jwt;
 use launcher_kagi::Kagi;
 use launcher_system_settings::SystemSettings;
@@ -44,6 +46,8 @@ pub fn run_command(arguments: &[String]) -> Option<i32> {
 /// `Plugins`, empty while it's off.
 #[derive(Clone, Copy)]
 enum Place {
+    /// The launcher's own, always on, so it has no table in the config file.
+    Commands,
     Calculator,
     Jwt,
     Cron,
@@ -53,7 +57,8 @@ enum Place {
     Kagi,
 }
 
-const PLACES: [Place; 7] = [
+const PLACES: [Place; 8] = [
+    Place::Commands,
     Place::Calculator,
     Place::Jwt,
     Place::Cron,
@@ -67,6 +72,7 @@ const PLACES: [Place; 7] = [
 /// restarts whenever any of it changes.
 #[derive(PartialEq)]
 enum PluginSettings {
+    Commands,
     Calculator(launcher_config::Calculator),
     Jwt,
     Cron,
@@ -89,6 +95,7 @@ impl Place {
     /// The plugin's `Plugin::name`, for before it has started.
     fn name(self) -> &'static str {
         match self {
+            Self::Commands => commands::NAME,
             Self::Calculator => launcher_calc::NAME,
             Self::Jwt => launcher_jwt::NAME,
             Self::Cron => launcher_cron::NAME,
@@ -103,6 +110,7 @@ impl Place {
     fn settings(self, config: &Config) -> Option<PluginSettings> {
         let tables = &config.plugins;
         match self {
+            Self::Commands => Some(PluginSettings::Commands),
             Self::Calculator => tables
                 .calculator
                 .enabled
@@ -123,9 +131,10 @@ impl Place {
     }
 
     /// The plugin's table in the config file, `[plugins.<key>]`, with what the plugin does and
-    /// the settings it describes.
-    fn section(self) -> SettingsSection {
+    /// the settings it describes; `None` for one without a table.
+    fn section(self) -> Option<SettingsSection> {
         let (key, description, settings) = match self {
+            Self::Commands => return None,
             Self::Calculator => (
                 "calculator",
                 "Arithmetic, units and currencies.",
@@ -169,7 +178,12 @@ impl Place {
                 Kagi::settings(),
             ),
         };
-        SettingsSection::plugin(key, self.name(), description, settings)
+        Some(SettingsSection::plugin(
+            key,
+            self.name(),
+            description,
+            settings,
+        ))
     }
 }
 
@@ -178,6 +192,7 @@ impl PluginSettings {
     /// changed the results.
     fn start(self, changed: &ResultsChanged) -> Box<dyn Plugin + Send> {
         match self {
+            Self::Commands => Box::new(Commands::new()),
             Self::Calculator(settings) => {
                 let rates_directory = cache_directory().unwrap_or_else(|| {
                     log!("no home folder, so exchange rates are cached in the temporary folder");
@@ -668,7 +683,12 @@ mod tests {
     #[test]
     fn turning_a_plugin_off_keeps_the_others() {
         let mut launcher = Launcher::with(
-            Plugins::new(vec![Box::new(Echo), Box::new(Echo), Box::new(Echo)]),
+            Plugins::new(vec![
+                Box::new(Echo),
+                Box::new(Echo),
+                Box::new(Echo),
+                Box::new(Echo),
+            ]),
             Config::default(),
             None,
             Arc::new(|| {}),
@@ -683,7 +703,7 @@ mod tests {
         assert!(launcher.apply(Ok(jwt_off)));
         assert_eq!(
             answering(&mut launcher, "anything"),
-            ["PluginId(0)", "PluginId(2)"]
+            ["PluginId(0)", "PluginId(1)", "PluginId(3)"]
         );
     }
 
