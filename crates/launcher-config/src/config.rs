@@ -763,10 +763,10 @@ fn checked_edit(
     declared: &BTreeMap<String, Vec<Setting>>,
 ) -> Result<String, String> {
     let edited = edit(text, table, key, value, default).map_err(|error| error.to_string())?;
-    if parse(text, declared).is_ok() {
-        parse(&edited, declared)?;
+    match parse(&edited, declared) {
+        Err(problem) if parse(text, declared).is_ok() => Err(problem),
+        _ => Ok(edited),
     }
-    Ok(edited)
 }
 
 /// Writes `text` to `path` through a file beside it, so the launcher, reading it meanwhile, sees

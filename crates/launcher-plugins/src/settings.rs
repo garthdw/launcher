@@ -134,14 +134,12 @@ impl SettingsForm {
             let plugin = section.group != SettingsGroup::Launcher;
             (section.group, plugin.then(|| section.title.to_lowercase()))
         });
-        Self {
+        Self::with_values(
+            sections,
+            &launcher_config::written(),
+            (!problems.is_empty()).then(|| problems.join("\n")),
             declared,
-            ..Self::with_values(
-                sections,
-                &launcher_config::written(),
-                (!problems.is_empty()).then(|| problems.join("\n")),
-            )
-        }
+        )
     }
 
     /// `sections` with the values `written` gives them, when they can take them.
@@ -149,6 +147,7 @@ impl SettingsForm {
         sections: Vec<SettingsSection>,
         written: &launcher_config::Written,
         problem: Option<String>,
+        declared: BTreeMap<String, Vec<Setting>>,
     ) -> Self {
         let sections = sections
             .into_iter()
@@ -177,7 +176,7 @@ impl SettingsForm {
         Self {
             sections,
             problem,
-            declared: BTreeMap::new(),
+            declared,
         }
     }
 
@@ -215,7 +214,7 @@ mod tests {
              [window]\nenabled = false\n"
                 .into(),
         );
-        let form = SettingsForm::with_values(settings_sections(), &written, None);
+        let form = SettingsForm::with_values(settings_sections(), &written, None, BTreeMap::new());
         let value = |table: &[&str], key: &str| {
             form.sections
                 .iter()
@@ -252,6 +251,7 @@ mod tests {
             settings_sections(),
             &launcher_config::Written::parse(String::new()),
             None,
+            BTreeMap::new(),
         );
         assert_eq!(
             form.set(&["plugins".into(), "kagi".into()], "pause_ms", "1"),

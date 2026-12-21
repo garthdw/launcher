@@ -367,6 +367,20 @@ impl From<launcher_core::Hotkey> for Hotkey {
     }
 }
 
+impl TryFrom<Hotkey> for launcher_core::Hotkey {
+    type Error = ();
+
+    fn try_from(hotkey: Hotkey) -> Result<Self, ()> {
+        Ok(Self {
+            key: hotkey.key.try_into()?,
+            control: hotkey.control,
+            option: hotkey.option,
+            command: hotkey.command,
+            shift: hotkey.shift,
+        })
+    }
+}
+
 #[derive(uniffi::Enum)]
 pub enum Key {
     Left,
@@ -399,34 +413,37 @@ impl From<launcher_core::Key> for Key {
     }
 }
 
+/// Fails for a character key that isn't one character.
+impl TryFrom<Key> for launcher_core::Key {
+    type Error = ();
+
+    fn try_from(key: Key) -> Result<Self, ()> {
+        Ok(match key {
+            Key::Left => Self::Left,
+            Key::Right => Self::Right,
+            Key::Up => Self::Up,
+            Key::Down => Self::Down,
+            Key::Return => Self::Return,
+            Key::Delete => Self::Delete,
+            Key::Space => Self::Space,
+            Key::Character { character } => {
+                let mut characters = character.chars();
+                match (characters.next(), characters.next()) {
+                    (Some(character), None) => Self::Character(character),
+                    _ => return Err(()),
+                }
+            }
+        })
+    }
+}
+
 /// The text a hotkey setting takes, such as `ctrl+alt+left`, for a hotkey the shell recorded:
 /// `None` when a character key isn't one character.
 #[uniffi::export]
 pub fn hotkey_text(hotkey: Hotkey) -> Option<String> {
-    let key = match hotkey.key {
-        Key::Left => launcher_core::Key::Left,
-        Key::Right => launcher_core::Key::Right,
-        Key::Up => launcher_core::Key::Up,
-        Key::Down => launcher_core::Key::Down,
-        Key::Return => launcher_core::Key::Return,
-        Key::Delete => launcher_core::Key::Delete,
-        Key::Space => launcher_core::Key::Space,
-        Key::Character { character } => {
-            let mut characters = character.chars();
-            match (characters.next(), characters.next()) {
-                (Some(character), None) => launcher_core::Key::Character(character),
-                _ => return None,
-            }
-        }
-    };
-    let hotkey = launcher_core::Hotkey {
-        key,
-        control: hotkey.control,
-        option: hotkey.option,
-        command: hotkey.command,
-        shift: hotkey.shift,
-    };
-    Some(hotkey.to_string())
+    launcher_core::Hotkey::try_from(hotkey)
+        .ok()
+        .map(|hotkey| hotkey.to_string())
 }
 
 /// A global hotkey and what it does, for the shell to register.

@@ -23,7 +23,7 @@ Run `Launcher plugin schema` to print the JSON schema for `plugin.toml`.
 |---------|---------|-------------|
 | `name` | | Unique plugin name, which also names its table in `config.toml`, `[plugins.<name>]`. |
 | `title` | `name` | Group header shown in the panel. |
-| `description` | None | What the plugin does, shown under its settings in the settings window. The window draws inline Markdown such as `` `code` `` and `*emphasis*`, and keeps line breaks, so a TOML multi-line string can list items on lines of their own. |
+| `description` | None | What the plugin does, shown under its settings in the settings window. The window draws inline Markdown such as `` `code` `` and `*emphasis*`, and keeps line breaks, so a TOML multi-line string can list items on lines of their own. A line starting with `- ` is a list item, drawn with a bullet. |
 | `exec` | | Executable name or path, found in the plugin folder first and then on your login shell's `PATH`. |
 | `requires` | `[]` | Commands that must exist on your login shell's `PATH`, or the plugin stays hidden. |
 | `mode` | `oneshot` | `oneshot` runs the executable per request; `persistent` starts it on first use and keeps it running. |
