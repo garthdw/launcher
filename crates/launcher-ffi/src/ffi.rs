@@ -399,6 +399,36 @@ impl From<launcher_core::Key> for Key {
     }
 }
 
+/// The text a hotkey setting takes, such as `ctrl+alt+left`, for a hotkey the shell recorded:
+/// `None` when a character key isn't one character.
+#[uniffi::export]
+pub fn hotkey_text(hotkey: Hotkey) -> Option<String> {
+    let key = match hotkey.key {
+        Key::Left => launcher_core::Key::Left,
+        Key::Right => launcher_core::Key::Right,
+        Key::Up => launcher_core::Key::Up,
+        Key::Down => launcher_core::Key::Down,
+        Key::Return => launcher_core::Key::Return,
+        Key::Delete => launcher_core::Key::Delete,
+        Key::Space => launcher_core::Key::Space,
+        Key::Character { character } => {
+            let mut characters = character.chars();
+            match (characters.next(), characters.next()) {
+                (Some(character), None) => launcher_core::Key::Character(character),
+                _ => return None,
+            }
+        }
+    };
+    let hotkey = launcher_core::Hotkey {
+        key,
+        control: hotkey.control,
+        option: hotkey.option,
+        command: hotkey.command,
+        shift: hotkey.shift,
+    };
+    Some(hotkey.to_string())
+}
+
 /// A global hotkey and what it does, for the shell to register.
 #[derive(uniffi::Record)]
 pub struct HotkeyBinding {
@@ -888,6 +918,34 @@ mod tests {
         );
         assert!(!settings.menu_bar);
         assert_eq!(settings.problem, None);
+    }
+
+    #[test]
+    fn a_recorded_hotkey_is_written_as_the_file_takes_it() {
+        let hotkey = |key| Hotkey {
+            key,
+            control: true,
+            option: true,
+            command: false,
+            shift: true,
+        };
+        assert_eq!(
+            hotkey_text(hotkey(Key::Left)).as_deref(),
+            Some("ctrl+alt+shift+left")
+        );
+        assert_eq!(
+            hotkey_text(hotkey(Key::Character {
+                character: "k".into()
+            }))
+            .as_deref(),
+            Some("ctrl+alt+shift+k")
+        );
+        assert_eq!(
+            hotkey_text(hotkey(Key::Character {
+                character: "ab".into()
+            })),
+            None
+        );
     }
 
     #[test]

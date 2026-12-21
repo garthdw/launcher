@@ -21,6 +21,14 @@ private let keyCodes: [Key: Int] = {
     return codes
 }()
 
+extension Key {
+    /// The key at Carbon's virtual key code; `nil` for one a hotkey can't use.
+    public init?(keyCode: Int) {
+        guard let key = keyCodes.first(where: { $0.value == keyCode })?.key else { return nil }
+        self = key
+    }
+}
+
 extension Hotkey {
     /// Carbon's virtual key code: the key's position on a US layout.
     public var keyCode: Int? {

@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import LauncherFFI
 import SettingsFile
 import SwiftUI
@@ -143,7 +144,9 @@ struct FieldView: View {
             }
         case .list:
             CommitField(title: field.title, text: field.value, prompt: "Comma-separated", commit: set)
-        case .text, .integer, .hotkey:
+        case let .hotkey(optional):
+            HotkeyField(title: field.title, text: field.value, optional: optional, commit: set)
+        case .text, .integer:
             CommitField(title: field.title, text: field.value, commit: set)
         }
     }
@@ -176,6 +179,63 @@ struct CommitField: View {
 
     private func write() {
         if draft != text { commit(draft) }
+    }
+}
+
+/// A hotkey, recorded from the next key pressed after a click; Esc cancels. The core says why a
+/// hotkey it won't take, such as one without ctrl, alt or cmd, was refused.
+struct HotkeyField: View {
+    let title: String
+    let text: String
+    let optional: Bool
+    let commit: (String) -> Void
+    @State private var monitor: Any?
+
+    var body: some View {
+        LabeledContent(title) {
+            HStack {
+                if optional, text != "none", monitor == nil {
+                    Button("Clear", systemImage: "xmark.circle.fill") { commit("none") }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .help("Turn this hotkey off")
+                }
+                Button(action: { monitor == nil ? record() : stop() }) {
+                    Text(monitor == nil ? (text == "none" ? "None" : text) : "Press a hotkey…")
+                        .foregroundStyle(monitor == nil ? .primary : Color.accentColor)
+                        .frame(minWidth: 140)
+                }
+            }
+        }
+        .onDisappear(perform: stop)
+    }
+
+    private func record() {
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                .intersection([.control, .option, .command, .shift])
+            if Int(event.keyCode) == kVK_Escape, modifiers.isEmpty {
+                stop()
+            } else if let key = Key(keyCode: Int(event.keyCode)) {
+                stop()
+                let hotkey = Hotkey(
+                    key: key,
+                    control: modifiers.contains(.control),
+                    option: modifiers.contains(.option),
+                    command: modifiers.contains(.command),
+                    shift: modifiers.contains(.shift)
+                )
+                if let text = hotkeyText(hotkey: hotkey) { commit(text) }
+            } else {
+                NSSound.beep()
+            }
+            return nil
+        }
+    }
+
+    private func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
     }
 }
 
