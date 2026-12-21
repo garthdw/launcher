@@ -1,8 +1,0 @@
-{{- /* Overrides Hextra's, which adds `../` to a relative path unless it starts with one, and so breaks images on pages in a subfolder. This resolves the path from the Markdown file's folder, as GitHub does. `scripts/check_docs_links.py` checks that the file exists. */ -}}
-{{- $dest := .Destination -}}
-{{- $url := urls.Parse $dest -}}
-{{- if and $dest (not $url.Scheme) (not (hasPrefix $dest "/")) -}}
-  {{- $dest = path.Join .PageInner.File.Dir $url.Path | relURL -}}
-{{- end -}}
-<img src="{{ $dest | safeURL }}" alt="{{ .PlainText }}" loading="lazy" />
-{{- /* Drop trailing newlines */ -}}
