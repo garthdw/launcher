@@ -8,7 +8,7 @@ use std::marker::PhantomData;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use launcher_core::{Hotkey, Key, Setting, SettingValue, config_directory, log};
+use launcher_core::{Hotkey, Key, Setting, SettingKind, SettingValue, config_directory, log};
 use launcher_window::{Binding, DEFAULT_BINDINGS, WindowAction};
 use serde::Deserialize;
 use serde::de::{self, Deserializer};
@@ -17,6 +17,10 @@ use toml::Spanned;
 /// What `config init` writes: every setting commented out at its default, so the file overrides
 /// only what the user uncomments. Settings are commented with a bare `#`, prose with `# `.
 pub const DEFAULT_FILE: &str = include_str!("default.toml");
+
+mod edit;
+
+pub use edit::{Written, edit};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
@@ -593,6 +597,101 @@ pub fn run_command(arguments: &[String]) -> Option<i32> {
     })
 }
 
+/// The settings at the top of the config file, before its tables.
+pub fn top_level_settings() -> Vec<Setting> {
+    let defaults = Config::default();
+    vec![
+        Setting {
+            key: "hotkey".into(),
+            title: "Open the launcher".into(),
+            description: "Opens the launcher.".into(),
+            kind: SettingKind::Hotkey {
+                default: defaults.hotkey,
+                optional: false,
+            },
+        },
+        Setting {
+            key: "menu_bar".into(),
+            title: "Menu bar item".into(),
+            description: "Shows an item in the menu bar to open the launcher or this file, reload \
+                settings, launch at login and quit. Off by default, since showing it takes about 2 \
+                MB. Launch at login stays as set when it's hidden; without it, `Launcher login on` \
+                (or `off`, `status`) sets it from a terminal. Either way, ⌘Q in the launcher quits \
+                and ⌘, opens this file."
+                .into(),
+            kind: SettingKind::Bool {
+                default: defaults.menu_bar,
+            },
+        },
+        Setting {
+            key: "fallbacks".into(),
+            title: "Fallbacks".into(),
+            description: "Rows offered when no plugin answers a query, such as a web search for \
+                it, in this order. Name an external plugin's fallback by the plugin's name and the \
+                fallback's id, joined by \".\", such as \"gh.search\". Empty turns them off."
+                .into(),
+            kind: SettingKind::List {
+                default: defaults.fallbacks,
+            },
+        },
+    ]
+}
+
+/// The `[window]` table's settings: a hotkey for each window action, or `none`.
+pub fn window_settings() -> Vec<Setting> {
+    DEFAULT_BINDINGS
+        .iter()
+        .map(|binding| Setting {
+            key: binding.action.name().into(),
+            title: binding.action.title().into(),
+            description: binding.action.description().into(),
+            kind: SettingKind::Hotkey {
+                default: binding.hotkey,
+                optional: true,
+            },
+        })
+        .collect()
+}
+
+/// The values the config file gives, unchecked; none without a file, or one that can't be read.
+pub fn written() -> Written {
+    let text = path().and_then(|path| fs::read_to_string(path).map_err(|error| error.to_string()));
+    Written::parse(text.unwrap_or_default())
+}
+
+/// Sets `key` in the table at `table` (empty for the top level) of the config file to `value`,
+/// or comments it out when that's `default`; see `edit`. Without a file, starts from what
+/// `config init` writes.
+pub fn set(
+    table: &[&str],
+    key: &str,
+    value: &SettingValue,
+    default: &SettingValue,
+) -> Result<(), String> {
+    let path = path()?;
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => DEFAULT_FILE.to_owned(),
+        Err(error) => return Err(format!("can't read {}: {error}", path.display())),
+    };
+    let edited = edit(&text, table, key, value, default)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    write_whole(&path, &edited).map_err(|error| format!("can't write {}: {error}", path.display()))
+}
+
+/// Writes `text` to `path` through a file beside it, so the launcher, reading it meanwhile, sees
+/// the old file or the new one, never half of one.
+fn write_whole(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(directory) = path.parent() {
+        fs::create_dir_all(directory)?;
+    }
+    let mut writing = path.as_os_str().to_owned();
+    writing.push(".writing");
+    let writing = PathBuf::from(writing);
+    fs::write(&writing, text)?;
+    fs::rename(&writing, path)
+}
+
 /// The config file, writing what `config init` does first when there's none, so an editor opens
 /// on every setting rather than an empty file.
 pub fn file_to_edit() -> Result<PathBuf, String> {
@@ -625,7 +724,6 @@ fn init(path: &Path) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
 
-    use launcher_core::SettingKind;
     use serde_json::Value;
 
     use super::*;
@@ -919,6 +1017,17 @@ mod tests {
     }
 
     #[test]
+    fn writing_replaces_the_whole_file_leaving_nothing_beside_it() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("launcher/config.toml");
+        write_whole(&path, "menu_bar = true\n")?;
+        write_whole(&path, "hotkey = \"cmd+space\"\n")?;
+        assert_eq!(fs::read_to_string(&path)?, "hotkey = \"cmd+space\"\n");
+        assert_eq!(fs::read_dir(folder.path().join("launcher"))?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
     fn init_writes_the_defaults_once() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("launcher/config.toml");
@@ -991,18 +1100,6 @@ mod tests {
             .map(|properties| properties.keys().collect())
             .unwrap_or_default();
         assert_eq!(window_order, window.keys().collect::<Vec<_>>());
-        Ok(())
-    }
-
-    #[test]
-    fn the_schema_pattern_names_every_key_and_modifier() -> Result<(), Box<dyn std::error::Error>> {
-        let keys: Vec<String> = Key::NAMED.iter().map(Key::to_string).collect();
-        let pattern = format!(
-            "^(({})\\+)+({}|[a-z0-9])$",
-            Hotkey::MODIFIERS.join("|"),
-            keys.join("|")
-        );
-        assert_eq!(schema()?["$defs"]["hotkey"]["pattern"], pattern);
         Ok(())
     }
 

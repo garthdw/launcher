@@ -75,7 +75,7 @@ A panic in a plugin turns that plugin off and shows a notice, without taking dow
    - A `Toggle` when `enabled` is all it has.
    - For settings of its own, a struct like `Kagi`, with `enabled`, `#[serde(default, deny_unknown_fields)]` and a check for each value that can be wrong.
 
-5. Describe the plugin's settings in `Plugin::settings`, as `Kagi` does, and add an arm for it to `Place::section` in `crates/launcher-plugins/src/plugins.rs`, with the table's name and what the plugin does. Then run `cargo test` twice: the first run writes the plugin's table into `src/default.toml` and `config.schema.json` and fails, and the second checks the struct's defaults against them.
+5. Describe the plugin's settings in `Plugin::settings`, as `Kagi` does, and add an arm for it to `Place::section` in `crates/launcher-plugins/src/plugins.rs`, with the table's name and what the plugin does. The settings window shows them from there. Then run `cargo test` twice: the first run writes the plugin's table into `src/default.toml` and `config.schema.json` and fails, and the second checks the struct's defaults against them.
 
 6. If the plugin's state doesn't depend on the machine, add it to `crates/launcher-plugins/tests/memory.rs`, with queries for it in the typing script.
 

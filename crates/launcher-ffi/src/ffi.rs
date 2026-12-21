@@ -452,6 +452,172 @@ pub fn settings_file() -> Result<String, SettingsFileError> {
         })
 }
 
+/// A setting's value in the settings window.
+#[derive(Debug, PartialEq, uniffi::Enum)]
+pub enum SettingValue {
+    Bool {
+        value: bool,
+    },
+    /// Text, a choice or a hotkey.
+    Text {
+        value: String,
+    },
+    Integer {
+        value: i64,
+    },
+    List {
+        values: Vec<String>,
+    },
+}
+
+impl From<launcher_core::SettingValue> for SettingValue {
+    fn from(value: launcher_core::SettingValue) -> Self {
+        match value {
+            launcher_core::SettingValue::Bool(value) => Self::Bool { value },
+            launcher_core::SettingValue::String(value) => Self::Text { value },
+            launcher_core::SettingValue::Integer(value) => Self::Integer { value },
+            launcher_core::SettingValue::List(values) => Self::List { values },
+        }
+    }
+}
+
+impl From<SettingValue> for launcher_core::SettingValue {
+    fn from(value: SettingValue) -> Self {
+        match value {
+            SettingValue::Bool { value } => Self::Bool(value),
+            SettingValue::Text { value } => Self::String(value),
+            SettingValue::Integer { value } => Self::Integer(value),
+            SettingValue::List { values } => Self::List(values),
+        }
+    }
+}
+
+/// What a setting takes, which decides the control the settings window draws for it.
+#[derive(Debug, PartialEq, uniffi::Enum)]
+pub enum SettingKind {
+    Bool,
+    Text,
+    Integer {
+        min: Option<i64>,
+        max: Option<i64>,
+    },
+    Choice {
+        choices: Vec<String>,
+    },
+    /// An `optional` one also takes `none`.
+    Hotkey {
+        optional: bool,
+    },
+    List,
+}
+
+impl From<launcher_core::SettingKind> for SettingKind {
+    fn from(kind: launcher_core::SettingKind) -> Self {
+        match kind {
+            launcher_core::SettingKind::Bool { .. } => Self::Bool,
+            launcher_core::SettingKind::String { .. } => Self::Text,
+            launcher_core::SettingKind::Integer { min, max, .. } => Self::Integer { min, max },
+            launcher_core::SettingKind::Choice { choices, .. } => Self::Choice { choices },
+            launcher_core::SettingKind::Hotkey { optional, .. } => Self::Hotkey { optional },
+            launcher_core::SettingKind::List { .. } => Self::List,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, uniffi::Record)]
+pub struct SettingField {
+    /// Its name in its table, which `set_setting` takes.
+    pub key: String,
+    pub title: String,
+    pub description: String,
+    pub kind: SettingKind,
+    /// What the config file gives it, or its default.
+    pub value: SettingValue,
+    pub default: SettingValue,
+}
+
+/// A table of the config file, as a section of the settings window.
+#[derive(Debug, PartialEq, uniffi::Record)]
+pub struct SettingsSection {
+    /// Where it is in the file, which `set_setting` takes: empty for the top level,
+    /// `["plugins", "kagi"]` for Kagi's.
+    pub table: Vec<String>,
+    pub title: String,
+    pub description: String,
+    pub fields: Vec<SettingField>,
+}
+
+/// What the settings window shows: every setting, built-in and external plugins' alike, with
+/// its value.
+#[derive(Debug, PartialEq, uniffi::Record)]
+pub struct SettingsForm {
+    pub sections: Vec<SettingsSection>,
+    /// Why the config file or an external plugin can't be used, as the launcher says it.
+    pub problem: Option<String>,
+}
+
+impl From<launcher_plugins::SettingsForm> for SettingsForm {
+    fn from(form: launcher_plugins::SettingsForm) -> Self {
+        let sections = form
+            .sections
+            .into_iter()
+            .map(|section| SettingsSection {
+                table: section.table,
+                title: section.title,
+                description: section.description,
+                fields: section
+                    .fields
+                    .into_iter()
+                    .map(|field| SettingField {
+                        default: field.setting.default().into(),
+                        key: field.setting.key,
+                        title: field.setting.title,
+                        description: field.setting.description,
+                        kind: field.setting.kind.into(),
+                        value: field.value.into(),
+                    })
+                    .collect(),
+            })
+            .collect();
+        Self {
+            sections,
+            problem: form.problem,
+        }
+    }
+}
+
+/// The settings window's form, read afresh from the config file and the external plugins.
+#[uniffi::export]
+pub fn settings_form() -> SettingsForm {
+    launcher_plugins::SettingsForm::read().into()
+}
+
+#[derive(Debug, uniffi::Error)]
+pub enum SettingError {
+    Refused { reason: String },
+}
+
+impl fmt::Display for SettingError {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        let Self::Refused { reason } = self;
+        formatter.write_str(reason)
+    }
+}
+
+/// Sets `key` in `table` of the config file, keeping the rest of the file as it is, after
+/// checking `value` against the setting's description; set back to its default, it's commented
+/// out. The running launcher reads it on its next reload.
+#[uniffi::export]
+pub fn set_setting(
+    table: Vec<String>,
+    key: String,
+    value: SettingValue,
+) -> Result<(), SettingError> {
+    launcher_plugins::SettingsForm::read()
+        .set(&table, &key, value.into())
+        .map_err(|reason| SettingError::Refused { reason })
+}
+
 /// Where `action` puts `window`, all in top-left-origin global coordinates; `None` for `Restore`,
 /// for a display move with only one display, and without displays.
 #[uniffi::export]

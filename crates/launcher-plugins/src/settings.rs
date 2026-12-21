@@ -1,0 +1,226 @@
+//! Every setting in the config file, described table by table: the file's defaults are generated
+//! from these descriptions, and the settings window builds its form from them, with the values
+//! the file gives.
+
+use launcher_core::{Setting, SettingKind, SettingValue};
+
+use crate::{PLACES, load};
+
+/// A table of the config file and the settings it takes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SettingsSection {
+    /// Where it is in the file: empty for the top level, `["plugins", "kagi"]` for Kagi's.
+    pub table: Vec<String>,
+    pub title: String,
+    pub description: String,
+    pub settings: Vec<Setting>,
+}
+
+impl SettingsSection {
+    /// Plugin `key`'s table, `[plugins.<key>]`: `enabled`, then the plugin's own `settings`.
+    pub(crate) fn plugin(
+        key: &str,
+        title: &str,
+        description: &str,
+        settings: Vec<Setting>,
+    ) -> Self {
+        let enabled = Setting {
+            key: "enabled".into(),
+            title: "On".into(),
+            description: "Whether the plugin answers queries.".into(),
+            kind: SettingKind::Bool { default: true },
+        };
+        Self {
+            table: vec!["plugins".into(), key.into()],
+            title: title.into(),
+            description: description.into(),
+            settings: std::iter::once(enabled).chain(settings).collect(),
+        }
+    }
+}
+
+/// The tables of the config file without external plugins, in its order: the top level, the
+/// built-in plugins' in the order their results show, then the window's.
+pub fn settings_sections() -> Vec<SettingsSection> {
+    let top_level = SettingsSection {
+        table: Vec::new(),
+        title: "General".into(),
+        description: String::new(),
+        settings: launcher_config::top_level_settings(),
+    };
+    let window = SettingsSection {
+        table: vec!["window".into()],
+        title: "Window layout".into(),
+        description: "Hotkeys that lay out the frontmost window. \"none\" turns one off.".into(),
+        settings: launcher_config::window_settings(),
+    };
+    std::iter::once(top_level)
+        .chain(PLACES.into_iter().map(|place| place.section()))
+        .chain(std::iter::once(window))
+        .collect()
+}
+
+/// A setting as the settings window shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FormField {
+    pub setting: Setting,
+    /// What the config file gives it, or its default.
+    pub value: SettingValue,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FormSection {
+    pub table: Vec<String>,
+    pub title: String,
+    pub description: String,
+    pub fields: Vec<FormField>,
+}
+
+/// What the settings window shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SettingsForm {
+    /// The tables of `settings_sections`, with the external plugins' after the built-in ones.
+    pub sections: Vec<FormSection>,
+    /// Why the config file or an external plugin can't be used, as the launcher says it.
+    pub problem: Option<String>,
+}
+
+impl SettingsForm {
+    /// The settings in the config file, and those of the external plugins in
+    /// `~/.config/launcher/plugins/`.
+    pub fn read() -> Self {
+        let (discovered, mut problems, loaded) = load();
+        if let Err(problem) = loaded {
+            problems.insert(0, problem);
+        }
+        let mut sections = settings_sections();
+        let external = discovered.into_iter().map(|plugin| {
+            let mut manifest = plugin.manifest;
+            let settings = std::mem::take(&mut manifest.settings);
+            SettingsSection::plugin(
+                &manifest.name,
+                manifest.display_name(),
+                manifest.description.as_deref().unwrap_or_default(),
+                settings,
+            )
+        });
+        // Before the window's, which ends the file.
+        let window = sections.pop();
+        sections.extend(external);
+        sections.extend(window);
+        Self::with_values(
+            sections,
+            &launcher_config::written(),
+            (!problems.is_empty()).then(|| problems.join("\n")),
+        )
+    }
+
+    /// `sections` with the values `written` gives them, when they can take them.
+    fn with_values(
+        sections: Vec<SettingsSection>,
+        written: &launcher_config::Written,
+        problem: Option<String>,
+    ) -> Self {
+        let sections = sections
+            .into_iter()
+            .map(|section| {
+                let table: Vec<&str> = section.table.iter().map(String::as_str).collect();
+                let fields = section
+                    .settings
+                    .into_iter()
+                    .map(|setting| {
+                        let value = written
+                            .get(&table, &setting.key)
+                            .and_then(|value| setting.check(value).ok())
+                            .unwrap_or_else(|| setting.default());
+                        FormField { setting, value }
+                    })
+                    .collect();
+                FormSection {
+                    table: section.table,
+                    title: section.title,
+                    description: section.description,
+                    fields,
+                }
+            })
+            .collect();
+        Self { sections, problem }
+    }
+
+    /// Sets `key` in `table`, as the form describes it, in the config file: commented out when
+    /// it's set back to its default. The running launcher reads it on its next reload.
+    pub fn set(&self, table: &[String], key: &str, value: SettingValue) -> Result<(), String> {
+        let field = self
+            .sections
+            .iter()
+            .filter(|section| section.table == table)
+            .flat_map(|section| &section.fields)
+            .find(|field| field.setting.key == key)
+            .ok_or_else(|| format!("no setting `{key}` in [{}]", table.join(".")))?;
+        let value = field.setting.check(value)?;
+        let table: Vec<&str> = table.iter().map(String::as_str).collect();
+        launcher_config::set(&table, key, &value, &field.setting.default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_form_shows_what_the_file_gives_or_the_default() {
+        let written = launcher_config::Written::parse(
+            "hotkey = \"cmd+space\"\n[plugins.kagi]\nenabled = false\npause_ms = 50\n".into(),
+        );
+        let form = SettingsForm::with_values(settings_sections(), &written, None);
+        let value = |table: &[&str], key: &str| {
+            form.sections
+                .iter()
+                .find(|section| section.table == table)
+                .and_then(|section| section.fields.iter().find(|field| field.setting.key == key))
+                .map(|field| field.value.clone())
+        };
+        assert_eq!(
+            value(&[], "hotkey"),
+            Some(SettingValue::String("cmd+space".into()))
+        );
+        assert_eq!(
+            value(&["plugins", "kagi"], "enabled"),
+            Some(SettingValue::Bool(false))
+        );
+        assert_eq!(
+            value(&["plugins", "kagi"], "pause_ms"),
+            Some(SettingValue::Integer(400)),
+            "a value the setting can't take shows the default; the problem says why"
+        );
+        assert_eq!(
+            value(&["window"], "centre"),
+            Some(SettingValue::String("ctrl+alt+c".into()))
+        );
+    }
+
+    #[test]
+    fn a_setting_the_form_doesnt_have_or_cant_take_is_refused_before_writing() {
+        let form = SettingsForm::with_values(
+            settings_sections(),
+            &launcher_config::Written::parse(String::new()),
+            None,
+        );
+        assert_eq!(
+            form.set(
+                &["plugins".into(), "kagi".into()],
+                "pause_ms",
+                SettingValue::Integer(1)
+            ),
+            Err("`pause_ms` is 1: use 100 to 5000".into())
+        );
+        assert_eq!(
+            form.set(
+                &["window".into()],
+                "nowhere",
+                SettingValue::String("none".into())
+            ),
+            Err("no setting `nowhere` in [window]".into())
+        );
+    }
+}

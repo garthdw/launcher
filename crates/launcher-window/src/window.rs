@@ -75,6 +75,52 @@ impl WindowAction {
         }
     }
 
+    /// A short name, for the settings window.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::LeftHalf => "Left half",
+            Self::RightHalf => "Right half",
+            Self::TopHalf => "Top half",
+            Self::BottomHalf => "Bottom half",
+            Self::TopLeft => "Top left",
+            Self::TopRight => "Top right",
+            Self::BottomLeft => "Bottom left",
+            Self::BottomRight => "Bottom right",
+            Self::FirstThird => "First third",
+            Self::CentreThird => "Centre third",
+            Self::LastThird => "Last third",
+            Self::Maximise => "Maximise",
+            Self::Centre => "Centre",
+            Self::Restore => "Restore",
+            Self::NextDisplay => "Next display",
+            Self::PreviousDisplay => "Previous display",
+        }
+    }
+
+    /// Where it puts the window.
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::LeftHalf => "Left half of the display.",
+            Self::RightHalf => "Right half of the display.",
+            Self::TopHalf => "Top half of the display.",
+            Self::BottomHalf => "Bottom half of the display.",
+            Self::TopLeft => "Top left quarter.",
+            Self::TopRight => "Top right quarter.",
+            Self::BottomLeft => "Bottom left quarter.",
+            Self::BottomRight => "Bottom right quarter.",
+            Self::FirstThird => "Left third.",
+            Self::CentreThird => "Centre third.",
+            Self::LastThird => "Right third.",
+            Self::Maximise => "The whole display, less the menu bar and Dock.",
+            Self::Centre => "Centred, keeping the window's size.",
+            Self::Restore => {
+                "Back to where the window was before its first layout or display move."
+            }
+            Self::NextDisplay => "To the display on the right, keeping the window's layout.",
+            Self::PreviousDisplay => "To the display on the left, keeping the window's layout.",
+        }
+    }
+
     /// Where this action puts `window`, laid out on the display holding it; `None` for `Restore`,
     /// which has no frame of its own, for a display move with only one display, and without
     /// displays.
