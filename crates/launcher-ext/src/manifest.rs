@@ -56,6 +56,8 @@ pub struct Manifest {
     pub prefixes: Vec<PrefixContribution>,
     #[serde(default, rename = "provider")]
     pub providers: Vec<ProviderContribution>,
+    #[serde(default, rename = "fallback")]
+    pub fallbacks: Vec<FallbackContribution>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -119,6 +121,20 @@ pub struct ProviderContribution {
     pub id: String,
     #[serde(default = "default_provider_min_chars")]
     pub min_chars: usize,
+    pub timeout_ms: Option<u64>,
+}
+
+/// A row offered when no plugin answers the query, if the settings list it.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FallbackContribution {
+    pub id: String,
+    /// Row title; `{query}` is replaced with the query.
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub icon: Option<WireIcon>,
+    /// Muted status shown while the `invoke` runs; defaults to `Running…`.
+    pub busy: Option<String>,
     pub timeout_ms: Option<u64>,
 }
 
@@ -189,9 +205,14 @@ fn validate(manifest: &Manifest) -> Result<(), String> {
             PAUSE_BOUNDS_MS.end()
         ));
     }
-    if manifest.commands.is_empty() && manifest.prefixes.is_empty() && manifest.providers.is_empty()
+    if manifest.commands.is_empty()
+        && manifest.prefixes.is_empty()
+        && manifest.providers.is_empty()
+        && manifest.fallbacks.is_empty()
     {
-        return Err("plugin must declare at least one command, prefix or provider".into());
+        return Err(
+            "plugin must declare at least one command, prefix, provider or fallback".into(),
+        );
     }
 
     let mut command_ids = HashSet::new();
@@ -261,6 +282,25 @@ fn validate(manifest: &Manifest) -> Result<(), String> {
         }
     }
 
+    let mut fallback_ids = HashSet::new();
+    for fallback in &manifest.fallbacks {
+        if fallback.id.trim().is_empty() {
+            return Err("fallback `id` must not be empty".into());
+        }
+        if !fallback_ids.insert(fallback.id.as_str()) {
+            return Err(format!("duplicate fallback id `{}`", fallback.id));
+        }
+        if fallback.title.trim().is_empty() {
+            return Err(format!("fallback `{}` must have a title", fallback.id));
+        }
+        if let Some(timeout_ms) = fallback.timeout_ms {
+            check_timeout(
+                &format!("fallback `{}` timeout_ms", fallback.id),
+                timeout_ms,
+            )?;
+        }
+    }
+
     Ok(())
 }
 
@@ -321,6 +361,23 @@ mod tests {
             "name = \"x\"\nexec = \"x\"\npermissions = [\"paste\"]\n[[command]]\nid = \"a\"\ntitle = \"A\"\npaste = \"p\"\n",
         );
         assert!(manifest.is_ok_and(|manifest| manifest.may_paste()));
+    }
+
+    #[test]
+    fn a_fallback_alone_is_enough() {
+        let manifest = parse(
+            "name = \"web\"\nexec = \"web\"\n[[fallback]]\nid = \"search\"\ntitle = \"Search for {query}\"\n",
+        );
+        assert!(manifest.is_ok_and(|manifest| manifest.fallbacks[0].id == "search"));
+        let fallback = |body: &str| parse(&format!("name = \"x\"\nexec = \"x\"\n{body}"));
+        assert_eq!(
+            fallback(
+                "[[fallback]]\nid = \"a\"\ntitle = \"A\"\n[[fallback]]\nid = \"a\"\ntitle = \"B\"\n"
+            ),
+            Err("duplicate fallback id `a`".into())
+        );
+        assert!(fallback("[[fallback]]\nid = \"a\"\ntitle = \" \"\n").is_err());
+        assert!(fallback("[[fallback]]\nid = \"a\"\ntitle = \"A\"\ntimeout_ms = 1\n").is_err());
     }
 
     #[test]

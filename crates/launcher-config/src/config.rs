@@ -24,6 +24,9 @@ pub struct Config {
     /// Shows an item in the menu bar to open the launcher or the config file, reload settings,
     /// launch at login and quit. Off by default, since showing it takes about 2 MB.
     pub menu_bar: bool,
+    /// Rows offered when no plugin answers a query, in this order: a built-in plugin by its
+    /// `[plugins]` name, or an external plugin's `[[fallback]]` as `plugin.id`.
+    pub fallbacks: Vec<String>,
     pub plugins: EnabledPlugins,
     pub calculator: Calculator,
     pub kagi: Kagi,
@@ -43,6 +46,7 @@ impl Default for Config {
                 shift: false,
             },
             menu_bar: false,
+            fallbacks: Vec::new(),
             plugins: EnabledPlugins::default(),
             calculator: Calculator::default(),
             kagi: Kagi::default(),
@@ -485,6 +489,7 @@ mod tests {
             r#"
             hotkey = "cmd+space"
             menu_bar = true
+            fallbacks = ["gh.search", "kagi"]
             [plugins]
             jwt = false
             gh-prs = false
@@ -503,6 +508,7 @@ mod tests {
         };
         assert_eq!(config.hotkey, parsed("cmd+space"));
         assert!(config.menu_bar);
+        assert_eq!(config.fallbacks, ["gh.search", "kagi"]);
         assert_eq!(
             config.plugins,
             EnabledPlugins {
@@ -682,6 +688,7 @@ mod tests {
         let expected = serde_json::json!({
             "hotkey": config.hotkey.to_string(),
             "menu_bar": config.menu_bar,
+            "fallbacks": config.fallbacks,
             "plugins": serde_json::to_value(config.plugins)?,
             "calculator": serde_json::to_value(config.calculator)?,
             "kagi": serde_json::to_value(&config.kagi)?,

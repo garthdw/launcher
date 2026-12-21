@@ -42,6 +42,7 @@ The file starts with a `#:schema` line. Editors that read it, such as those usin
 |---------|---------|------|
 | `hotkey` | `"alt+space"` | Opens the panel. |
 | `menu_bar` | `false` | Shows a menu bar item to open the panel or the settings file, reload the settings, switch launch at login and quit. It takes about 2 MB, so it's off by default. |
+| `fallbacks` | `[]` | Rows offered when nothing answers a query, such as a web search for it, in this order. Name an external plugin's [fallback](external-plugins/reference.md#fallbacks) by the plugin's `name` and the fallback's `id`, joined by `.`, such as `"web-search.duckduckgo"`. Empty turns them off. |
 
 ## Hotkeys
 

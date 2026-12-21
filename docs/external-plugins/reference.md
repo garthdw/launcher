@@ -33,6 +33,7 @@ Run `Launcher plugin schema` to print the JSON schema for `plugin.toml`.
 | `command` | `[]` | Static commands in `[[command]]` tables, fuzzy-matched without running the executable. |
 | `prefix` | `[]` | Prefix rows in `[[prefix]]` tables. |
 | `provider` | `[]` | Search sources in `[[provider]]` tables. |
+| `fallback` | `[]` | Rows for queries nothing else answers, in `[[fallback]]` tables. |
 
 ### Commands
 
@@ -77,6 +78,28 @@ A `[[provider]]` receives a debounced `query` once you type at least `min_chars`
 | `min_chars` | Minimum query length before sending a `query`. Defaults to `2`. |
 | `timeout_ms` | Optional timeout override. |
 
+### Fallbacks
+
+A `[[fallback]]` offers a row when nothing else answers the query, such as a search for it. It shows only once `fallbacks` in `config.toml` lists it as the plugin's `name` and its `id` joined by `.`, in the order that list gives:
+
+```toml
+fallbacks = ["web-search.duckduckgo"]
+```
+
+- The row shows when no plugin has a row to run, below any that only say something, such as an error. Launcher waits for every plugin still loading, so a provider's later results never replace it.
+- The row needs no process. Pressing ↵ sends an `invoke` with the fallback's `id` as the contribution and the whole query as `arg`.
+
+| Setting | Description |
+|---------|-------------|
+| `id` | Unique fallback identifier. |
+| `title` | Row title. `{query}` becomes the query. |
+| `subtitle` | Optional row subtitle. |
+| `icon` | Optional icon name or table. |
+| `busy` | Status text shown while `invoke` runs. Defaults to `Running…`. |
+| `timeout_ms` | Optional timeout override. |
+
+The [web search example](https://github.com/garthdw/launcher/tree/main/examples/plugins/web-search) offers a DuckDuckGo search.
+
 ## Protocol
 
 Launcher and the plugin exchange one JSON object per line over stdin and stdout.
@@ -92,7 +115,7 @@ Launcher sends one request per line on stdin:
 ```
 
 - `query`: asks a dynamic `[[prefix]]` or `[[provider]]` for items.
-- `invoke`: runs a `[[command]]`, a non-dynamic `[[prefix]]`, or an item's `{"invoke": "..."}` action or ⌘K entry, with that entry's contribution. Includes `arg` for prefixes and `data` when the item provided it.
+- `invoke`: runs a `[[command]]`, a non-dynamic `[[prefix]]`, a `[[fallback]]`, or an item's `{"invoke": "..."}` action or ⌘K entry, with that entry's contribution. Includes `arg` for prefixes and fallbacks, and `data` when the item provided it.
 - `cancel`: sent to a `persistent` plugin when the user types again, hides the panel or the request times out.
 
 ### Answers

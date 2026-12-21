@@ -18,6 +18,11 @@
 # terminal. Either way, ⌘Q in the launcher quits and ⌘, opens this file.
 #menu_bar = false
 
+# Rows offered when no plugin answers a query, such as a web search for it, in this order.
+# Name an external plugin's fallback by the plugin's name and the fallback's id, joined by ".",
+# such as "gh.search". Empty turns them off.
+#fallbacks = []
+
 # Which plugins answer queries.
 [plugins]
 # Arithmetic, units and currencies.

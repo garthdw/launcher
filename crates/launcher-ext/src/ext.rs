@@ -25,6 +25,8 @@ use crate::protocol::{Request, Response, Row, WireAction};
 
 const PREFIX_RELEVANCE: u8 = 95;
 const COMMAND_MIN_RELEVANCE: u8 = 50;
+/// Shown while an `invoke` runs, unless the manifest says otherwise.
+const BUSY: &str = "Running…";
 
 /// JSON Schema for `plugin.toml`, printed by `Launcher plugin schema`.
 pub const SCHEMA: &str = include_str!("../plugin.schema.json");
@@ -169,8 +171,6 @@ pub struct ExternalPlugin {
     last_query: String,
     /// Last answered dynamic rows for a contribution, filtered in place while a refined query loads.
     last_answered: Option<(String, Vec<Row>)>,
-    /// True while a dynamic prefix query is debouncing or waiting for its answer.
-    pending_prefix: bool,
 }
 
 #[derive(Clone)]
@@ -212,6 +212,18 @@ struct WorkerState {
     invoke_status: InvokeStatus,
     /// Action produced by a finished `invoke`, waiting for `take_action`.
     pending_action: Option<Action>,
+}
+
+impl WorkerState {
+    /// Stops the request in flight, which then answers nothing, so the plugin isn't loading.
+    fn cancel_query(&mut self) {
+        if let Some(cancel) = self.active_query_cancel.take() {
+            cancel.cancel();
+        }
+        if let Some((_, QueryProgress::Pending)) = self.queried {
+            self.queried = None;
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -264,7 +276,6 @@ impl ExternalPlugin {
             last_rows: Vec::new(),
             last_query: String::new(),
             last_answered: None,
-            pending_prefix: false,
         }
     }
 
@@ -297,13 +308,15 @@ impl ExternalPlugin {
             }
         };
 
+        let in_flight_for_another =
+            latest.is_none() && matches!(state.queried, Some((_, QueryProgress::Pending)));
         let next_wanted = job.filter(|_| !settled);
         let changed =
             state.wanted.as_ref().map(|job| &job.key) != next_wanted.as_ref().map(|job| &job.key);
+        if changed || in_flight_for_another {
+            state.cancel_query();
+        }
         if changed {
-            if let Some(cancel) = state.active_query_cancel.take() {
-                cancel.cancel();
-            }
             state.wanted = next_wanted;
             state.typed += 1;
             self.shared.wake.notify_one();
@@ -333,13 +346,29 @@ impl ExternalPlugin {
         snapshot
     }
 
+    /// What ↵ on a row the manifest describes invokes, with the manifest's busy text and
+    /// timeout for it, or the defaults.
+    fn invoke_target(
+        &self,
+        contribution: &str,
+        arg: Option<&str>,
+        busy: Option<&str>,
+        timeout_ms: Option<u64>,
+    ) -> InvokeTarget {
+        InvokeTarget {
+            contribution: contribution.to_owned(),
+            arg: arg.map(str::to_owned),
+            data: None,
+            busy: busy.unwrap_or(BUSY).to_owned(),
+            timeout: self.manifest.timeout(timeout_ms),
+        }
+    }
+
     fn cancel_in_flight(&mut self) {
         let mut state = lock(&self.shared.state);
         state.wanted = None;
         state.typed += 1;
-        if let Some(cancel) = state.active_query_cancel.take() {
-            cancel.cancel();
-        }
+        state.cancel_query();
         if let InvokeStatus::Busy { cancel, .. } =
             std::mem::replace(&mut state.invoke_status, InvokeStatus::Idle)
         {
@@ -361,9 +390,7 @@ impl Drop for ExternalPlugin {
             let mut state = lock(&self.shared.state);
             state.stopped = true;
             state.wanted = None;
-            if let Some(cancel) = state.active_query_cancel.take() {
-                cancel.cancel();
-            }
+            state.cancel_query();
             if let InvokeStatus::Busy { cancel, .. } =
                 std::mem::replace(&mut state.invoke_status, InvokeStatus::Idle)
             {
@@ -408,14 +435,12 @@ impl Plugin for ExternalPlugin {
         if query.is_empty() {
             self.want_query(None);
             self.last_answered = None;
-            self.pending_prefix = false;
             return Vec::new();
         }
 
         if !self.available() {
             self.want_query(None);
             self.last_answered = None;
-            self.pending_prefix = false;
             return Vec::new();
         }
 
@@ -442,7 +467,6 @@ impl Plugin for ExternalPlugin {
 
         let mut rows: Vec<ShownRow> = Vec::new();
         let mut dynamic_job: Option<QueryJob> = None;
-        let mut is_dynamic_prefix = false;
 
         // 1. Prefix contributions.
         for prefix in &self.manifest.prefixes {
@@ -454,7 +478,6 @@ impl Plugin for ExternalPlugin {
                     .map_or(Icon::Plugin, |icon| icon.to_core());
                 if prefix.dynamic {
                     if arg.chars().count() >= prefix.min_chars {
-                        is_dynamic_prefix = true;
                         dynamic_job = Some(QueryJob {
                             key: QueryKey {
                                 contribution: prefix.id.clone(),
@@ -491,13 +514,12 @@ impl Plugin for ExternalPlugin {
                         item,
                         detail: Vec::new(),
                         actions: Vec::new(),
-                        invokes: vec![InvokeTarget {
-                            contribution: prefix.id.clone(),
-                            arg: Some(arg.to_owned()),
-                            data: None,
-                            busy: prefix.busy.clone().unwrap_or_else(|| "Running…".into()),
-                            timeout: self.manifest.timeout(prefix.timeout_ms),
-                        }],
+                        invokes: vec![self.invoke_target(
+                            &prefix.id,
+                            Some(arg),
+                            prefix.busy.as_deref(),
+                            prefix.timeout_ms,
+                        )],
                     });
                 }
                 break;
@@ -528,13 +550,12 @@ impl Plugin for ExternalPlugin {
                 } else if let Some(contribution) = &command.invoke {
                     (
                         WireAction::Invoke(contribution.clone()).into_core(false),
-                        vec![InvokeTarget {
-                            contribution: contribution.clone(),
-                            arg: None,
-                            data: None,
-                            busy: command.busy.clone().unwrap_or_else(|| "Running…".into()),
-                            timeout: self.manifest.timeout(command.timeout_ms),
-                        }],
+                        vec![self.invoke_target(
+                            contribution,
+                            None,
+                            command.busy.as_deref(),
+                            command.timeout_ms,
+                        )],
                     )
                 } else {
                     continue;
@@ -589,7 +610,6 @@ impl Plugin for ExternalPlugin {
         if job_key.is_none() {
             self.last_answered = None;
         }
-        self.pending_prefix = false;
         match self.want_query(dynamic_job) {
             Some(QueryProgressSnapshot::Answered(dynamic_rows)) => {
                 if let Some(key) = job_key {
@@ -607,7 +627,6 @@ impl Plugin for ExternalPlugin {
                 });
             }
             Some(QueryProgressSnapshot::Pending) | None => {
-                self.pending_prefix = is_dynamic_prefix;
                 if let (Some(key), Some((cached_contribution, cached_rows))) =
                     (job_key, &self.last_answered)
                     && *cached_contribution == key.contribution
@@ -629,6 +648,42 @@ impl Plugin for ExternalPlugin {
         let items = rows.iter().map(|row| row.item.clone()).collect();
         self.last_rows = rows;
         items
+    }
+
+    /// Asked after `query`, so the row joins those `invoke` looks up.
+    fn fallback(&mut self, id: &str, query: &str) -> Option<Item> {
+        if !self.available() {
+            return None;
+        }
+        let fallback = self
+            .manifest
+            .fallbacks
+            .iter()
+            .find(|fallback| fallback.id == id)?;
+        let item = Item {
+            title: fallback.title.replace("{query}", query),
+            subtitle: fallback.subtitle.clone().unwrap_or_default(),
+            icon: fallback
+                .icon
+                .as_ref()
+                .map_or(Icon::Plugin, |icon| icon.to_core()),
+            action: WireAction::Invoke(fallback.id.clone()).into_core(false),
+            has_detail: false,
+            relevance: 0,
+        };
+        let target = self.invoke_target(
+            &fallback.id,
+            Some(query),
+            fallback.busy.as_deref(),
+            fallback.timeout_ms,
+        );
+        self.last_rows.push(ShownRow {
+            item: item.clone(),
+            detail: Vec::new(),
+            actions: Vec::new(),
+            invokes: vec![target],
+        });
+        Some(item)
     }
 
     fn detail(&mut self, _query: &str, item: &Item) -> Vec<Section> {
@@ -794,16 +849,13 @@ impl Plugin for ExternalPlugin {
 
     fn hidden(&mut self) {
         self.last_answered = None;
-        self.pending_prefix = false;
         self.cancel_in_flight();
     }
 
     fn loading(&self) -> bool {
-        if self.pending_prefix {
-            return true;
-        }
         let state = lock(&self.shared.state);
-        matches!(state.queried, Some((_, QueryProgress::Pending)))
+        state.wanted.is_some()
+            || matches!(state.queried, Some((_, QueryProgress::Pending)))
             || matches!(state.invoke_status, InvokeStatus::Busy { .. })
     }
 }
@@ -816,7 +868,7 @@ fn push_dynamic_rows(rows: &mut Vec<ShownRow>, dynamic_rows: Vec<Row>, timeout: 
                 contribution: contribution.to_owned(),
                 arg: None,
                 data: row.data.clone(),
-                busy: "Running…".into(),
+                busy: BUSY.into(),
                 timeout,
             })
             .collect();
@@ -1243,6 +1295,63 @@ done
     }
 
     #[test]
+    fn a_fallback_invokes_the_plugin_with_the_whole_query() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let folder = tempfile::tempdir()?;
+        let script = r#"#!/bin/sh
+read -r line
+id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+arg=$(printf '%s' "$line" | sed -n 's/.*"arg":"\([^"]*\)".*/\1/p')
+printf '{"id":%s,"action":{"open_url":"https://example.com/?q=%s"}}\n' "$id" "$arg"
+"#;
+        let (mut plugin, rx) = make_plugin(
+            folder.path(),
+            "name = \"web\"\nexec = \"web.sh\"\n[[fallback]]\nid = \"search\"\ntitle = \"Search the web for {query}\"\nsubtitle = \"Example\"\nicon = \"search\"\n",
+            "web.sh",
+            script,
+        )?;
+        assert!(plugin.query("rust lang").is_empty());
+        assert_eq!(plugin.fallback("other", "rust lang"), None);
+        let Some(row) = plugin.fallback("search", "rust lang") else {
+            panic!("expected the fallback's row");
+        };
+        assert_eq!(
+            (row.title.as_str(), row.subtitle.as_str(), &row.icon),
+            ("Search the web for rust lang", "Example", &Icon::Search)
+        );
+        plugin.invoke("rust lang", &row);
+        rx.recv_timeout(Duration::from_secs(2))?;
+        assert_eq!(
+            plugin.take_action(),
+            Some(Action::OpenUrl("https://example.com/?q=rust lang".into()))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_provider_is_loading_only_while_its_query_is_wanted()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (mut plugin, rx) = make_plugin(
+            folder.path(),
+            "name = \"slow\"\nexec = \"slow.sh\"\npause_ms = 50\n[[provider]]\nid = \"search\"\n",
+            "slow.sh",
+            "#!/bin/sh\nread -r line\nsleep 5\n",
+        )?;
+        plugin.query("ab");
+        assert!(plugin.loading(), "loading while typing pauses");
+        thread::sleep(Duration::from_millis(300));
+        assert!(plugin.loading(), "loading while the request runs");
+        plugin.query("a");
+        assert!(
+            !plugin.loading(),
+            "a query too short for the provider cancels it"
+        );
+        assert!(rx.try_recv().is_err());
+        Ok(())
+    }
+
+    #[test]
     fn discover_reports_bad_manifests_and_keeps_good_ones() -> Result<(), Box<dyn std::error::Error>>
     {
         let folder = tempfile::tempdir()?;
@@ -1272,7 +1381,7 @@ done
             .map(|plugin| plugin.manifest.name.as_str())
             .collect();
         names.sort_unstable();
-        assert_eq!(names, ["clipboard", "snippets"]);
+        assert_eq!(names, ["clipboard", "snippets", "web-search"]);
     }
 
     #[test]
