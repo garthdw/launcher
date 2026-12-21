@@ -591,6 +591,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     /// does. IDs aren't reused, so a press queued before a reload can't run another binding.
     var hotkeys: [UInt32: (ref: EventHotKeyRef, action: () -> Void)] = [:]
     var nextHotkeyID: UInt32 = 0
+    /// The hotkeys the settings ask for.
+    var bindings: [HotkeyBinding] = []
     /// Problems with the settings that came while an alert about earlier ones showed; shown
     /// after it, rather than in an alert on top.
     var pendingProblems: [String]?
@@ -685,12 +687,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     /// Registers the settings' hotkeys in place of those from before, and shows what's wrong
     /// with the settings, if anything.
     func apply(_ settings: Settings) {
-        for hotkey in hotkeys.values {
-            UnregisterEventHotKey(hotkey.ref)
-        }
-        hotkeys = [:]
+        bindings = settings.bindings
         showStatusItem(settings.menuBar)
-        let problems = [settings.problem].compactMap { $0 } + settings.bindings.compactMap(register)
+        let problems = [settings.problem].compactMap { $0 } + registerHotkeys()
         problems.forEach(log)
         // The alert's modal loop still runs reloads, so a save while it shows lands here.
         guard !showingProblems else {
@@ -784,6 +783,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         ) == .alertFirstButtonReturn {
             SMAppService.openSystemSettingsLoginItems()
         }
+    }
+
+    /// Registers the bindings' hotkeys in place of those from before; returns why any couldn't be.
+    func registerHotkeys() -> [String] {
+        for hotkey in hotkeys.values {
+            UnregisterEventHotKey(hotkey.ref)
+        }
+        hotkeys = [:]
+        return bindings.compactMap(register)
     }
 
     /// Its action runs when the hotkey is pressed, whichever app is frontmost. Returns why it
