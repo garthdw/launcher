@@ -3,12 +3,15 @@
 //! secret store also shows Kagi's results, fetched in the background once typing pauses.
 
 use std::io::{self, Read};
+use std::ops::RangeInclusive;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
 use launcher_core::markdown::escape;
-use launcher_core::{Action, Icon, Item, Plugin, ResultsChanged, Section, log};
+use launcher_core::{
+    Action, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, log,
+};
 use serde::Deserialize;
 use url::Url;
 
@@ -22,6 +25,9 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 const RESULTS: usize = 8;
 /// The prefix says the query is for Kagi.
 const RELEVANCE: u8 = 100;
+/// Typing pauses `pause_ms` may set. Shorter pauses search half-typed words, each a paid search;
+/// longer ones seem broken.
+pub const PAUSES_MS: RangeInclusive<u16> = 100..=5000;
 
 /// Searches the API for the terms; swapped out in tests.
 type Search = Arc<dyn Fn(&str) -> Outcome + Send + Sync>;
@@ -247,6 +253,33 @@ fn next_search(shared: &Shared, pause: Duration) -> Option<String> {
 impl Plugin for Kagi {
     fn name(&self) -> &str {
         NAME
+    }
+
+    fn settings() -> Vec<Setting> {
+        vec![
+            Setting {
+                key: "prefix".into(),
+                title: "Prefix".into(),
+                description: "The word that starts a search, followed by a space, so nothing \
+                    else typed reaches Kagi."
+                    .into(),
+                kind: SettingKind::String {
+                    default: "k".into(),
+                },
+            },
+            Setting {
+                key: "pause_ms".into(),
+                title: "Typing pause".into(),
+                description: "How long typing must pause, in milliseconds, before a search goes \
+                    to the API, which charges for each."
+                    .into(),
+                kind: SettingKind::Integer {
+                    default: 400,
+                    min: Some((*PAUSES_MS.start()).into()),
+                    max: Some((*PAUSES_MS.end()).into()),
+                },
+            },
+        ]
     }
 
     fn query(&mut self, query: &str) -> Vec<Item> {

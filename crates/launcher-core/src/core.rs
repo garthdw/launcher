@@ -9,6 +9,9 @@ use std::time::{Duration, Instant};
 
 pub mod fuzzy;
 pub mod markdown;
+mod setting;
+
+pub use setting::{Setting, SettingKind, SettingValue};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -543,6 +546,15 @@ pub fn throttle(changed: ResultsChanged, interval: Duration) -> ResultsChanged {
 pub trait Plugin {
     /// Heads the plugin's results.
     fn name(&self) -> &str;
+
+    /// The settings the user can set in the plugin's table of the settings file, beside
+    /// `enabled`. Needs no running plugin, so a plugin that's off still describes them.
+    fn settings() -> Vec<Setting>
+    where
+        Self: Sized,
+    {
+        Vec::new()
+    }
 
     /// Runs on the UI thread for every keystroke, so it must stay well under a frame. The query
     /// is trimmed, and empty once cleared.
