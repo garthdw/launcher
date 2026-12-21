@@ -42,11 +42,10 @@ struct SettingsView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $selected) {
-                ForEach(model.form.sections.filter { !isPlugin($0) }.prefix(1), id: \.table) { sidebarRow($0) }
+                ForEach(model.form.sections.filter { !isPlugin($0) }, id: \.table) { sidebarRow($0) }
                 Section("Plugins") {
                     ForEach(model.form.sections.filter(isPlugin), id: \.table) { sidebarRow($0) }
                 }
-                ForEach(model.form.sections.filter { !isPlugin($0) }.dropFirst(), id: \.table) { sidebarRow($0) }
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200)
         } detail: {

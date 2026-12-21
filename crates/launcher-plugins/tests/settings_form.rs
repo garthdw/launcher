@@ -72,6 +72,24 @@ fn a_setting_set_in_the_form_is_in_the_file_and_the_form_read_again()
     let form = SettingsForm::read();
     assert_eq!(form.problem, None);
     assert_eq!(
+        form.sections
+            .iter()
+            .map(|section| section.title.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "General",
+            "Window layout",
+            "Apps",
+            "Calculator",
+            "Cron schedule",
+            "Developer tools",
+            "JSON Web Token",
+            "Kagi",
+            "repos",
+            "System Settings",
+        ]
+    );
+    assert_eq!(
         value(&form, &["plugins", "repos"], "org"),
         Some(SettingValue::String("acme".into()))
     );

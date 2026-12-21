@@ -79,7 +79,8 @@ pub struct FormSection {
 /// What the settings window shows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SettingsForm {
-    /// The tables of `settings_sections`, with the external plugins' after the built-in ones.
+    /// The tables of `settings_sections` and the external plugins': the launcher's own first,
+    /// then every plugin's by title.
     pub sections: Vec<FormSection>,
     /// Why the config file or an external plugin can't be used, as the launcher says it.
     pub problem: Option<String>,
@@ -104,10 +105,12 @@ impl SettingsForm {
                 settings,
             )
         });
-        // Before the window's, which ends the file.
-        let window = sections.pop();
         sections.extend(external);
-        sections.extend(window);
+        // A stable sort, so the launcher's own keep the file's order.
+        sections.sort_by_cached_key(|section| {
+            let plugin = section.table.first().is_some_and(|part| part == "plugins");
+            (plugin, plugin.then(|| section.title.to_lowercase()))
+        });
         Self::with_values(
             sections,
             &launcher_config::written(),
