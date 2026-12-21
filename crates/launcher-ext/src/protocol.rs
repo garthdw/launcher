@@ -64,6 +64,7 @@ impl Context {
                     SettingValue::Bool(value) => Value::from(value),
                     SettingValue::String(value) => Value::from(value),
                     SettingValue::Integer(value) => Value::from(value),
+                    SettingValue::List(values) => Value::from(values),
                 };
                 (setting.key.clone(), value)
             })

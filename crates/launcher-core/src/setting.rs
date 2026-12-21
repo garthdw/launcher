@@ -1,5 +1,9 @@
-//! Settings a plugin declares, which the user sets under `[plugins.<name>]` in the settings
-//! file: a built-in plugin through `Plugin::settings`, an external one in `[[setting]]` tables.
+//! Settings in the settings file. Plugins declare theirs, which the user sets under
+//! `[plugins.<name>]`: a built-in plugin through `Plugin::settings`, an external one in
+//! `[[setting]]` tables. The launcher's own, such as its hotkeys, are described the same way, so
+//! one description gives the settings window its form and the file its defaults.
+
+use crate::Hotkey;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Setting {
@@ -29,13 +33,24 @@ pub enum SettingKind {
         default: String,
         choices: Vec<String>,
     },
+    /// A hotkey, written as `ctrl+alt+left`; an `optional` one also takes `none`, for no hotkey.
+    Hotkey {
+        default: Hotkey,
+        optional: bool,
+    },
+    /// Text, in order.
+    List {
+        default: Vec<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SettingValue {
     Bool(bool),
+    /// Text, a choice or a hotkey.
     String(String),
     Integer(i64),
+    List(Vec<String>),
 }
 
 impl Setting {
@@ -46,6 +61,8 @@ impl Setting {
                 SettingValue::String(default.clone())
             }
             SettingKind::Integer { default, .. } => SettingValue::Integer(*default),
+            SettingKind::Hotkey { default, .. } => SettingValue::String(default.to_string()),
+            SettingKind::List { default } => SettingValue::List(default.clone()),
         }
     }
 
@@ -54,7 +71,16 @@ impl Setting {
         let key = &self.key;
         match (&self.kind, &value) {
             (SettingKind::Bool { .. }, SettingValue::Bool(_))
-            | (SettingKind::String { .. }, SettingValue::String(_)) => Ok(value),
+            | (SettingKind::String { .. }, SettingValue::String(_))
+            | (SettingKind::List { .. }, SettingValue::List(_)) => Ok(value),
+            (SettingKind::Hotkey { optional, .. }, SettingValue::String(text)) => {
+                if *optional && text == "none" {
+                    return Ok(value);
+                }
+                text.parse::<Hotkey>()
+                    .map_err(|problem| format!("`{key}`: {problem}"))?;
+                Ok(value)
+            }
             (SettingKind::Integer { min, max, .. }, SettingValue::Integer(number)) => {
                 if min.is_some_and(|min| *number < min) || max.is_some_and(|max| *number > max) {
                     return Err(format!("`{key}` is {number}: use {}", range(*min, *max)));
@@ -88,6 +114,8 @@ impl SettingKind {
             Self::String { .. } => "text",
             Self::Integer { .. } => "a whole number",
             Self::Choice { .. } => "one of its choices, in quotes",
+            Self::Hotkey { .. } => "a hotkey, in quotes",
+            Self::List { .. } => "a list of text",
         }
     }
 }
@@ -158,6 +186,35 @@ mod tests {
         assert_eq!(
             setting(SettingKind::Bool { default: false }).check(SettingValue::Integer(1)),
             Err("`it` takes true or false".into())
+        );
+    }
+
+    #[test]
+    fn a_hotkey_parses_and_only_an_optional_one_takes_none() {
+        let hotkey = |optional| {
+            setting(SettingKind::Hotkey {
+                default: Hotkey {
+                    key: crate::Key::Space,
+                    control: false,
+                    option: true,
+                    command: false,
+                    shift: false,
+                },
+                optional,
+            })
+        };
+        assert_eq!(
+            hotkey(false).default(),
+            SettingValue::String("alt+space".into())
+        );
+        let none = SettingValue::String("none".into());
+        assert_eq!(hotkey(true).check(none.clone()), Ok(none.clone()));
+        assert!(hotkey(false).check(none).is_err());
+        assert_eq!(
+            hotkey(false).check(SettingValue::String("shift+space".into())),
+            Err(
+                "`it`: `shift+space` needs ctrl, alt or cmd, so it doesn't take over typing".into()
+            )
         );
     }
 }

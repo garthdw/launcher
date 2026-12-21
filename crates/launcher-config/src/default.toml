@@ -1,13 +1,13 @@
 #:schema https://raw.githubusercontent.com/garthdw/launcher/main/crates/launcher-config/config.schema.json
 
-# Launcher settings. Every setting is commented out at its default: remove the "#" in front
-# of one to change it, and later versions' defaults still reach the rest. The launcher reads
-# this file again on ⌘R in its panel; a mistake keeps the settings from before and says what's wrong.
+# Launcher settings. Every setting is commented out at its default: remove the "#" in front of
+# one to change it, and later versions' defaults still reach the rest. The launcher reads this
+# file again on ⌘R in its panel; a mistake keeps the settings from before and says what's wrong.
 #
 # A hotkey is modifiers and a key joined by "+", such as "ctrl+alt+left".
 #   Modifiers: ctrl, alt (or opt), cmd and shift. Each hotkey needs ctrl, alt or cmd.
-#   Keys: a letter, a digit, left, right, up, down, return, delete or space, named by their
-#   place on a US keyboard.
+#   Keys: a letter, a digit, left, right, up, down, return, delete or space, named by their place
+#   on a US keyboard.
 
 # Opens the launcher.
 #hotkey = "alt+space"
@@ -18,9 +18,9 @@
 # terminal. Either way, ⌘Q in the launcher quits and ⌘, opens this file.
 #menu_bar = false
 
-# Rows offered when no plugin answers a query, such as a web search for it, in this order.
-# Name an external plugin's fallback by the plugin's name and the fallback's id, joined by ".",
-# such as "gh.search". Empty turns them off.
+# Rows offered when no plugin answers a query, such as a web search for it, in this order. Name
+# an external plugin's fallback by the plugin's name and the fallback's id, joined by ".", such
+# as "gh.search". Empty turns them off.
 #fallbacks = []
 
 # Plugins, each in a table of its own. `enabled = false` turns one off. External plugins in
@@ -74,24 +74,37 @@
 # for each. From 100 to 5000.
 #pause_ms = 400
 
-# Lay out the frontmost window. "none" turns a hotkey off.
+# Hotkeys that lay out the frontmost window. "none" turns one off.
 [window]
+# Left half of the display.
 #left_half = "ctrl+alt+left"
+# Right half of the display.
 #right_half = "ctrl+alt+right"
+# Top half of the display.
 #top_half = "ctrl+alt+up"
+# Bottom half of the display.
 #bottom_half = "ctrl+alt+down"
+# Top left quarter.
 #top_left = "ctrl+alt+u"
+# Top right quarter.
 #top_right = "ctrl+alt+i"
+# Bottom left quarter.
 #bottom_left = "ctrl+alt+j"
+# Bottom right quarter.
 #bottom_right = "ctrl+alt+k"
+# Left third.
 #first_third = "ctrl+alt+d"
+# Centre third.
 #centre_third = "ctrl+alt+f"
+# Right third.
 #last_third = "ctrl+alt+g"
+# The whole display, less the menu bar and Dock.
 #maximise = "ctrl+alt+return"
-# Keeps the window's size.
+# Centred, keeping the window's size.
 #centre = "ctrl+alt+c"
 # Back to where the window was before its first layout or display move.
 #restore = "ctrl+alt+delete"
-# To the display on the right or left, keeping the window's layout.
+# To the display on the right, keeping the window's layout.
 #next_display = "ctrl+alt+cmd+right"
+# To the display on the left, keeping the window's layout.
 #previous_display = "ctrl+alt+cmd+left"

@@ -15,9 +15,13 @@ use launcher_core::{
 use launcher_cron::Cron;
 use launcher_devtools::DevTools;
 use launcher_ext::{Discovered, ExternalPlugin, SharedEnv};
+
+mod settings;
+
 use launcher_jwt::Jwt;
 use launcher_kagi::Kagi;
 use launcher_system_settings::SystemSettings;
+pub use settings::{SettingsSection, settings_sections};
 
 /// The least time between the shell's redraws for plugins' background work, so streamed answers
 /// show smoothly without costing a frame each.
@@ -56,21 +60,6 @@ const PLACES: [Place; 7] = [
     Place::SystemSettings,
     Place::Kagi,
 ];
-
-/// A built-in plugin's table in the config file.
-pub struct PluginSection {
-    /// Its name under `[plugins]`.
-    pub key: &'static str,
-    /// What the plugin does.
-    pub description: &'static str,
-    /// The settings beside `enabled`.
-    pub settings: Vec<Setting>,
-}
-
-/// The tables of the built-in plugins in the config file, in the order their results show.
-pub fn plugin_sections() -> Vec<PluginSection> {
-    PLACES.into_iter().map(Place::section).collect()
-}
 
 /// Everything a plugin reads from the settings, and all `start` has to go on, so a plugin
 /// restarts whenever any of it changes.
@@ -133,7 +122,7 @@ impl Place {
 
     /// The plugin's table in the config file, `[plugins.<key>]`, with what the plugin does and
     /// the settings it describes.
-    fn section(self) -> PluginSection {
+    fn section(self) -> SettingsSection {
         let (key, description, settings) = match self {
             Self::Calculator => (
                 "calculator",
@@ -171,11 +160,7 @@ impl Place {
                 Kagi::settings(),
             ),
         };
-        PluginSection {
-            key,
-            description,
-            settings,
-        }
+        SettingsSection::plugin(key, self.name(), description, settings)
     }
 }
 

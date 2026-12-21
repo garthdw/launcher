@@ -8,7 +8,7 @@ use std::marker::PhantomData;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use launcher_core::{Hotkey, Key, Setting, SettingValue, config_directory, log};
+use launcher_core::{Hotkey, Key, Setting, SettingKind, SettingValue, config_directory, log};
 use launcher_window::{Binding, DEFAULT_BINDINGS, WindowAction};
 use serde::Deserialize;
 use serde::de::{self, Deserializer};
@@ -593,6 +593,62 @@ pub fn run_command(arguments: &[String]) -> Option<i32> {
     })
 }
 
+/// The settings at the top of the config file, before its tables.
+pub fn top_level_settings() -> Vec<Setting> {
+    let defaults = Config::default();
+    vec![
+        Setting {
+            key: "hotkey".into(),
+            title: "Open the launcher".into(),
+            description: "Opens the launcher.".into(),
+            kind: SettingKind::Hotkey {
+                default: defaults.hotkey,
+                optional: false,
+            },
+        },
+        Setting {
+            key: "menu_bar".into(),
+            title: "Menu bar item".into(),
+            description: "Shows an item in the menu bar to open the launcher or this file, reload \
+                settings, launch at login and quit. Off by default, since showing it takes about 2 \
+                MB. Launch at login stays as set when it's hidden; without it, `Launcher login on` \
+                (or `off`, `status`) sets it from a terminal. Either way, ⌘Q in the launcher quits \
+                and ⌘, opens this file."
+                .into(),
+            kind: SettingKind::Bool {
+                default: defaults.menu_bar,
+            },
+        },
+        Setting {
+            key: "fallbacks".into(),
+            title: "Fallbacks".into(),
+            description: "Rows offered when no plugin answers a query, such as a web search for \
+                it, in this order. Name an external plugin's fallback by the plugin's name and the \
+                fallback's id, joined by \".\", such as \"gh.search\". Empty turns them off."
+                .into(),
+            kind: SettingKind::List {
+                default: defaults.fallbacks,
+            },
+        },
+    ]
+}
+
+/// The `[window]` table's settings: a hotkey for each window action, or `none`.
+pub fn window_settings() -> Vec<Setting> {
+    DEFAULT_BINDINGS
+        .iter()
+        .map(|binding| Setting {
+            key: binding.action.name().into(),
+            title: binding.action.title().into(),
+            description: binding.action.description().into(),
+            kind: SettingKind::Hotkey {
+                default: binding.hotkey,
+                optional: true,
+            },
+        })
+        .collect()
+}
+
 /// The config file, writing what `config init` does first when there's none, so an editor opens
 /// on every setting rather than an empty file.
 pub fn file_to_edit() -> Result<PathBuf, String> {
@@ -625,7 +681,6 @@ fn init(path: &Path) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
 
-    use launcher_core::SettingKind;
     use serde_json::Value;
 
     use super::*;
@@ -991,18 +1046,6 @@ mod tests {
             .map(|properties| properties.keys().collect())
             .unwrap_or_default();
         assert_eq!(window_order, window.keys().collect::<Vec<_>>());
-        Ok(())
-    }
-
-    #[test]
-    fn the_schema_pattern_names_every_key_and_modifier() -> Result<(), Box<dyn std::error::Error>> {
-        let keys: Vec<String> = Key::NAMED.iter().map(Key::to_string).collect();
-        let pattern = format!(
-            "^(({})\\+)+({}|[a-z0-9])$",
-            Hotkey::MODIFIERS.join("|"),
-            keys.join("|")
-        );
-        assert_eq!(schema()?["$defs"]["hotkey"]["pattern"], pattern);
         Ok(())
     }
 

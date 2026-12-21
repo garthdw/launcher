@@ -1,24 +1,34 @@
-//! The plugin sections of the config file `config init` writes and of its schema are generated
-//! from the settings the built-in plugins describe. Out of date, this test writes them afresh
-//! and fails, so the new files show in the diff.
+//! The config file `config init` writes and its schema are generated from the descriptions of
+//! every setting, `settings_sections`. Out of date, this test writes them afresh and fails, so
+//! the new files show in the diff.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use launcher_core::{Setting, SettingKind, SettingValue};
-use launcher_plugins::{PluginSection, plugin_sections};
-use serde_json::{Value, json};
+use launcher_core::{Hotkey, Key, Setting, SettingKind, SettingValue};
+use launcher_plugins::{SettingsSection, settings_sections};
+use serde_json::{Map, Value, json};
 
-/// Where the generated part of `default.toml` starts and ends.
-const PLUGINS_START: &str = "# Plugins, each in a table of its own.";
-const PLUGINS_END: &str = "# Lay out the frontmost window.";
 /// The width `default.toml`'s comments wrap at.
 const WIDTH: usize = 96;
+
+const SCHEMA_URL: &str = "https://raw.githubusercontent.com/garthdw/launcher/main/crates/launcher-config/config.schema.json";
+
+const INTRODUCTION: &str = "Launcher settings. Every setting is commented out at its default: \
+    remove the \"#\" in front of one to change it, and later versions' defaults still reach the \
+    rest. The launcher reads this file again on ⌘R in its panel; a mistake keeps the settings \
+    from before and says what's wrong.";
+
+const HOTKEYS: [&str; 3] = [
+    "A hotkey is modifiers and a key joined by \"+\", such as \"ctrl+alt+left\".",
+    "Modifiers: ctrl, alt (or opt), cmd and shift. Each hotkey needs ctrl, alt or cmd.",
+    "Keys: a letter, a digit, left, right, up, down, return, delete or space, named by their \
+    place on a US keyboard.",
+];
 
 const PLUGINS: &str = "Plugins, each in a table of its own. `enabled = false` turns one off. \
     External plugins in ~/.config/launcher/plugins/ have one too, by their name, with \
     `enabled` and the settings their plugin.toml declares.";
-const ENABLED: &str = "Whether the plugin answers queries.";
 
 fn config_crate() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../launcher-config")
@@ -44,27 +54,60 @@ fn json_value(value: SettingValue) -> Value {
         SettingValue::Bool(value) => value.into(),
         SettingValue::String(value) => value.into(),
         SettingValue::Integer(value) => value.into(),
+        SettingValue::List(values) => values.into(),
     }
 }
 
-/// The plugins' tables in `default.toml`, every setting commented out at its default.
-fn default_file_plugins(sections: &[PluginSection]) -> String {
-    let mut text = comment(PLUGINS);
-    text.push_str("# For example:\n# [plugins.my-plugin]\n# enabled = false\n");
+fn is_plugin(section: &SettingsSection) -> bool {
+    section
+        .table
+        .first()
+        .is_some_and(|table| table == "plugins")
+}
+
+/// What `config init` writes: every setting commented out at its default.
+fn default_file(sections: &[SettingsSection]) -> String {
+    let mut text = format!("#:schema {SCHEMA_URL}\n\n{}#\n", comment(INTRODUCTION));
+    for (index, line) in HOTKEYS.iter().enumerate() {
+        let lines = comment(line);
+        // The modifiers and keys indented under the hotkey's form.
+        text.push_str(&if index == 0 {
+            lines
+        } else {
+            lines.replace("# ", "#   ")
+        });
+    }
+    let mut plugins_introduced = false;
     for section in sections {
-        text.push('\n');
-        text.push_str(&comment(section.description));
-        text.push_str(&format!("[plugins.{}]\n#enabled = true\n", section.key));
+        // The top level's settings each start with a blank line of their own.
+        if !section.table.is_empty() {
+            text.push('\n');
+        }
+        if is_plugin(section) && !plugins_introduced {
+            text.push_str(&comment(PLUGINS));
+            text.push_str("# For example:\n# [plugins.my-plugin]\n# enabled = false\n\n");
+            plugins_introduced = true;
+        }
+        if !section.table.is_empty() {
+            text.push_str(&comment(&section.description));
+            text.push_str(&format!("[{}]\n", section.table.join(".")));
+        }
         for setting in &section.settings {
-            let range = match setting.kind {
-                SettingKind::Integer {
-                    min: Some(min),
-                    max: Some(max),
-                    ..
-                } => format!(" From {min} to {max}."),
-                _ => String::new(),
-            };
-            text.push_str(&comment(&format!("{}{range}", setting.description)));
+            // Every plugin's toggle, which the introduction explains.
+            if setting.key != "enabled" {
+                let range = match setting.kind {
+                    SettingKind::Integer {
+                        min: Some(min),
+                        max: Some(max),
+                        ..
+                    } => format!(" From {min} to {max}."),
+                    _ => String::new(),
+                };
+                if section.table.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(&comment(&format!("{}{range}", setting.description)));
+            }
             text.push_str(&format!(
                 "#{} = {}\n",
                 setting.key,
@@ -73,16 +116,11 @@ fn default_file_plugins(sections: &[PluginSection]) -> String {
             ));
         }
     }
-    text.push('\n');
     text
 }
 
 fn setting_schema(setting: &Setting) -> Value {
-    let mut schema = json!({
-        "title": setting.title,
-        "description": setting.description,
-    });
-    let extra = match &setting.kind {
+    let kind = match &setting.kind {
         SettingKind::Bool { .. } => json!({ "type": "boolean" }),
         SettingKind::String { .. } => json!({ "type": "string" }),
         SettingKind::Integer { min, max, .. } => {
@@ -96,50 +134,103 @@ fn setting_schema(setting: &Setting) -> Value {
             integer
         }
         SettingKind::Choice { choices, .. } => json!({ "type": "string", "enum": choices }),
+        SettingKind::Hotkey {
+            optional: false, ..
+        } => json!({ "$ref": "#/$defs/hotkey" }),
+        SettingKind::Hotkey { optional: true, .. } => json!({ "$ref": "#/$defs/hotkeyOrNone" }),
+        SettingKind::List { .. } => json!({
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "uniqueItems": true,
+        }),
     };
-    if let (Some(schema), Value::Object(extra)) = (schema.as_object_mut(), extra) {
-        schema.extend(extra);
+    let mut schema = json!({
+        "title": setting.title,
+        "description": setting.description,
+    });
+    if let (Some(schema), Value::Object(kind)) = (schema.as_object_mut(), kind) {
+        schema.extend(kind);
     }
     schema["default"] = json_value(setting.default());
     schema
 }
 
-/// The schema's `plugins` property.
-fn schema_plugins(sections: &[PluginSection]) -> Value {
-    let enabled = json!({
-        "type": "boolean",
-        "description": ENABLED,
-        "default": true,
-    });
-    let tables: serde_json::Map<String, Value> = sections
+fn properties(settings: &[Setting]) -> Map<String, Value> {
+    settings
         .iter()
-        .map(|section| {
-            let properties: serde_json::Map<String, Value> =
-                std::iter::once(("enabled".to_owned(), enabled.clone()))
-                    .chain(
-                        section
-                            .settings
-                            .iter()
-                            .map(|setting| (setting.key.clone(), setting_schema(setting))),
-                    )
-                    .collect();
-            let table = json!({
-                "description": section.description,
-                "type": "object",
-                "additionalProperties": false,
-                "properties": properties,
-            });
-            (section.key.to_owned(), table)
-        })
-        .collect();
+        .map(|setting| (setting.key.clone(), setting_schema(setting)))
+        .collect()
+}
+
+fn table_schema(section: &SettingsSection) -> Value {
     json!({
-        "description": PLUGINS,
+        "title": section.title,
+        "description": section.description,
         "type": "object",
-        "additionalProperties": {
-            "type": "object",
-            "properties": { "enabled": enabled },
+        "additionalProperties": false,
+        "properties": properties(&section.settings),
+    })
+}
+
+/// The schema editors check the file against.
+fn schema(sections: &[SettingsSection]) -> Value {
+    let mut root = Map::new();
+    let mut plugins = Map::new();
+    let mut enabled = Value::Null;
+    for section in sections {
+        match section.table.as_slice() {
+            [] => root.extend(properties(&section.settings)),
+            [table, name] if table == "plugins" => {
+                if let Some(setting) = section.settings.first() {
+                    enabled = setting_schema(setting);
+                }
+                plugins.insert(name.clone(), table_schema(section));
+            }
+            [name] => {
+                if !plugins.is_empty() {
+                    root.insert(
+                        "plugins".into(),
+                        json!({
+                            "description": PLUGINS,
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "object",
+                                "properties": { "enabled": enabled },
+                            },
+                            "properties": std::mem::take(&mut plugins),
+                        }),
+                    );
+                }
+                root.insert(name.clone(), table_schema(section));
+            }
+            table => panic!("no schema for a table at {table:?}"),
+        }
+    }
+    let keys: Vec<String> = Key::NAMED.iter().map(Key::to_string).collect();
+    json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Launcher settings",
+        "description": "~/.config/launcher/config.toml. `Launcher config init` writes every setting, commented out at its default.",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": root,
+        "$defs": {
+            "hotkey": {
+                "description": HOTKEYS.join(" "),
+                "type": "string",
+                "pattern": format!(
+                    "^(({})\\+)+({}|[a-z0-9])$",
+                    Hotkey::MODIFIERS.join("|"),
+                    keys.join("|")
+                ),
+            },
+            "hotkeyOrNone": {
+                "anyOf": [
+                    { "$ref": "#/$defs/hotkey" },
+                    { "const": "none", "description": "No hotkey." },
+                ],
+            },
         },
-        "properties": tables,
     })
 }
 
@@ -153,28 +244,17 @@ fn up_to_date(path: &Path, expected: &str) -> Result<bool, Box<dyn std::error::E
 }
 
 #[test]
-fn the_plugin_settings_files_are_generated_from_the_descriptions()
--> Result<(), Box<dyn std::error::Error>> {
-    let sections = plugin_sections();
-
-    let default_path = config_crate().join("src/default.toml");
-    let default_file = fs::read_to_string(&default_path)?;
-    let (Some(start), Some(end)) = (
-        default_file.find(PLUGINS_START),
-        default_file.find(PLUGINS_END),
-    ) else {
-        panic!("default.toml lost `{PLUGINS_START}` or `{PLUGINS_END}`");
-    };
-    let mut expected_default = default_file.clone();
-    expected_default.replace_range(start..end, &default_file_plugins(&sections));
-
-    let schema_path = config_crate().join("config.schema.json");
-    let mut schema: Value = serde_json::from_str(&fs::read_to_string(&schema_path)?)?;
-    schema["properties"]["plugins"] = schema_plugins(&sections);
-    let expected_schema = format!("{}\n", serde_json::to_string_pretty(&schema)?);
-
-    let default_fresh = up_to_date(&default_path, &expected_default)?;
-    let schema_fresh = up_to_date(&schema_path, &expected_schema)?;
+fn the_settings_files_are_generated_from_the_descriptions() -> Result<(), Box<dyn std::error::Error>>
+{
+    let sections = settings_sections();
+    let default_fresh = up_to_date(
+        &config_crate().join("src/default.toml"),
+        &default_file(&sections),
+    )?;
+    let schema_fresh = up_to_date(
+        &config_crate().join("config.schema.json"),
+        &format!("{}\n", serde_json::to_string_pretty(&schema(&sections))?),
+    )?;
     assert!(
         default_fresh && schema_fresh,
         "regenerated default.toml and config.schema.json; run the tests again"
