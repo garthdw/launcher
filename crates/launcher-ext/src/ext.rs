@@ -207,7 +207,7 @@ struct WorkerState {
     in_flight: Option<Cancel>,
     /// The latest answer, kept so asking again for its query doesn't send it again, and so a
     /// refined query to the same contribution shows its rows that still match while it loads.
-    /// Dropped once no query is wanted, such as when the panel hides, so reopening asks again.
+    /// Dropped when the panel hides, so reopening asks again.
     answered: Option<(QueryKey, Answer)>,
     /// A worker thread is running; it exits once nothing is wanted.
     working: bool,
@@ -306,12 +306,9 @@ impl ExternalPlugin {
     }
 
     /// Wants `job` answered, once typing pauses, unless its answer is in; returns what it can
-    /// show meanwhile. `None` forgets the latest answer.
+    /// show meanwhile.
     fn want_query(&mut self, job: Option<QueryJob>) -> Option<Latest> {
         let mut state = lock(&self.shared.state);
-        if job.is_none() {
-            state.answered = None;
-        }
         let latest = match (&job, &state.answered) {
             (Some(job), Some((key, answer))) if *key == job.key => {
                 Some(Latest::Answer(answer.clone()))
@@ -382,17 +379,24 @@ impl ExternalPlugin {
         }
     }
 
-    /// Stops the query and invoke in flight, whose answers would go unseen.
-    fn cancel_in_flight(&mut self) {
+    /// Stops the query and invoke in flight, whose answers would go unseen, and forgets the
+    /// latest answer and a failed invoke; true if there was any of these to drop.
+    fn forget(&mut self) -> bool {
+        let mut state = lock(&self.shared.state);
+        let had_any = state.wanted.is_some()
+            || state.answered.take().is_some()
+            || !matches!(state.invoke_status, InvokeStatus::Idle);
+        state.invoke_status.cancel();
+        drop(state);
         self.want_query(None);
-        lock(&self.shared.state).invoke_status.cancel();
+        had_any
     }
 }
 
 impl Drop for ExternalPlugin {
     fn drop(&mut self) {
         lock(&self.shared.state).stopped = true;
-        self.cancel_in_flight();
+        self.forget();
         self.shared.wake.notify_one();
         self.runner.shutdown();
     }
@@ -763,8 +767,12 @@ impl Plugin for ExternalPlugin {
         lock(&self.shared.state).pending_action.take()
     }
 
+    /// What was dropped would otherwise still show when the panel comes back, as the shell asks
+    /// again only for results that changed.
     fn hidden(&mut self) {
-        self.cancel_in_flight();
+        if self.forget() {
+            (self.shared.changed)();
+        }
     }
 
     fn loading(&self) -> bool {
@@ -1257,6 +1265,60 @@ printf '{"id":%s,"action":{"open_url":"https://example.com/?q=%s"}}\n' "$id" "$a
         Ok(())
     }
 
+    /// A provider answering every query with one row titled `Got <query>`.
+    fn echoing_provider(
+        folder: &Path,
+    ) -> Result<(ExternalPlugin, mpsc::Receiver<()>), Box<dyn std::error::Error>> {
+        make_plugin(
+            folder,
+            "name = \"echo\"\nexec = \"echo.sh\"\npause_ms = 50\n[[provider]]\nid = \"search\"\n",
+            "echo.sh",
+            r#"#!/bin/sh
+read -r line
+id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+query=$(printf '%s' "$line" | sed -n 's/.*"query":"\([^"]*\)".*/\1/p')
+printf '{"id":%s,"items":[{"title":"Got %s","action":{"copy":"ok"}}]}\n' "$id" "$query"
+"#,
+        )
+    }
+
+    #[test]
+    fn an_answer_lasts_until_the_panel_hides() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (mut plugin, rx) = echoing_provider(folder.path())?;
+        plugin.query("ab");
+        rx.recv_timeout(Duration::from_secs(2))?;
+        assert_eq!(plugin.query("ab").len(), 1);
+        plugin.query("a");
+        assert_eq!(
+            plugin.query("ab").len(),
+            1,
+            "a query too short for the provider keeps the answer"
+        );
+        assert!(!plugin.loading());
+        Ok(())
+    }
+
+    #[test]
+    fn hiding_the_panel_says_the_results_changed_when_it_drops_any()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (mut plugin, rx) = echoing_provider(folder.path())?;
+        plugin.hidden();
+        assert!(rx.try_recv().is_err(), "nothing to drop");
+        plugin.query("ab");
+        rx.recv_timeout(Duration::from_secs(2))?;
+        plugin.hidden();
+        assert!(
+            rx.try_recv().is_ok(),
+            "the answer goes, so reopening asks again"
+        );
+        plugin.query("cd");
+        plugin.hidden();
+        assert!(rx.try_recv().is_ok(), "a wanted query goes");
+        Ok(())
+    }
+
     #[test]
     fn a_provider_is_loading_only_while_its_query_is_wanted()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1281,7 +1343,8 @@ printf '{"id":%s,"action":{"open_url":"https://example.com/?q=%s"}}\n' "$id" "$a
         assert!(plugin.loading());
         plugin.hidden();
         assert!(!plugin.loading(), "hiding the panel cancels it");
-        assert!(rx.try_recv().is_err());
+        assert!(rx.try_recv().is_ok(), "hiding says the results changed");
+        assert!(rx.try_recv().is_err(), "and no answer arrives");
         Ok(())
     }
 
