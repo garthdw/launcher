@@ -1,6 +1,6 @@
 ---
 title: Installation
-description: Install the Launcher release or build it from source, keep its permissions between builds, and open it at login.
+description: Install Launcher with Homebrew, from a release or from source, keep its permissions between builds, and open it at login.
 page_type: guide
 weight: 10
 ---
@@ -8,6 +8,16 @@ weight: 10
 # Installation
 
 Launcher runs on macOS 26 or later. Release builds are for Apple silicon. On an Intel Mac, build Launcher from source.
+
+## Install with Homebrew
+
+```sh
+brew install garthdw/tap/launcher
+```
+
+Then open Launcher, and press ⌥Space. The panel opens.
+
+`brew upgrade` installs new releases. Each release has the same signature, so macOS keeps the Accessibility permission.
 
 ## Install the release
 
