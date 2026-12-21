@@ -21,7 +21,7 @@ mod settings;
 use launcher_jwt::Jwt;
 use launcher_kagi::Kagi;
 use launcher_system_settings::SystemSettings;
-pub use settings::{SettingsSection, settings_sections};
+pub use settings::{FormField, FormSection, SettingsForm, SettingsSection, settings_sections};
 
 /// The least time between the shell's redraws for plugins' background work, so streamed answers
 /// show smoothly without costing a frame each.

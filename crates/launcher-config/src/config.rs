@@ -18,6 +18,10 @@ use toml::Spanned;
 /// only what the user uncomments. Settings are commented with a bare `#`, prose with `# `.
 pub const DEFAULT_FILE: &str = include_str!("default.toml");
 
+mod edit;
+
+pub use edit::{Written, edit};
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     /// Opens the launcher.
@@ -649,6 +653,45 @@ pub fn window_settings() -> Vec<Setting> {
         .collect()
 }
 
+/// The values the config file gives, unchecked; none without a file, or one that can't be read.
+pub fn written() -> Written {
+    let text = path().and_then(|path| fs::read_to_string(path).map_err(|error| error.to_string()));
+    Written::parse(text.unwrap_or_default())
+}
+
+/// Sets `key` in the table at `table` (empty for the top level) of the config file to `value`,
+/// or comments it out when that's `default`; see `edit`. Without a file, starts from what
+/// `config init` writes.
+pub fn set(
+    table: &[&str],
+    key: &str,
+    value: &SettingValue,
+    default: &SettingValue,
+) -> Result<(), String> {
+    let path = path()?;
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => DEFAULT_FILE.to_owned(),
+        Err(error) => return Err(format!("can't read {}: {error}", path.display())),
+    };
+    let edited = edit(&text, table, key, value, default)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    write_whole(&path, &edited).map_err(|error| format!("can't write {}: {error}", path.display()))
+}
+
+/// Writes `text` to `path` through a file beside it, so the launcher, reading it meanwhile, sees
+/// the old file or the new one, never half of one.
+fn write_whole(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(directory) = path.parent() {
+        fs::create_dir_all(directory)?;
+    }
+    let mut writing = path.as_os_str().to_owned();
+    writing.push(".writing");
+    let writing = PathBuf::from(writing);
+    fs::write(&writing, text)?;
+    fs::rename(&writing, path)
+}
+
 /// The config file, writing what `config init` does first when there's none, so an editor opens
 /// on every setting rather than an empty file.
 pub fn file_to_edit() -> Result<PathBuf, String> {
@@ -970,6 +1013,17 @@ mod tests {
             message.starts_with(&format!("{}: ", path.display())),
             "{message}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn writing_replaces_the_whole_file_leaving_nothing_beside_it() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("launcher/config.toml");
+        write_whole(&path, "menu_bar = true\n")?;
+        write_whole(&path, "hotkey = \"cmd+space\"\n")?;
+        assert_eq!(fs::read_to_string(&path)?, "hotkey = \"cmd+space\"\n");
+        assert_eq!(fs::read_dir(folder.path().join("launcher"))?.count(), 1);
         Ok(())
     }
 
