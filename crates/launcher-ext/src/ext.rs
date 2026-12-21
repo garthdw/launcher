@@ -180,6 +180,18 @@ struct ShownRow {
     invokes: Vec<InvokeTarget>,
 }
 
+impl ShownRow {
+    /// A row that's only its item, with no detail, menu or invocations.
+    fn bare(item: Item) -> Self {
+        Self {
+            item,
+            detail: Vec::new(),
+            actions: Vec::new(),
+            invokes: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct InvokeTarget {
     contribution: String,
@@ -212,8 +224,8 @@ struct WorkerState {
     /// A worker thread is running; it exits once nothing is wanted.
     working: bool,
     stopped: bool,
-    /// In-flight or recently failed `invoke` state.
-    invoke_status: InvokeStatus,
+    /// The latest `invoke`, while it runs or after it failed.
+    invoked: Option<Invoked>,
     /// Action produced by a finished `invoke`, waiting for `take_action`.
     pending_action: Option<Action>,
 }
@@ -225,12 +237,14 @@ impl WorkerState {
             cancel.cancel();
         }
     }
-}
 
-impl InvokeStatus {
-    /// Stops the invoke in flight, if any, and forgets a failed one.
-    fn cancel(&mut self) {
-        if let Self::Busy { cancel, .. } = std::mem::take(self) {
+    /// Stops the invoke in flight, if any, and forgets what it shows.
+    fn cancel_invoke(&mut self) {
+        if let Some(Invoked {
+            running: Some(cancel),
+            ..
+        }) = self.invoked.take()
+        {
             cancel.cancel();
         }
     }
@@ -271,19 +285,28 @@ enum Latest {
     Matching(Vec<Row>),
 }
 
-#[derive(Default)]
-enum InvokeStatus {
-    #[default]
-    Idle,
-    Busy {
-        query: String,
-        message: String,
-        cancel: Cancel,
-    },
-    Failed {
-        query: String,
-        message: String,
-    },
+/// An `invoke`, and the rows shown in place of the plugin's own for the query it ran from.
+struct Invoked {
+    query: String,
+    rows: Vec<ShownRow>,
+    /// Cancels it while it runs.
+    running: Option<Cancel>,
+}
+
+impl Invoked {
+    /// Says why the invoke from `query` failed, in place of the plugin's rows.
+    fn failed(query: String, message: &str) -> Self {
+        Self {
+            query,
+            rows: vec![ShownRow::bare(Item::notice(
+                message,
+                "",
+                Icon::Warning,
+                100,
+            ))],
+            running: None,
+        }
+    }
 }
 
 impl ExternalPlugin {
@@ -397,7 +420,7 @@ impl ExternalPlugin {
     fn forget(&mut self) {
         let mut state = lock(&self.shared.state);
         state.answered = None;
-        state.invoke_status.cancel();
+        state.cancel_invoke();
         drop(state);
         self.want_query(None);
     }
@@ -421,11 +444,12 @@ impl Plugin for ExternalPlugin {
         self.last_rows.clear();
         if query != self.last_query {
             let mut state = lock(&self.shared.state);
-            if let InvokeStatus::Busy { query: shown, .. }
-            | InvokeStatus::Failed { query: shown, .. } = &state.invoke_status
-                && shown != query
+            if state
+                .invoked
+                .as_ref()
+                .is_some_and(|invoked| invoked.query != query)
             {
-                state.invoke_status.cancel();
+                state.cancel_invoke();
             }
             query.clone_into(&mut self.last_query);
         }
@@ -440,25 +464,12 @@ impl Plugin for ExternalPlugin {
             return Vec::new();
         }
 
-        // If an invoke is busy or just failed for this query, show that status row.
+        // An invoke from this query shows its rows in place of the plugin's own.
+        if let Some(invoked) = &lock(&self.shared.state).invoked
+            && invoked.query == query
         {
-            let state = lock(&self.shared.state);
-            match &state.invoke_status {
-                InvokeStatus::Busy {
-                    query: busy_query,
-                    message,
-                    ..
-                } if busy_query == query => {
-                    return vec![Item::notice(message, "Esc cancels", Icon::Plugin, 100)];
-                }
-                InvokeStatus::Failed {
-                    query: failed_query,
-                    message,
-                } if failed_query == query => {
-                    return vec![Item::notice(message, "", Icon::Warning, 100)];
-                }
-                _ => {}
-            }
+            self.last_rows.clone_from(&invoked.rows);
+            return self.last_rows.iter().map(|row| row.item.clone()).collect();
         }
 
         let mut rows: Vec<ShownRow> = Vec::new();
@@ -481,17 +492,12 @@ impl Plugin for ExternalPlugin {
                         });
                     } else {
                         let title = prefix.title.replace("{arg}", arg);
-                        rows.push(ShownRow {
-                            item: Item::notice(
-                                &title,
-                                prefix.subtitle.as_deref().unwrap_or(""),
-                                icon,
-                                PREFIX_RELEVANCE,
-                            ),
-                            detail: Vec::new(),
-                            actions: Vec::new(),
-                            invokes: Vec::new(),
-                        });
+                        rows.push(ShownRow::bare(Item::notice(
+                            &title,
+                            prefix.subtitle.as_deref().unwrap_or(""),
+                            icon,
+                            PREFIX_RELEVANCE,
+                        )));
                     }
                 } else {
                     let title = prefix.title.replace("{arg}", arg);
@@ -601,12 +607,12 @@ impl Plugin for ExternalPlugin {
                 push_dynamic_rows(&mut rows, dynamic_rows, timeout);
             }
             Some(Latest::Answer(Answer::Failed(message))) => {
-                rows.push(ShownRow {
-                    item: Item::notice(&message, "", Icon::Warning, 40),
-                    detail: Vec::new(),
-                    actions: Vec::new(),
-                    invokes: Vec::new(),
-                });
+                rows.push(ShownRow::bare(Item::notice(
+                    &message,
+                    "",
+                    Icon::Warning,
+                    40,
+                )));
             }
             None => {}
         }
@@ -696,12 +702,17 @@ impl Plugin for ExternalPlugin {
         let cancel = Cancel::new();
         {
             let mut state = lock(&self.shared.state);
-            state.invoke_status.cancel();
-            state.invoke_status = InvokeStatus::Busy {
+            state.cancel_invoke();
+            state.invoked = Some(Invoked {
                 query: query.to_owned(),
-                message: target.busy.clone(),
-                cancel: cancel.clone(),
-            };
+                rows: vec![ShownRow::bare(Item::notice(
+                    &target.busy,
+                    "Esc cancels",
+                    Icon::Plugin,
+                    100,
+                ))],
+                running: Some(cancel.clone()),
+            });
         }
 
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -737,31 +748,23 @@ impl Plugin for ExternalPlugin {
                     Ok(Response {
                         error: Some(message),
                         ..
-                    }) => {
-                        state.invoke_status = InvokeStatus::Failed {
-                            query: query_owned,
-                            message,
-                        };
+                    })
+                    | Err(message) => {
+                        state.invoked = Some(Invoked::failed(query_owned, &message));
                     }
                     Ok(Response {
                         action: Some(action),
                         ..
                     }) => {
-                        state.invoke_status = InvokeStatus::Idle;
+                        state.invoked = None;
                         state.pending_action = Some(match action {
                             WireAction::Invoke(_) => Action::Nothing,
                             other => other.into_core(manifest.may_paste()),
                         });
                     }
                     Ok(_) => {
-                        state.invoke_status = InvokeStatus::Idle;
+                        state.invoked = None;
                         state.pending_action = Some(Action::Nothing);
-                    }
-                    Err(message) => {
-                        state.invoke_status = InvokeStatus::Failed {
-                            query: query_owned,
-                            message,
-                        };
                     }
                 }
                 drop(state);
@@ -772,11 +775,10 @@ impl Plugin for ExternalPlugin {
                 "can't spawn invoke worker for {}: {error}",
                 self.manifest.name
             );
-            let mut state = lock(&self.shared.state);
-            state.invoke_status = InvokeStatus::Failed {
-                query: query.to_owned(),
-                message: format!("Can't start plugin: {error}"),
-            };
+            lock(&self.shared.state).invoked = Some(Invoked::failed(
+                query.to_owned(),
+                &format!("Can't start plugin: {error}"),
+            ));
         }
     }
 
@@ -790,7 +792,11 @@ impl Plugin for ExternalPlugin {
 
     fn loading(&self) -> bool {
         let state = lock(&self.shared.state);
-        state.wanted.is_some() || matches!(state.invoke_status, InvokeStatus::Busy { .. })
+        state.wanted.is_some()
+            || state
+                .invoked
+                .as_ref()
+                .is_some_and(|invoked| invoked.running.is_some())
     }
 }
 
