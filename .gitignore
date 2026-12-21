@@ -5,7 +5,7 @@
 # Written by `scripts/bundle` from the Rust library.
 /macos/.build
 /macos/Sources/launcher_ffiFFI
-/macos/Sources/Launcher/Generated
+/macos/Sources/LauncherFFI
 # scripts/docs copies these from docs-kit on each run.
 /.vale/styles/Google/
 /.vale/styles/DocsKit/

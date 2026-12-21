@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import LauncherFFI
 
 /// Lays out the frontmost app's focused window through the Accessibility API. Where each action
 /// puts it comes from the Rust core, shared with other shells; this only reads and moves windows.

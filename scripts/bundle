@@ -12,11 +12,11 @@ generated=$(mktemp -d)
 trap 'rm -rf "$generated"' EXIT
 cargo run --release --locked -q -p uniffi-bindgen -- generate \
   --library target/release/liblauncher_ffi.a --language swift --out-dir "$generated"
-mkdir -p macos/Sources/launcher_ffiFFI macos/Sources/Launcher/Generated
+mkdir -p macos/Sources/launcher_ffiFFI macos/Sources/LauncherFFI
 cp "$generated/launcher_ffiFFI.h" macos/Sources/launcher_ffiFFI/
 # SwiftPM finds a system library's module map only under this name.
 cp "$generated/launcher_ffiFFI.modulemap" macos/Sources/launcher_ffiFFI/module.modulemap
-cp "$generated/launcher_ffi.swift" macos/Sources/Launcher/Generated/
+cp "$generated/launcher_ffi.swift" macos/Sources/LauncherFFI/
 
 swift build --package-path macos -c release
 version=${LAUNCHER_VERSION:-$(cargo metadata --no-deps --format-version 1 --locked |

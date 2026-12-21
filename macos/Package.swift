@@ -2,21 +2,23 @@
 import PackageDescription
 
 // `scripts/bundle` builds the Rust static library and writes the UniFFI bindings this links:
-// `Sources/launcher_ffiFFI` (C header and module map) and `Sources/Launcher/Generated`.
+// `Sources/launcher_ffiFFI` (C header and module map) and `Sources/LauncherFFI`.
 let package = Package(
     name: "Launcher",
     platforms: [.macOS(.v26)],
     targets: [
         .systemLibrary(name: "launcher_ffiFFI", path: "Sources/launcher_ffiFFI"),
-        .target(name: "PanelLayout"),
-        .testTarget(name: "PanelLayoutTests", dependencies: ["PanelLayout"]),
-        .executableTarget(
-            name: "Launcher",
-            dependencies: ["launcher_ffiFFI", "PanelLayout"],
+        // The Rust core, linked into each executable that imports it.
+        .target(
+            name: "LauncherFFI",
+            dependencies: ["launcher_ffiFFI"],
             linkerSettings: [
                 .unsafeFlags(["-L", Context.packageDirectory + "/../target/release"]),
                 .linkedLibrary("launcher_ffi"),
             ]
         ),
+        .target(name: "PanelLayout"),
+        .testTarget(name: "PanelLayoutTests", dependencies: ["PanelLayout"]),
+        .executableTarget(name: "Launcher", dependencies: ["LauncherFFI", "PanelLayout"]),
     ]
 )

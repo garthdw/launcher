@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import LauncherFFI
 import PanelLayout
 import QuartzCore
 import ServiceManagement
