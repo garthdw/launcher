@@ -176,14 +176,28 @@ final class Row: NSView {
 /// An item's detail in place of the query field and list: a header, then its sections, scrolling
 /// once they pass `maxBodyHeight`.
 final class DetailPane: NSView {
+    let item: Item
+    let sections: [Section]
     let text: DetailText
     let bodyHeight: CGFloat
+    private let scroll: NSScrollView
 
     init(item: Item, sections: [Section]) {
         let maxBodyHeight: CGFloat = 420
+        self.item = item
+        self.sections = sections
         text = DetailText(sections: sections)
         let contentHeight = text.contentHeight
         bodyHeight = min(contentHeight, maxBodyHeight)
+        let document = FlippedView(frame: NSRect(x: 0, y: 0, width: Metrics.width, height: contentHeight))
+        document.autoresizingMask = [.width]
+        text.frame = document.bounds
+        text.autoresizingMask = [.width]
+        document.addSubview(text.highlight)
+        document.addSubview(text)
+        scroll = scrollView(holding: document)
+        scroll.frame = NSRect(x: 0, y: 0, width: Metrics.width, height: bodyHeight)
+        scroll.autoresizingMask = [.width, .height]
         super.init(frame: NSRect(x: 0, y: 0, width: Metrics.width, height: Metrics.headerHeight + bodyHeight))
 
         let title = titleLabel(item.title)
@@ -193,16 +207,6 @@ final class DetailPane: NSView {
         let hint = hintLabel("⌘C copies · ⌘K actions · esc goes back")
         hint.frame = NSRect(x: 342, y: bodyHeight + 19, width: 280, height: 18)
         hint.autoresizingMask = [.minYMargin]
-
-        let document = FlippedView(frame: NSRect(x: 0, y: 0, width: Metrics.width, height: contentHeight))
-        document.autoresizingMask = [.width]
-        text.frame = document.bounds
-        text.autoresizingMask = [.width]
-        document.addSubview(text.highlight)
-        document.addSubview(text)
-        let scroll = scrollView(holding: document)
-        scroll.frame = NSRect(x: 0, y: 0, width: Metrics.width, height: bodyHeight)
-        scroll.autoresizingMask = [.width, .height]
         addSubview(title)
         addSubview(hint)
         addSubview(scroll)
@@ -211,6 +215,19 @@ final class DetailPane: NSView {
 
     required init?(coder: NSCoder) {
         fatalError("built in code")
+    }
+
+    /// How far down its text is scrolled, or `nil` at the end, where it stays as the text grows.
+    var scrolled: CGFloat? {
+        let visible = scroll.contentView.bounds
+        let end = scroll.documentView?.frame.height ?? 0
+        return visible.maxY >= end - 1 ? nil : visible.minY
+    }
+
+    func scroll(to offset: CGFloat?) {
+        let end = (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.height
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, min(offset ?? end, end))))
+        scroll.reflectScrolledClipView(scroll.contentView)
     }
 }
 
@@ -861,7 +878,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
                 break
             }
         }
-        guard panel.isVisible, detail == nil else {
+        guard panel.isVisible else {
             resultsStale = true
             return
         }
@@ -922,6 +939,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         results.frame = NSRect(x: 0, y: 0, width: Metrics.width, height: min(height, maxHeight))
         resize()
         show(Int(shown.picked))
+        updateDetail()
     }
 
     /// `item`'s row, the `index`th in `items`, or while an action of it waits for a second ↵,
@@ -1004,7 +1022,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         picked = Int(launcher.pick(index: UInt32(index)))
         redrawEndedConfirmation()
         // Built only now, as most items are never opened.
-        let pane = DetailPane(item: items[index], sections: launcher.detail(choice: items[index].choice))
+        let pane = detailPane(of: index, sections: launcher.detail(choice: items[index].choice))
+        detail = pane
+        content.addSubview(pane)
+        resize()
+        panel.makeFirstResponder(pane.text)
+    }
+
+    func detailPane(of index: Int, sections: [Section]) -> DetailPane {
+        let pane = DetailPane(item: items[index], sections: sections)
         pane.text.back = { [unowned self] in
             closeDetail()
             refreshIfStale()
@@ -1012,9 +1038,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             field.currentEditor()?.moveToEndOfDocument(nil)
         }
         pane.text.run = { [unowned self] in choose(index) }
-        detail = pane
-        content.addSubview(pane)
+        return pane
+    }
+
+    /// Shows the open detail's sections again if its item's changed, such as while a plugin
+    /// streams its answer. A pane scrolled to its end stays there as the text grows.
+    func updateDetail() {
+        guard let detail, items.indices.contains(picked),
+              items[picked].title == detail.item.title, items[picked].subtitle == detail.item.subtitle
+        else { return }
+        let sections = launcher.detail(choice: items[picked].choice)
+        guard sections != detail.sections else { return }
+        let scrolled = detail.scrolled
+        let pane = detailPane(of: picked, sections: sections)
+        content.replaceSubview(detail, with: pane)
+        self.detail = pane
         resize()
+        pane.scroll(to: scrolled)
         panel.makeFirstResponder(pane.text)
     }
 
