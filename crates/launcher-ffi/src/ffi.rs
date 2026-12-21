@@ -136,6 +136,7 @@ pub enum Icon {
     Warning,
     Code,
     Plugin,
+    Launcher,
     Colour {
         red: u8,
         green: u8,
@@ -157,6 +158,7 @@ impl From<launcher_core::Icon> for Icon {
             launcher_core::Icon::Warning => Self::Warning,
             launcher_core::Icon::Code => Self::Code,
             launcher_core::Icon::Plugin => Self::Plugin,
+            launcher_core::Icon::Launcher => Self::Launcher,
             launcher_core::Icon::Colour {
                 red,
                 green,
@@ -189,6 +191,7 @@ pub enum Action {
     OpenUrl {
         url: String,
     },
+    OpenSettings,
     Fill {
         text: String,
     },
@@ -211,6 +214,7 @@ impl From<&launcher_core::Action> for Action {
                 path: path.to_string_lossy().into_owned(),
             },
             launcher_core::Action::OpenUrl(url) => Self::OpenUrl { url: url.clone() },
+            launcher_core::Action::OpenSettings => Self::OpenSettings,
             launcher_core::Action::Fill(text) => Self::Fill { text: text.clone() },
             launcher_core::Action::Invoke { title, .. } => Self::Invoke {
                 title: title.to_string(),

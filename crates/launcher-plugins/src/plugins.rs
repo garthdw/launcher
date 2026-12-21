@@ -192,7 +192,7 @@ impl PluginSettings {
     /// changed the results.
     fn start(self, changed: &ResultsChanged) -> Box<dyn Plugin + Send> {
         match self {
-            Self::Commands => Box::new(Commands::new()),
+            Self::Commands => Box::new(Commands),
             Self::Calculator(settings) => {
                 let rates_directory = cache_directory().unwrap_or_else(|| {
                     log!("no home folder, so exchange rates are cached in the temporary folder");

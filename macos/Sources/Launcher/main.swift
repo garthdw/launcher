@@ -753,6 +753,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
 
     @objc func openSettingsWindow() {
         hide()
+        showSettingsWindow()
+    }
+
+    func showSettingsWindow() {
         if !openSettings() {
             showAlert("Can't open the settings", "\(Bundle.main.bundlePath) has no settings window.")
         }
@@ -906,7 +910,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             case .nothing:
                 clearAndHide()
                 return
-            case .copy, .paste, .open, .reveal, .openUrl:
+            case .copy, .paste, .open, .reveal, .openUrl, .openSettings:
                 clearAndHide()
                 run(action, choice: nil)
                 return
@@ -1001,7 +1005,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         switch item.action {
         case .copy: keys = "↵ copies"
         case .paste: keys = "↵ pastes"
-        case .open, .openUrl: keys = "↵ opens"
+        case .open, .openUrl, .openSettings: keys = "↵ opens"
         case .reveal: keys = "↵ shows in Finder"
         case .fill: keys = "↵ fills"
         case .invoke: keys = "↵ runs"
@@ -1137,7 +1141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             closeDetail()
             launcher.invoke(choice: choice)
             refresh()
-        case .copy, .paste, .open, .reveal, .openUrl:
+        case .copy, .paste, .open, .reveal, .openUrl, .openSettings:
             clearAndHide()
             run(action, choice: choice)
         }
@@ -1217,6 +1221,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
                 return
             }
             open(url) { if let choice { self.launcher.ran(choice: choice) } }
+        case .openSettings:
+            showSettingsWindow()
+            if let choice { launcher.ran(choice: choice) }
         case .fill, .invoke, .nothing:
             break
         }
@@ -1327,8 +1334,8 @@ func showAlert(_ message: String, _ detail: String, buttons: [String] = []) -> N
 }
 
 extension Icon {
-    /// A file's own icon, a colour's swatch, or an SF Symbol for the other kinds the core names,
-    /// shown `side` points square.
+    /// A file's or the launcher's own icon, a colour's swatch, or an SF Symbol for the other kinds
+    /// the core names, shown `side` points square.
     @MainActor
     func image(side: CGFloat) -> NSImage {
         switch self {
@@ -1340,6 +1347,7 @@ extension Icon {
         case .warning: symbol("exclamationmark.triangle")
         case .code: symbol("chevron.left.forwardslash.chevron.right")
         case .plugin: symbol("puzzlepiece.extension")
+        case .launcher: fileIcon(Bundle.main.bundlePath, side: side)
         case let .colour(red, green, blue, alpha):
             swatch(NSColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255,
                            blue: CGFloat(blue) / 255, alpha: CGFloat(alpha) / 255), side: side)
@@ -1386,7 +1394,7 @@ extension Action {
         switch self {
         case let .copy(text): "Copy “\(menuPreview(text))”"
         case let .paste(text): "Paste “\(menuPreview(text))”"
-        case .open, .openUrl: "Open"
+        case .open, .openUrl, .openSettings: "Open"
         case .reveal: "Show in Finder"
         case .fill: "Fill"
         case let .invoke(title): title
