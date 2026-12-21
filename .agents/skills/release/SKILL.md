@@ -5,20 +5,29 @@ description: Cut a new launcher release via gh release create, with notes drafte
 
 # Releasing launcher
 
-A release is a tag and its notes; there are no binaries yet, so users build the tag from source
-(`docs/installation.md`). Publishing it triggers `.github/workflows/docs.yml` on
-`release: published`, which publishes the docs site: the site describes the latest release, so
-whatever `docs/` says on the tagged commit goes live. `gh release create <tag>` creates the tag
-itself, so don't `git tag` or `git push` a tag first.
+A release is a tag, its notes and a signed app. Publishing it triggers two workflows on
+`release: published`:
 
-`scripts/bundle` takes the app's version (`CFBundleShortVersionString`) from `version` under
-`[workspace.package]` in `Cargo.toml`, not from the tag, so the tag must match it.
+- `.github/workflows/release.yml` bundles `Launcher.app`, signed with the certificate in the
+  `release` environment, uploads it as a zip, commits `Casks/launcher.rb` to
+  `garthdw/homebrew-tap`, and appends an Install section to the notes. It needs a macOS runner.
+- `.github/workflows/docs.yml` publishes the docs site: the site describes the latest release, so
+  whatever `docs/` says on the tagged commit goes live.
+
+`gh release create <tag>` creates the tag itself, so don't `git tag` or `git push` a tag first.
+
+The release workflow sets the app's version (`CFBundleShortVersionString`) from the tag, but a
+local `scripts/bundle` takes it from `version` under `[workspace.package]` in `Cargo.toml`, so the
+tag must match it.
 
 ## Steps
 
 1. **Confirm the working tree is clean, on `main`, and up to date with `origin/main`**
    (`git status -sb`), and that CI passed on `HEAD`
-   (`gh run list --workflow=ci.yml --branch main --limit 1 --json headSha,conclusion`). Then run
+   (`gh run list --workflow=ci.yml --branch main --limit 1 --json headSha,conclusion`). A
+   `macos` job cancelled with "The job was not acquired by Runner of type hosted" never ran:
+   rerun it (`gh run rerun <id> --failed`), and expect the release build to wait on a runner
+   too. Then run
    the checks:
    ```sh
    cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
@@ -49,7 +58,8 @@ itself, so don't `git tag` or `git push` a tag first.
    the new version renames or rejects, since a config file that worked before then fails to load.
 
 6. **Create the release** at `HEAD`, after showing the user the notes and getting a go-ahead: it
-   publishes a tag and the docs site.
+   publishes a tag, the app, the Homebrew cask and the docs site. Leave the install instructions
+   out of the notes; the release workflow appends them.
    ```sh
    gh release create vX.Y.Z --title "vX.Y.Z" --notes "$(cat <<'EOF'
    ### Added
@@ -58,15 +68,21 @@ itself, so don't `git tag` or `git push` a tag first.
    )" --target "$(git rev-parse HEAD)"
    ```
 
-7. **Check the docs workflow started:**
+7. **Check both workflows started, then that they finished:**
    ```sh
-   gh run list --workflow=docs.yml --event release --limit 1 --json databaseId,status,url
+   gh run list --workflow=release.yml --event release --limit 1 --json databaseId,status,conclusion,url
+   gh run list --workflow=docs.yml --event release --limit 1 --json databaseId,status,conclusion,url
    ```
-   Give the user the run's URL; if it fails, the release stands but the site still shows the
-   previous one.
+   Give the user both URLs. Once the release run succeeds, check the zip is attached
+   (`gh release view vX.Y.Z --json assets --jq '.assets[].name'`), the notes end with the Install
+   section, and `Casks/launcher.rb` in `garthdw/homebrew-tap` has the new version and checksum.
+   If the release run fails, the tag stands without an app: fix the cause and rerun the run,
+   which is safe to repeat. If the docs run fails, the site still shows the previous release.
 
 ## Notes
 
-- Fix notes with `gh release edit vX.Y.Z --notes '...'`; editing doesn't retrigger the workflow.
+- Fix notes with `gh release edit vX.Y.Z --notes '...'`; editing doesn't retrigger the workflows.
+  Start from the current body (`gh release view vX.Y.Z --json body --jq .body`) so the Install
+  section the release workflow added stays.
 - To fix a docs page between releases, run the docs workflow by hand on a branch or tag with the
   fix (`docs/contributing/writing-docs.md`).
