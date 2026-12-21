@@ -5,6 +5,15 @@ import LauncherFFI
 /// restarting only what the change needs.
 public let reloadSettingsNotification = Notification.Name("dev.dewet.launcher.reload")
 
+/// Posted by the settings window while it records a hotkey, so a key the launcher holds reaches
+/// it rather than acting; `resumeHotkeysNotification` follows when it stops.
+public let pauseHotkeysNotification = Notification.Name("dev.dewet.launcher.hotkeys.pause")
+public let resumeHotkeysNotification = Notification.Name("dev.dewet.launcher.hotkeys.resume")
+
+/// The settings window's, as `scripts/bundle` writes it, so the launcher can resume its hotkeys
+/// when the window quits while recording.
+public let settingsBundleIdentifier = "dev.dewet.launcher.settings"
+
 /// Why the config file can't be opened, as a message.
 public struct SettingsFileProblem: Error {
     public let reason: String

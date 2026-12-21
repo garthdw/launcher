@@ -593,6 +593,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     var nextHotkeyID: UInt32 = 0
     /// The hotkeys the settings ask for.
     var bindings: [HotkeyBinding] = []
+    /// While the settings window records a hotkey, none is registered.
+    var hotkeysPaused = false
     /// Problems with the settings that came while an alert about earlier ones showed; shown
     /// after it, rather than in an alert on top.
     var pendingProblems: [String]?
@@ -615,6 +617,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
                 guard let self, let settings = self.launcher.reloadWrittenSettings() else { return }
                 self.apply(settings)
             }
+        }
+        for (name, paused) in [(pauseHotkeysNotification, true), (resumeHotkeysNotification, false)] {
+            DistributedNotificationCenter.default().addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pauseHotkeys(paused) }
+            }
+        }
+        // Should the settings window quit or crash while recording, the hotkeys still come back.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.bundleIdentifier == settingsBundleIdentifier else { return }
+            MainActor.assumeIsolated { self?.pauseHotkeys(false) }
         }
         // Opens the panel at launch with this query, for measuring without the hotkey.
         if let query = ProcessInfo.processInfo.environment["LAUNCHER_OPEN"] {
@@ -791,7 +806,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             UnregisterEventHotKey(hotkey.ref)
         }
         hotkeys = [:]
-        return bindings.compactMap(register)
+        return hotkeysPaused ? [] : bindings.compactMap(register)
+    }
+
+    func pauseHotkeys(_ paused: Bool) {
+        guard paused != hotkeysPaused else { return }
+        hotkeysPaused = paused
+        registerHotkeys().forEach(log)
     }
 
     /// Its action runs when the hotkey is pressed, whichever app is frontmost. Returns why it

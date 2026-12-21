@@ -17,9 +17,7 @@ final class SettingsModel {
         do {
             form = try setSetting(table: table, key: key, text: text)
             refused[table + [key]] = nil
-            DistributedNotificationCenter.default().postNotificationName(
-                reloadSettingsNotification, object: nil, userInfo: nil, deliverImmediately: true
-            )
+            post(reloadSettingsNotification)
         } catch let SettingError.Refused(reason) {
             refused[table + [key]] = reason
         } catch {
@@ -87,6 +85,11 @@ struct SettingsView: View {
             model.unopened = error.reason
         }
     }
+}
+
+/// Tells the launcher, in its own process.
+func post(_ name: Notification.Name) {
+    DistributedNotificationCenter.default().postNotificationName(name, object: nil, userInfo: nil, deliverImmediately: true)
 }
 
 /// `text` with its inline Markdown, such as `code` and *emphasis*, drawn.
@@ -211,6 +214,7 @@ struct HotkeyField: View {
     }
 
     private func record() {
+        post(pauseHotkeysNotification)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
                 .intersection([.control, .option, .command, .shift])
@@ -234,8 +238,10 @@ struct HotkeyField: View {
     }
 
     private func stop() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
+        guard let monitor else { return }
+        NSEvent.removeMonitor(monitor)
+        self.monitor = nil
+        post(resumeHotkeysNotification)
     }
 }
 
