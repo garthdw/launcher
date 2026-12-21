@@ -29,7 +29,7 @@ Layouts fill the part of the display that the menu bar and Dock leave free. Neig
 
 ⌃⌥↵ fills the screen but doesn't make the window full screen, so it stays on the same desktop as your other windows.
 
-To change a hotkey, or turn one off, set it under `[window]` in the [settings file](configuration.md#window).
+To change a hotkey, or turn one off, set it under `[window]` in the [settings file](configuration.md#window). `enabled = false` there turns off window management altogether.
 
 ## Restore
 

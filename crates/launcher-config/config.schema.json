@@ -13,7 +13,7 @@
     },
     "menu_bar": {
       "title": "Menu bar item",
-      "description": "Shows an item in the menu bar to open the launcher or this file, reload settings, launch at login and quit. Off by default, since showing it takes about 2 MB. Launch at login stays as set when it's hidden; without it, `Launcher login on` (or `off`, `status`) sets it from a terminal. Either way, ⌘Q in the launcher quits and ⌘, opens this file.",
+      "description": "Shows an item in the menu bar to open the launcher, the settings window or the settings file, reload settings, launch at login and quit. Off by default, since showing it takes about 2 MB. Launch at login stays as set when it's hidden; without it, `Launcher login on` (or `off`, `status`) sets it from a terminal. Either way, ⌘Q in the launcher quits, ⌘, opens the settings window and ⌥⌘, opens the settings file.",
       "type": "boolean",
       "default": false
     },
@@ -127,7 +127,7 @@
         },
         "devtools": {
           "title": "Developer tools",
-          "description": "Developer tools: \"encode a b\" and \"decode YSBi\" in base64 and URL encoding; \"hash a b\", or \"md5\", \"sha1\" or \"sha256\" with text; \"uuid\" for new UUIDs; pasted base64 or URL encoding decodes, pasted JSON shows pretty-printed and minified, and a colour such as \"#ff8800\" shows in its other forms.",
+          "description": "Small conversions for developers. Type into the launcher, then ↵ copies a result:\n- `encode hello world`: the text in base64 and URL encoding\n- `decode aGVsbG8=`: base64 or URL-encoded text, decoded\n- `hash hello`: its MD5, SHA-1 and SHA-256; `md5 hello`, `sha1 hello` or `sha256 hello` for one\n- `uuid`: a new v4 and v7 UUID\n- pasted base64 or URL-encoded text: decoded, when it can't be anything else\n- pasted JSON: pretty-printed and minified\n- a pasted colour, such as `#ff8800`: as hex, `rgb()` and `hsl()`",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -169,7 +169,7 @@
         },
         "kagi": {
           "title": "Kagi",
-          "description": "Searches the web with Kagi, only for queries that start with its prefix and a space, such as \"k rust\", offering to search kagi.com in the browser. With an API token it also shows Kagi's results once typing pauses, at Kagi's price per search. Store the token with `Launcher secret set kagi`, which reads it from stdin, and remove it with `Launcher secret remove kagi`; it's kept in the keychain.",
+          "description": "Searches the web with Kagi, only for queries that start with its prefix and a space, such as `k rust`:\n- a row searches kagi.com in the browser\n- with an API token, Kagi's results show once typing pauses, at Kagi's price per search\n- `Launcher secret set kagi` stores the token in the keychain, reading it from stdin, and `Launcher secret remove kagi` removes it",
           "type": "object",
           "additionalProperties": false,
           "properties": {
@@ -203,6 +203,12 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "enabled": {
+          "title": "On",
+          "description": "Whether the window hotkeys lay out windows. Off, the launcher takes none of them, leaving them to other apps.",
+          "type": "boolean",
+          "default": true
+        },
         "left_half": {
           "title": "Left half",
           "description": "Left half of the display.",

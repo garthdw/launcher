@@ -357,33 +357,67 @@ fn hotkey<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Hotkey, D::Error
         .map_err(de::Error::custom)
 }
 
-/// The `[window]` table: hotkeys, or `none`, by action name, over the defaults.
+/// The `[window]` table: `enabled`, then hotkeys, or `none`, by action name, over the defaults.
+/// None when it's off.
 fn window_bindings<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Binding>, D::Error> {
-    let mut chosen = HashMap::<ActionName, WindowHotkey>::deserialize(deserializer)?;
-    Ok(DEFAULT_BINDINGS
-        .iter()
-        .filter_map(|default| {
-            let hotkey = chosen
-                .remove(&ActionName(default.action))
-                .map_or(Some(default.hotkey), |chosen| chosen.0)?;
-            Some(Binding {
-                hotkey,
-                action: default.action,
-            })
-        })
-        .collect())
+    deserializer.deserialize_map(WindowTable)
 }
 
-/// Read on its own rather than as part of the whole table, so a mistake points at its line.
-#[derive(PartialEq, Eq, Hash)]
-struct ActionName(WindowAction);
+struct WindowTable;
 
-impl<'de> Deserialize<'de> for ActionName {
+impl<'de> de::Visitor<'de> for WindowTable {
+    type Value = Vec<Binding>;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+        formatter.write_str("a table of window action hotkeys")
+    }
+
+    /// Reads each value by its key's type, so a mistake points at its line.
+    fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut enabled = true;
+        let mut chosen = HashMap::<WindowAction, Option<Hotkey>>::new();
+        while let Some(key) = map.next_key::<WindowKey>()? {
+            match key {
+                WindowKey::Enabled => enabled = map.next_value()?,
+                WindowKey::Action(action) => {
+                    chosen.insert(action, map.next_value::<WindowHotkey>()?.0);
+                }
+            }
+        }
+        if !enabled {
+            return Ok(Vec::new());
+        }
+        Ok(DEFAULT_BINDINGS
+            .iter()
+            .filter_map(|default| {
+                let hotkey = chosen
+                    .remove(&default.action)
+                    .unwrap_or(Some(default.hotkey))?;
+                Some(Binding {
+                    hotkey,
+                    action: default.action,
+                })
+            })
+            .collect())
+    }
+}
+
+/// A key of the `[window]` table. Read on its own rather than as part of the whole table, so a
+/// mistake points at its line.
+enum WindowKey {
+    Enabled,
+    Action(WindowAction),
+}
+
+impl<'de> Deserialize<'de> for WindowKey {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let name = String::deserialize(deserializer)?;
+        if name == "enabled" {
+            return Ok(Self::Enabled);
+        }
         let actions = DEFAULT_BINDINGS.iter().map(|binding| binding.action);
         if let Some(action) = actions.clone().find(|action| action.name() == name) {
-            return Ok(Self(action));
+            return Ok(Self::Action(action));
         }
         let names: Vec<&str> = actions.map(WindowAction::name).collect();
         Err(de::Error::custom(format!(
@@ -393,7 +427,7 @@ impl<'de> Deserialize<'de> for ActionName {
     }
 }
 
-/// `None` for `none`. Read on its own, like `ActionName`.
+/// `None` for `none`. Read on its own, like `WindowKey`.
 struct WindowHotkey(Option<Hotkey>);
 
 impl<'de> Deserialize<'de> for WindowHotkey {
@@ -613,11 +647,11 @@ pub fn top_level_settings() -> Vec<Setting> {
         Setting {
             key: "menu_bar".into(),
             title: "Menu bar item".into(),
-            description: "Shows an item in the menu bar to open the launcher or this file, reload \
-                settings, launch at login and quit. Off by default, since showing it takes about 2 \
+            description: "Shows an item in the menu bar to open the launcher, the settings window \
+                or the settings file, reload settings, launch at login and quit. Off by default, since showing it takes about 2 \
                 MB. Launch at login stays as set when it's hidden; without it, `Launcher login on` \
-                (or `off`, `status`) sets it from a terminal. Either way, ⌘Q in the launcher quits \
-                and ⌘, opens this file."
+                (or `off`, `status`) sets it from a terminal. Either way, ⌘Q in the launcher quits, \
+                ⌘, opens the settings window and ⌥⌘, opens the settings file."
                 .into(),
             kind: SettingKind::Bool {
                 default: defaults.menu_bar,
@@ -637,20 +671,27 @@ pub fn top_level_settings() -> Vec<Setting> {
     ]
 }
 
-/// The `[window]` table's settings: a hotkey for each window action, or `none`.
+/// The `[window]` table's settings: whether window management is on, then a hotkey for each
+/// window action, or `none`.
 pub fn window_settings() -> Vec<Setting> {
-    DEFAULT_BINDINGS
-        .iter()
-        .map(|binding| Setting {
-            key: binding.action.name().into(),
-            title: binding.action.title().into(),
-            description: binding.action.description().into(),
-            kind: SettingKind::Hotkey {
-                default: binding.hotkey,
-                optional: true,
-            },
-        })
-        .collect()
+    let enabled = Setting {
+        key: "enabled".into(),
+        title: "On".into(),
+        description: "Whether the window hotkeys lay out windows. Off, the launcher takes none \
+            of them, leaving them to other apps."
+            .into(),
+        kind: SettingKind::Bool { default: true },
+    };
+    let actions = DEFAULT_BINDINGS.iter().map(|binding| Setting {
+        key: binding.action.name().into(),
+        title: binding.action.title().into(),
+        description: binding.action.description().into(),
+        kind: SettingKind::Hotkey {
+            default: binding.hotkey,
+            optional: true,
+        },
+    });
+    std::iter::once(enabled).chain(actions).collect()
 }
 
 /// The values the config file gives, unchecked; none without a file, or one that can't be read.
@@ -661,12 +702,14 @@ pub fn written() -> Written {
 
 /// Sets `key` in the table at `table` (empty for the top level) of the config file to `value`,
 /// or comments it out when that's `default`; see `edit`. Without a file, starts from what
-/// `config init` writes.
+/// `config init` writes. Refused when it would break a file that works, as a hotkey another
+/// setting has would; see `checked_edit`.
 pub fn set(
     table: &[&str],
     key: &str,
     value: &SettingValue,
     default: &SettingValue,
+    declared: &BTreeMap<String, Vec<Setting>>,
 ) -> Result<(), String> {
     let path = path()?;
     let text = match fs::read_to_string(&path) {
@@ -674,9 +717,25 @@ pub fn set(
         Err(error) if error.kind() == io::ErrorKind::NotFound => DEFAULT_FILE.to_owned(),
         Err(error) => return Err(format!("can't read {}: {error}", path.display())),
     };
-    let edited = edit(&text, table, key, value, default)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
+    let edited = checked_edit(&text, table, key, value, default, declared)?;
     write_whole(&path, &edited).map_err(|error| format!("can't write {}: {error}", path.display()))
+}
+
+/// `text` edited as `set` describes, unless the edit breaks the file, since a mistake rejects the
+/// whole file. A file already broken can take any edit, so the settings window can mend it.
+fn checked_edit(
+    text: &str,
+    table: &[&str],
+    key: &str,
+    value: &SettingValue,
+    default: &SettingValue,
+    declared: &BTreeMap<String, Vec<Setting>>,
+) -> Result<String, String> {
+    let edited = edit(text, table, key, value, default).map_err(|error| error.to_string())?;
+    match parse(&edited, declared) {
+        Err(problem) if parse(text, declared).is_ok() => Err(problem),
+        _ => Ok(edited),
+    }
 }
 
 /// Writes `text` to `path` through a file beside it, so the launcher, reading it meanwhile, sees
@@ -838,6 +897,21 @@ mod tests {
                 .iter()
                 .all(|binding| binding.action != WindowAction::Restore)
         );
+    }
+
+    #[test]
+    fn window_management_turned_off_binds_no_hotkeys() {
+        assert_eq!(
+            config("[window]\nenabled = false\nleft_half = \"ctrl+alt+shift+left\"\n")
+                .map(|config| config.window),
+            Ok(Vec::new())
+        );
+        assert_eq!(
+            config("[window]\nenabled = true\n").map(|config| config.window),
+            Ok(DEFAULT_BINDINGS.to_vec())
+        );
+        let message = error("[window]\nenabled = \"no\"\n");
+        assert!(message.starts_with("line 2: invalid type"), "{message}");
     }
 
     #[test]
@@ -1003,6 +1077,34 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_that_breaks_the_file_is_refused() {
+        let hotkey = |text: &str| SettingValue::String(text.into());
+        let default = hotkey("ctrl+alt+right");
+        let edit = |text: &str| {
+            checked_edit(
+                text,
+                &["window"],
+                "right_half",
+                &hotkey("ctrl+alt+left"),
+                &default,
+                &declared(),
+            )
+        };
+        assert_eq!(
+            edit(""),
+            Err("window.left_half and window.right_half both use `ctrl+alt+left`".into())
+        );
+        assert!(
+            edit("[window]\nleft_half = \"none\"\n").is_ok(),
+            "freed first, the hotkey can move"
+        );
+        assert!(
+            edit("[window]\nleft_half = \"ctrl+alt+c\"\n").is_ok(),
+            "a file that was already broken can still be edited, to mend it"
+        );
+    }
+
+    #[test]
     fn read_falls_back_to_the_defaults_only_without_a_file() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("config.toml");
@@ -1074,15 +1176,15 @@ mod tests {
     #[test]
     fn the_schema_and_default_file_cover_every_setting() -> Result<(), Box<dyn std::error::Error>> {
         let config = Config::default();
-        let window: serde_json::Map<String, Value> = DEFAULT_BINDINGS
-            .iter()
-            .map(|binding| {
-                (
-                    binding.action.name().into(),
-                    binding.hotkey.to_string().into(),
-                )
-            })
-            .collect();
+        let window: serde_json::Map<String, Value> =
+            std::iter::once(("enabled".into(), true.into()))
+                .chain(DEFAULT_BINDINGS.iter().map(|binding| {
+                    (
+                        binding.action.name().into(),
+                        binding.hotkey.to_string().into(),
+                    )
+                }))
+                .collect();
         let expected = serde_json::json!({
             "hotkey": config.hotkey.to_string(),
             "menu_bar": config.menu_bar,

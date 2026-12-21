@@ -65,8 +65,8 @@ export MAC_APP_SIGN='Apple Development: Jane Doe (ABCDE12345)'
 
 Settings live in `~/.config/launcher/config.toml`: the launcher's hotkey, whether its menu bar
 item shows, each window action's hotkey (or `"none"`), and which plugins are on. ⌘, in the
-launcher opens the file, first writing one with every setting commented out at its default, with
-comments explaining them; uncomment only what you change, so later defaults still reach the rest.
+launcher opens a settings window that edits them. ⌥⌘, opens the file itself, first writing one
+with every setting commented out at its default, with comments explaining them; uncomment only what you change, so later defaults still reach the rest.
 `LAUNCHER_CONFIG_DIR` moves the folder, with the app's other state, elsewhere. `config init`
 writes the same file from a terminal:
 
@@ -75,7 +75,7 @@ target/release/Launcher.app/Contents/MacOS/Launcher config init
 ```
 
 The menu bar item, off by default since it takes about 2 MB (`menu_bar = true` shows it), opens
-the launcher or the settings file, reloads the settings, quits, and turns Launch at Login on or
+the launcher, the settings window or the settings file, reloads the settings, quits, and turns Launch at Login on or
 off. Launch at Login isn't in the file, since macOS keeps it: System Settings › General › Login
 Items changes it too, and it stays as set when the item is hidden. Without the item, set it from
 a terminal. It registers the copy of the app you run, so run the installed one (see Install), not

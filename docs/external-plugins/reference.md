@@ -23,7 +23,7 @@ Run `Launcher plugin schema` to print the JSON schema for `plugin.toml`.
 |---------|---------|-------------|
 | `name` | | Unique plugin name, which also names its table in `config.toml`, `[plugins.<name>]`. |
 | `title` | `name` | Group header shown in the panel. |
-| `description` | None | What the plugin does. |
+| `description` | None | What the plugin does, shown under its settings in the settings window. The window draws inline Markdown such as `` `code` `` and `*emphasis*`, and keeps line breaks, so a TOML multi-line string can list items on lines of their own. A line starting with `- ` is a list item, drawn with a bullet. |
 | `exec` | | Executable name or path, found in the plugin folder first and then on your login shell's `PATH`. |
 | `requires` | `[]` | Commands that must exist on your login shell's `PATH`, or the plugin stays hidden. |
 | `mode` | `oneshot` | `oneshot` runs the executable per request; `persistent` starts it on first use and keeps it running. |
@@ -124,7 +124,7 @@ org = "acme"
 |---------|-------------|
 | `key` | The setting's name in `config.toml` and in `context.settings`. No spaces or dots, and not `enabled`. |
 | `title` | A short name for the setting. |
-| `description` | Optional: what the setting does. |
+| `description` | Optional: what the setting does, in inline Markdown. |
 | `type` | `bool`, `string`, `integer` or `choice`. |
 | `default` | The value until the user sets one, of the setting's type. |
 | `choices` | A `choice`'s values, as strings. |
@@ -132,7 +132,7 @@ org = "acme"
 
 - Every request carries each setting in `context.settings`, at the value the user set or its default. See [Requests](#requests).
 - Launcher checks the plugin's table when it reads `config.toml`, at start and on ⌘R. A key the manifest doesn't declare is a mistake, as is a value of the wrong type, out of range or not among the choices. Like any other, it rejects the file with an alert naming the line.
-- A change takes effect on the next request after ⌘R, for `persistent` plugins too.
+- A change takes effect on the next request after ⌘R, or once the settings window writes it, for `persistent` plugins too.
 
 The [repositories example](https://github.com/garthdw/launcher/tree/main/examples/plugins/repos) opens a repository in the organisation and on the site its settings name.
 

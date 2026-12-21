@@ -12,45 +12,59 @@ generated=$(mktemp -d)
 trap 'rm -rf "$generated"' EXIT
 cargo run --release --locked -q -p uniffi-bindgen -- generate \
   --library target/release/liblauncher_ffi.a --language swift --out-dir "$generated"
-mkdir -p macos/Sources/launcher_ffiFFI macos/Sources/Launcher/Generated
+mkdir -p macos/Sources/launcher_ffiFFI macos/Sources/LauncherFFI
 cp "$generated/launcher_ffiFFI.h" macos/Sources/launcher_ffiFFI/
 # SwiftPM finds a system library's module map only under this name.
 cp "$generated/launcher_ffiFFI.modulemap" macos/Sources/launcher_ffiFFI/module.modulemap
-cp "$generated/launcher_ffi.swift" macos/Sources/Launcher/Generated/
+cp "$generated/launcher_ffi.swift" macos/Sources/LauncherFFI/
 
 swift build --package-path macos -c release
 version=${LAUNCHER_VERSION:-$(cargo metadata --no-deps --format-version 1 --locked |
   python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "launcher-ffi"))')}
 
 app=target/release/Launcher.app
+# The settings window, an app of its own so LaunchServices brings it to the front when opened.
+settings="$app/Contents/Helpers/Launcher Settings.app"
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$(swift build --package-path macos -c release --show-bin-path)/Launcher" "$app/Contents/MacOS/Launcher"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$settings/Contents/MacOS"
+binaries=$(swift build --package-path macos -c release --show-bin-path)
+cp "$binaries/Launcher" "$app/Contents/MacOS/Launcher"
+cp "$binaries/LauncherSettings" "$settings/Contents/MacOS/LauncherSettings"
 xcrun actool --compile "$app/Contents/Resources" --platform macosx --minimum-deployment-target 26.0 \
   --app-icon AppIcon --output-partial-info-plist "$generated/icon-info.plist" \
   --output-format human-readable-text --warnings --errors macos/AppIcon.icon
-cat >"$app/Contents/Info.plist" <<EOF
+cp -R "$app/Contents/Resources" "$settings/Contents/"
+
+# Writes an Info.plist: the bundle's directory, name, identifier and executable, then extra keys.
+info_plist() {
+  cat >"$1/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Launcher</string>
-  <key>CFBundleDisplayName</key><string>Launcher</string>
-  <key>CFBundleIdentifier</key><string>dev.dewet.launcher</string>
-  <key>CFBundleExecutable</key><string>Launcher</string>
+  <key>CFBundleName</key><string>$2</string>
+  <key>CFBundleDisplayName</key><string>$2</string>
+  <key>CFBundleIdentifier</key><string>$3</string>
+  <key>CFBundleExecutable</key><string>$4</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIconName</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
-  <!-- No Dock icon or main menu; the panel is reached by its hotkey or the menu bar item. -->
-  <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+$5
 </dict>
 </plist>
 EOF
-plutil -lint "$app/Contents/Info.plist" >/dev/null
+  plutil -lint "$1/Contents/Info.plist" >/dev/null
+}
+info_plist "$app" Launcher dev.dewet.launcher Launcher \
+  '  <!-- No Dock icon or main menu; the panel is reached by its hotkey or the menu bar item. -->
+  <key>LSUIElement</key><true/>'
+info_plist "$settings" "Launcher Settings" dev.dewet.launcher.settings LauncherSettings ''
+# Signing the app seals the helper inside it, so the helper is signed first.
+codesign --force --sign "${MAC_APP_SIGN:--}" "$settings"
 codesign --force --sign "${MAC_APP_SIGN:--}" "$app"
 if [[ -z ${MAC_APP_SIGN:-} ]]; then
   echo "warning: MAC_APP_SIGN is unset, so $app is signed ad hoc and macOS will ask again for" \

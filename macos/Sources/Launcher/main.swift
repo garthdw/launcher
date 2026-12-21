@@ -1,8 +1,10 @@
 import AppKit
 import Carbon.HIToolbox
+import LauncherFFI
 import PanelLayout
 import QuartzCore
 import ServiceManagement
+import SettingsFile
 
 let started = CFAbsoluteTimeGetCurrent()
 
@@ -24,19 +26,19 @@ final class Panel: NSPanel {
     override var canBecomeKey: Bool { true }
 
     /// The app has no main menu to route shortcuts, so the panel sends them itself: editing, ⌘Q,
-    /// ⌘, ⌘R and ⌘K.
+    /// ⌘, ⌥⌘, ⌘R and ⌘K.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command
-        else { return super.performKeyEquivalent(with: event) }
-        let action: Selector? = switch event.charactersIgnoringModifiers?.lowercased() {
-        case "c": #selector(NSText.copy(_:))
-        case "v": #selector(NSText.paste(_:))
-        case "x": #selector(NSText.cut(_:))
-        case "a": #selector(NSText.selectAll(_:))
-        case "q": #selector(NSApplication.terminate(_:))
-        case ",": #selector(AppDelegate.openSettingsFile)
-        case "r": #selector(AppDelegate.reloadSettings)
-        case "k": #selector(AppDelegate.showActions)
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
+        let action: Selector? = switch (modifiers, event.charactersIgnoringModifiers?.lowercased()) {
+        case (.command, "c"): #selector(NSText.copy(_:))
+        case (.command, "v"): #selector(NSText.paste(_:))
+        case (.command, "x"): #selector(NSText.cut(_:))
+        case (.command, "a"): #selector(NSText.selectAll(_:))
+        case (.command, "q"): #selector(NSApplication.terminate(_:))
+        case (.command, ","): #selector(AppDelegate.openSettingsWindow)
+        case ([.command, .option], ","): #selector(AppDelegate.openSettingsFile)
+        case (.command, "r"): #selector(AppDelegate.reloadSettings)
+        case (.command, "k"): #selector(AppDelegate.showActions)
         default: nil
         }
         guard let action else { return super.performKeyEquivalent(with: event) }
@@ -589,6 +591,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     /// does. IDs aren't reused, so a press queued before a reload can't run another binding.
     var hotkeys: [UInt32: (ref: EventHotKeyRef, action: () -> Void)] = [:]
     var nextHotkeyID: UInt32 = 0
+    /// The hotkeys the settings ask for.
+    var bindings: [HotkeyBinding] = []
+    /// While the settings window records a hotkey, none is registered.
+    var hotkeysPaused = false
     /// Problems with the settings that came while an alert about earlier ones showed; shown
     /// after it, rather than in an alert on top.
     var pendingProblems: [String]?
@@ -603,6 +609,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         buildPanel()
         handleHotkeys()
         apply(launcher.settings())
+        // The settings window writes the file, then asks for it to be read again.
+        DistributedNotificationCenter.default().addObserver(
+            forName: reloadSettingsNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let settings = self.launcher.reloadWrittenSettings() else { return }
+                self.apply(settings)
+            }
+        }
+        for (name, paused) in [(pauseHotkeysNotification, true), (resumeHotkeysNotification, false)] {
+            DistributedNotificationCenter.default().addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pauseHotkeys(paused) }
+            }
+        }
+        // Should the settings window quit or crash while recording, the hotkeys still come back.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard app?.bundleIdentifier == settingsBundleIdentifier else { return }
+            MainActor.assumeIsolated { self?.pauseHotkeys(false) }
+        }
         // Opens the panel at launch with this query, for measuring without the hotkey.
         if let query = ProcessInfo.processInfo.environment["LAUNCHER_OPEN"] {
             // Apps the launcher opens inherit its environment.
@@ -674,12 +702,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     /// Registers the settings' hotkeys in place of those from before, and shows what's wrong
     /// with the settings, if anything.
     func apply(_ settings: Settings) {
-        for hotkey in hotkeys.values {
-            UnregisterEventHotKey(hotkey.ref)
-        }
-        hotkeys = [:]
+        bindings = settings.bindings
         showStatusItem(settings.menuBar)
-        let problems = [settings.problem].compactMap { $0 } + settings.bindings.compactMap(register)
+        let problems = [settings.problem].compactMap { $0 } + registerHotkeys()
         problems.forEach(log)
         // The alert's modal loop still runs reloads, so a save while it shows lands here.
         guard !showingProblems else {
@@ -706,7 +731,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             let menu = NSMenu()
             for (title, action, key) in [
                 ("Open Launcher", #selector(openPanel), ""),
-                ("Open Settings", #selector(openSettingsFile), ","),
+                ("Settings…", #selector(openSettingsWindow), ","),
+                ("Open Settings File", #selector(openSettingsFile), ""),
                 ("Reload Settings", #selector(reloadSettings), ""),
                 ("Launch at Login", #selector(toggleLaunchAtLogin), ""),
             ] {
@@ -725,27 +751,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         summon(at: CFAbsoluteTimeGetCurrent())
     }
 
+    @objc func openSettingsWindow() {
+        hide()
+        showSettingsWindow()
+    }
+
+    func showSettingsWindow() {
+        if !openSettings() {
+            showAlert("Can't open the settings", "\(Bundle.main.bundlePath) has no settings window.")
+        }
+    }
+
     /// Opens the config file in the app that opens `.toml` files, else TextEdit, writing it first
     /// when there's none.
     @objc func openSettingsFile() {
-        let file: URL
-        do {
-            file = try URL(fileURLWithPath: settingsFile())
-        } catch let SettingsFileError.Unavailable(reason) {
-            showAlert("Can't open the settings", reason)
-            return
+        do throws(SettingsFileProblem) {
+            let (file, editor) = try settingsFileEditor()
+            open(file, with: editor)
         } catch {
-            showAlert("Can't open the settings", "\(error)")
-            return
+            showAlert("Can't open the settings", error.reason)
         }
-        let workspace = NSWorkspace.shared
-        guard let editor = workspace.urlForApplication(toOpen: file)
-            ?? workspace.urlForApplication(withBundleIdentifier: "com.apple.TextEdit")
-        else {
-            showAlert("Can't open the settings", "No app opens \(file.path).")
-            return
-        }
-        open(file, with: editor)
     }
 
     /// Ticks Launch at Login from the system's state each time the menu opens, since System
@@ -777,6 +802,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         ) == .alertFirstButtonReturn {
             SMAppService.openSystemSettingsLoginItems()
         }
+    }
+
+    /// Registers the bindings' hotkeys in place of those from before; returns why any couldn't be.
+    func registerHotkeys() -> [String] {
+        for hotkey in hotkeys.values {
+            UnregisterEventHotKey(hotkey.ref)
+        }
+        hotkeys = [:]
+        return hotkeysPaused ? [] : bindings.compactMap(register)
+    }
+
+    func pauseHotkeys(_ paused: Bool) {
+        guard paused != hotkeysPaused else { return }
+        hotkeysPaused = paused
+        registerHotkeys().forEach(log)
     }
 
     /// Its action runs when the hotkey is pressed, whichever app is frontmost. Returns why it
@@ -870,7 +910,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             case .nothing:
                 clearAndHide()
                 return
-            case .copy, .paste, .open, .reveal, .openUrl:
+            case .copy, .paste, .open, .reveal, .openUrl, .openSettings:
                 clearAndHide()
                 run(action, choice: nil)
                 return
@@ -965,7 +1005,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         switch item.action {
         case .copy: keys = "↵ copies"
         case .paste: keys = "↵ pastes"
-        case .open, .openUrl: keys = "↵ opens"
+        case .open, .openUrl, .openSettings: keys = "↵ opens"
         case .reveal: keys = "↵ shows in Finder"
         case .fill: keys = "↵ fills"
         case .invoke: keys = "↵ runs"
@@ -1101,7 +1141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             closeDetail()
             launcher.invoke(choice: choice)
             refresh()
-        case .copy, .paste, .open, .reveal, .openUrl:
+        case .copy, .paste, .open, .reveal, .openUrl, .openSettings:
             clearAndHide()
             run(action, choice: choice)
         }
@@ -1181,6 +1221,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
                 return
             }
             open(url) { if let choice { self.launcher.ran(choice: choice) } }
+        case .openSettings:
+            showSettingsWindow()
+            if let choice { launcher.ran(choice: choice) }
         case .fill, .invoke, .nothing:
             break
         }
@@ -1291,8 +1334,8 @@ func showAlert(_ message: String, _ detail: String, buttons: [String] = []) -> N
 }
 
 extension Icon {
-    /// A file's own icon, a colour's swatch, or an SF Symbol for the other kinds the core names,
-    /// shown `side` points square.
+    /// A file's or the launcher's own icon, a colour's swatch, or an SF Symbol for the other kinds
+    /// the core names, shown `side` points square.
     @MainActor
     func image(side: CGFloat) -> NSImage {
         switch self {
@@ -1304,6 +1347,7 @@ extension Icon {
         case .warning: symbol("exclamationmark.triangle")
         case .code: symbol("chevron.left.forwardslash.chevron.right")
         case .plugin: symbol("puzzlepiece.extension")
+        case .launcher: fileIcon(Bundle.main.bundlePath, side: side)
         case let .colour(red, green, blue, alpha):
             swatch(NSColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255,
                            blue: CGFloat(blue) / 255, alpha: CGFloat(alpha) / 255), side: side)
@@ -1350,7 +1394,7 @@ extension Action {
         switch self {
         case let .copy(text): "Copy “\(menuPreview(text))”"
         case let .paste(text): "Paste “\(menuPreview(text))”"
-        case .open, .openUrl: "Open"
+        case .open, .openUrl, .openSettings: "Open"
         case .reveal: "Show in Finder"
         case .fill: "Fill"
         case let .invoke(title): title
@@ -1358,35 +1402,6 @@ extension Action {
         }
     }
 }
-
-extension Hotkey {
-    /// Carbon's virtual key code: the key's position on a US layout.
-    var keyCode: Int? {
-        switch key {
-        case .left: kVK_LeftArrow
-        case .right: kVK_RightArrow
-        case .up: kVK_UpArrow
-        case .down: kVK_DownArrow
-        case .return: kVK_Return
-        case .delete: kVK_Delete
-        case .space: kVK_Space
-        case let .character(character): characterKeyCodes[character]
-        }
-    }
-
-    var carbonModifiers: Int {
-        (control ? controlKey : 0) | (option ? optionKey : 0) | (shift ? shiftKey : 0) | (command ? cmdKey : 0)
-    }
-}
-
-let characterKeyCodes: [String: Int] = [
-    "a": kVK_ANSI_A, "b": kVK_ANSI_B, "c": kVK_ANSI_C, "d": kVK_ANSI_D, "e": kVK_ANSI_E, "f": kVK_ANSI_F,
-    "g": kVK_ANSI_G, "h": kVK_ANSI_H, "i": kVK_ANSI_I, "j": kVK_ANSI_J, "k": kVK_ANSI_K, "l": kVK_ANSI_L,
-    "m": kVK_ANSI_M, "n": kVK_ANSI_N, "o": kVK_ANSI_O, "p": kVK_ANSI_P, "q": kVK_ANSI_Q, "r": kVK_ANSI_R,
-    "s": kVK_ANSI_S, "t": kVK_ANSI_T, "u": kVK_ANSI_U, "v": kVK_ANSI_V, "w": kVK_ANSI_W, "x": kVK_ANSI_X,
-    "y": kVK_ANSI_Y, "z": kVK_ANSI_Z, "0": kVK_ANSI_0, "1": kVK_ANSI_1, "2": kVK_ANSI_2, "3": kVK_ANSI_3,
-    "4": kVK_ANSI_4, "5": kVK_ANSI_5, "6": kVK_ANSI_6, "7": kVK_ANSI_7, "8": kVK_ANSI_8, "9": kVK_ANSI_9,
-]
 
 /// Text marked `transient` is there only to paste: clipboard managers that follow nspasteboard.org's
 /// convention leave it out of their history.
@@ -1442,7 +1457,7 @@ func log(_ message: String) {
 do {
     // A block, so `arguments` stays local rather than a global every file could see.
     let arguments = Array(CommandLine.arguments.dropFirst())
-    if let status = loginCommand(arguments) ?? runCommand(arguments: arguments) {
+    if let status = loginCommand(arguments) ?? settingsCommand(arguments) ?? runCommand(arguments: arguments) {
         exit(status)
     }
 }

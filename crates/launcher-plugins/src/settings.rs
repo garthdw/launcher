@@ -2,9 +2,11 @@
 //! from these descriptions, and the settings window builds its form from them, with the values
 //! the file gives.
 
+use std::collections::BTreeMap;
+
 use launcher_core::{Setting, SettingKind, SettingValue};
 
-use crate::{PLACES, load};
+use crate::{PLACES, declared, load};
 
 /// A table of the config file and the settings it takes.
 #[derive(Clone, Debug, PartialEq)]
@@ -13,11 +15,22 @@ pub struct SettingsSection {
     pub table: Vec<String>,
     pub title: String,
     pub description: String,
+    pub group: SettingsGroup,
     pub settings: Vec<Setting>,
 }
 
+/// Whose settings a section holds, in the order the settings window lists them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SettingsGroup {
+    Launcher,
+    BuiltIn,
+    /// An external plugin's.
+    External,
+}
+
 impl SettingsSection {
-    /// Plugin `key`'s table, `[plugins.<key>]`: `enabled`, then the plugin's own `settings`.
+    /// Built-in plugin `key`'s table, `[plugins.<key>]`: `enabled`, then the plugin's own
+    /// `settings`.
     pub(crate) fn plugin(
         key: &str,
         title: &str,
@@ -34,6 +47,7 @@ impl SettingsSection {
             table: vec!["plugins".into(), key.into()],
             title: title.into(),
             description: description.into(),
+            group: SettingsGroup::BuiltIn,
             settings: std::iter::once(enabled).chain(settings).collect(),
         }
     }
@@ -46,16 +60,18 @@ pub fn settings_sections() -> Vec<SettingsSection> {
         table: Vec::new(),
         title: "General".into(),
         description: String::new(),
+        group: SettingsGroup::Launcher,
         settings: launcher_config::top_level_settings(),
     };
     let window = SettingsSection {
         table: vec!["window".into()],
         title: "Window layout".into(),
         description: "Hotkeys that lay out the frontmost window. \"none\" turns one off.".into(),
+        group: SettingsGroup::Launcher,
         settings: launcher_config::window_settings(),
     };
     std::iter::once(top_level)
-        .chain(PLACES.into_iter().map(|place| place.section()))
+        .chain(PLACES.into_iter().filter_map(|place| place.section()))
         .chain(std::iter::once(window))
         .collect()
 }
@@ -73,16 +89,20 @@ pub struct FormSection {
     pub table: Vec<String>,
     pub title: String,
     pub description: String,
+    pub group: SettingsGroup,
     pub fields: Vec<FormField>,
 }
 
 /// What the settings window shows.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SettingsForm {
-    /// The tables of `settings_sections`, with the external plugins' after the built-in ones.
+    /// The tables of `settings_sections` and the external plugins', by group, and within the
+    /// plugins' groups by title.
     pub sections: Vec<FormSection>,
     /// Why the config file or an external plugin can't be used, as the launcher says it.
     pub problem: Option<String>,
+    /// The external plugins' settings, which `set` checks the edited file against.
+    declared: BTreeMap<String, Vec<Setting>>,
 }
 
 impl SettingsForm {
@@ -93,25 +113,32 @@ impl SettingsForm {
         if let Err(problem) = loaded {
             problems.insert(0, problem);
         }
+        let declared = declared(&discovered);
         let mut sections = settings_sections();
         let external = discovered.into_iter().map(|plugin| {
             let mut manifest = plugin.manifest;
             let settings = std::mem::take(&mut manifest.settings);
-            SettingsSection::plugin(
-                &manifest.name,
-                manifest.display_name(),
-                manifest.description.as_deref().unwrap_or_default(),
-                settings,
-            )
+            SettingsSection {
+                group: SettingsGroup::External,
+                ..SettingsSection::plugin(
+                    &manifest.name,
+                    manifest.display_name(),
+                    manifest.description.as_deref().unwrap_or_default(),
+                    settings,
+                )
+            }
         });
-        // Before the window's, which ends the file.
-        let window = sections.pop();
         sections.extend(external);
-        sections.extend(window);
+        // A stable sort, so the launcher's own keep the file's order.
+        sections.sort_by_cached_key(|section| {
+            let plugin = section.group != SettingsGroup::Launcher;
+            (section.group, plugin.then(|| section.title.to_lowercase()))
+        });
         Self::with_values(
             sections,
             &launcher_config::written(),
             (!problems.is_empty()).then(|| problems.join("\n")),
+            declared,
         )
     }
 
@@ -120,6 +147,7 @@ impl SettingsForm {
         sections: Vec<SettingsSection>,
         written: &launcher_config::Written,
         problem: Option<String>,
+        declared: BTreeMap<String, Vec<Setting>>,
     ) -> Self {
         let sections = sections
             .into_iter()
@@ -140,16 +168,22 @@ impl SettingsForm {
                     table: section.table,
                     title: section.title,
                     description: section.description,
+                    group: section.group,
                     fields,
                 }
             })
             .collect();
-        Self { sections, problem }
+        Self {
+            sections,
+            problem,
+            declared,
+        }
     }
 
-    /// Sets `key` in `table`, as the form describes it, in the config file: commented out when
-    /// it's set back to its default. The running launcher reads it on its next reload.
-    pub fn set(&self, table: &[String], key: &str, value: SettingValue) -> Result<(), String> {
+    /// Sets `key` in `table` to the value typed as `text`, as the form describes it, in the
+    /// config file: commented out when it's set back to its default. The running launcher reads
+    /// it on its next reload.
+    pub fn set(&self, table: &[String], key: &str, text: &str) -> Result<(), String> {
         let field = self
             .sections
             .iter()
@@ -157,9 +191,15 @@ impl SettingsForm {
             .flat_map(|section| &section.fields)
             .find(|field| field.setting.key == key)
             .ok_or_else(|| format!("no setting `{key}` in [{}]", table.join(".")))?;
-        let value = field.setting.check(value)?;
+        let value = field.setting.parse(text)?;
         let table: Vec<&str> = table.iter().map(String::as_str).collect();
-        launcher_config::set(&table, key, &value, &field.setting.default())
+        launcher_config::set(
+            &table,
+            key,
+            &value,
+            &field.setting.default(),
+            &self.declared,
+        )
     }
 }
 
@@ -170,9 +210,11 @@ mod tests {
     #[test]
     fn the_form_shows_what_the_file_gives_or_the_default() {
         let written = launcher_config::Written::parse(
-            "hotkey = \"cmd+space\"\n[plugins.kagi]\nenabled = false\npause_ms = 50\n".into(),
+            "hotkey = \"cmd+space\"\n[plugins.kagi]\nenabled = false\npause_ms = 50\n\
+             [window]\nenabled = false\n"
+                .into(),
         );
-        let form = SettingsForm::with_values(settings_sections(), &written, None);
+        let form = SettingsForm::with_values(settings_sections(), &written, None, BTreeMap::new());
         let value = |table: &[&str], key: &str| {
             form.sections
                 .iter()
@@ -194,6 +236,10 @@ mod tests {
             "a value the setting can't take shows the default; the problem says why"
         );
         assert_eq!(
+            value(&["window"], "enabled"),
+            Some(SettingValue::Bool(false))
+        );
+        assert_eq!(
             value(&["window"], "centre"),
             Some(SettingValue::String("ctrl+alt+c".into()))
         );
@@ -205,21 +251,14 @@ mod tests {
             settings_sections(),
             &launcher_config::Written::parse(String::new()),
             None,
+            BTreeMap::new(),
         );
         assert_eq!(
-            form.set(
-                &["plugins".into(), "kagi".into()],
-                "pause_ms",
-                SettingValue::Integer(1)
-            ),
+            form.set(&["plugins".into(), "kagi".into()], "pause_ms", "1"),
             Err("`pause_ms` is 1: use 100 to 5000".into())
         );
         assert_eq!(
-            form.set(
-                &["window".into()],
-                "nowhere",
-                SettingValue::String("none".into())
-            ),
+            form.set(&["window".into()], "nowhere", "none"),
             Err("no setting `nowhere` in [window]".into())
         );
     }

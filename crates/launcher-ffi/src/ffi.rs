@@ -136,6 +136,7 @@ pub enum Icon {
     Warning,
     Code,
     Plugin,
+    Launcher,
     Colour {
         red: u8,
         green: u8,
@@ -157,6 +158,7 @@ impl From<launcher_core::Icon> for Icon {
             launcher_core::Icon::Warning => Self::Warning,
             launcher_core::Icon::Code => Self::Code,
             launcher_core::Icon::Plugin => Self::Plugin,
+            launcher_core::Icon::Launcher => Self::Launcher,
             launcher_core::Icon::Colour {
                 red,
                 green,
@@ -189,6 +191,7 @@ pub enum Action {
     OpenUrl {
         url: String,
     },
+    OpenSettings,
     Fill {
         text: String,
     },
@@ -211,6 +214,7 @@ impl From<&launcher_core::Action> for Action {
                 path: path.to_string_lossy().into_owned(),
             },
             launcher_core::Action::OpenUrl(url) => Self::OpenUrl { url: url.clone() },
+            launcher_core::Action::OpenSettings => Self::OpenSettings,
             launcher_core::Action::Fill(text) => Self::Fill { text: text.clone() },
             launcher_core::Action::Invoke { title, .. } => Self::Invoke {
                 title: title.to_string(),
@@ -367,6 +371,20 @@ impl From<launcher_core::Hotkey> for Hotkey {
     }
 }
 
+impl TryFrom<Hotkey> for launcher_core::Hotkey {
+    type Error = ();
+
+    fn try_from(hotkey: Hotkey) -> Result<Self, ()> {
+        Ok(Self {
+            key: hotkey.key.try_into()?,
+            control: hotkey.control,
+            option: hotkey.option,
+            command: hotkey.command,
+            shift: hotkey.shift,
+        })
+    }
+}
+
 #[derive(uniffi::Enum)]
 pub enum Key {
     Left,
@@ -397,6 +415,39 @@ impl From<launcher_core::Key> for Key {
             },
         }
     }
+}
+
+/// Fails for a character key that isn't one character.
+impl TryFrom<Key> for launcher_core::Key {
+    type Error = ();
+
+    fn try_from(key: Key) -> Result<Self, ()> {
+        Ok(match key {
+            Key::Left => Self::Left,
+            Key::Right => Self::Right,
+            Key::Up => Self::Up,
+            Key::Down => Self::Down,
+            Key::Return => Self::Return,
+            Key::Delete => Self::Delete,
+            Key::Space => Self::Space,
+            Key::Character { character } => {
+                let mut characters = character.chars();
+                match (characters.next(), characters.next()) {
+                    (Some(character), None) => Self::Character(character),
+                    _ => return Err(()),
+                }
+            }
+        })
+    }
+}
+
+/// The text a hotkey setting takes, such as `ctrl+alt+left`, for a hotkey the shell recorded:
+/// `None` when a character key isn't one character.
+#[uniffi::export]
+pub fn hotkey_text(hotkey: Hotkey) -> Option<String> {
+    launcher_core::Hotkey::try_from(hotkey)
+        .ok()
+        .map(|hotkey| hotkey.to_string())
 }
 
 /// A global hotkey and what it does, for the shell to register.
@@ -452,46 +503,6 @@ pub fn settings_file() -> Result<String, SettingsFileError> {
         })
 }
 
-/// A setting's value in the settings window.
-#[derive(Debug, PartialEq, uniffi::Enum)]
-pub enum SettingValue {
-    Bool {
-        value: bool,
-    },
-    /// Text, a choice or a hotkey.
-    Text {
-        value: String,
-    },
-    Integer {
-        value: i64,
-    },
-    List {
-        values: Vec<String>,
-    },
-}
-
-impl From<launcher_core::SettingValue> for SettingValue {
-    fn from(value: launcher_core::SettingValue) -> Self {
-        match value {
-            launcher_core::SettingValue::Bool(value) => Self::Bool { value },
-            launcher_core::SettingValue::String(value) => Self::Text { value },
-            launcher_core::SettingValue::Integer(value) => Self::Integer { value },
-            launcher_core::SettingValue::List(values) => Self::List { values },
-        }
-    }
-}
-
-impl From<SettingValue> for launcher_core::SettingValue {
-    fn from(value: SettingValue) -> Self {
-        match value {
-            SettingValue::Bool { value } => Self::Bool(value),
-            SettingValue::Text { value } => Self::String(value),
-            SettingValue::Integer { value } => Self::Integer(value),
-            SettingValue::List { values } => Self::List(values),
-        }
-    }
-}
-
 /// What a setting takes, which decides the control the settings window draws for it.
 #[derive(Debug, PartialEq, uniffi::Enum)]
 pub enum SettingKind {
@@ -531,9 +542,9 @@ pub struct SettingField {
     pub title: String,
     pub description: String,
     pub kind: SettingKind,
-    /// What the config file gives it, or its default.
-    pub value: SettingValue,
-    pub default: SettingValue,
+    /// What the config file gives it, or its default, as `set_setting` takes it: `true` or
+    /// `false` for a bool, comma-separated items for a list.
+    pub value: String,
 }
 
 /// A table of the config file, as a section of the settings window.
@@ -544,7 +555,27 @@ pub struct SettingsSection {
     pub table: Vec<String>,
     pub title: String,
     pub description: String,
+    pub group: SettingsGroup,
     pub fields: Vec<SettingField>,
+}
+
+/// Whose settings a section holds, in the order the settings window lists them.
+#[derive(Debug, PartialEq, uniffi::Enum)]
+pub enum SettingsGroup {
+    Launcher,
+    BuiltIn,
+    /// An external plugin's.
+    External,
+}
+
+impl From<launcher_plugins::SettingsGroup> for SettingsGroup {
+    fn from(group: launcher_plugins::SettingsGroup) -> Self {
+        match group {
+            launcher_plugins::SettingsGroup::Launcher => Self::Launcher,
+            launcher_plugins::SettingsGroup::BuiltIn => Self::BuiltIn,
+            launcher_plugins::SettingsGroup::External => Self::External,
+        }
+    }
 }
 
 /// What the settings window shows: every setting, built-in and external plugins' alike, with
@@ -565,16 +596,16 @@ impl From<launcher_plugins::SettingsForm> for SettingsForm {
                 table: section.table,
                 title: section.title,
                 description: section.description,
+                group: section.group.into(),
                 fields: section
                     .fields
                     .into_iter()
                     .map(|field| SettingField {
-                        default: field.setting.default().into(),
                         key: field.setting.key,
                         title: field.setting.title,
                         description: field.setting.description,
                         kind: field.setting.kind.into(),
-                        value: field.value.into(),
+                        value: field.value.to_string(),
                     })
                     .collect(),
             })
@@ -604,18 +635,20 @@ impl fmt::Display for SettingError {
     }
 }
 
-/// Sets `key` in `table` of the config file, keeping the rest of the file as it is, after
-/// checking `value` against the setting's description; set back to its default, it's commented
-/// out. The running launcher reads it on its next reload.
+/// Sets `key` in `table` of the config file to the value typed as `text`, keeping the rest of the
+/// file as it is, after checking it against the setting's description; set back to its default,
+/// it's commented out. Gives the form read again. The running launcher reads it on its next
+/// reload.
 #[uniffi::export]
 pub fn set_setting(
     table: Vec<String>,
     key: String,
-    value: SettingValue,
-) -> Result<(), SettingError> {
+    text: String,
+) -> Result<SettingsForm, SettingError> {
     launcher_plugins::SettingsForm::read()
-        .set(&table, &key, value.into())
-        .map_err(|reason| SettingError::Refused { reason })
+        .set(&table, &key, &text)
+        .map_err(|reason| SettingError::Refused { reason })?;
+    Ok(settings_form())
 }
 
 /// Where `action` puts `window`, all in top-left-origin global coordinates; `None` for `Restore`,
@@ -715,10 +748,20 @@ impl Launcher {
         }
     }
 
-    /// Reads the config file again: `None` when nothing changed.
+    /// Reads the config file again, restarting the external plugins, as ⌘R does: `None` when
+    /// nothing changed.
     pub fn reload_settings(&self) -> Option<Settings> {
         let mut launcher = self.lock()?;
         launcher.reload().then(|| Settings::from(&*launcher))
+    }
+
+    /// Reads the config file again after the settings window wrote it, restarting only what the
+    /// change needs: `None` when nothing changed.
+    pub fn reload_written_settings(&self) -> Option<Settings> {
+        let mut launcher = self.lock()?;
+        launcher
+            .reload_changed()
+            .then(|| Settings::from(&*launcher))
     }
 
     /// Each plugin's results, most relevant group first, and the item picked: the top one, or
@@ -896,6 +939,34 @@ mod tests {
         );
         assert!(!settings.menu_bar);
         assert_eq!(settings.problem, None);
+    }
+
+    #[test]
+    fn a_recorded_hotkey_is_written_as_the_file_takes_it() {
+        let hotkey = |key| Hotkey {
+            key,
+            control: true,
+            option: true,
+            command: false,
+            shift: true,
+        };
+        assert_eq!(
+            hotkey_text(hotkey(Key::Left)).as_deref(),
+            Some("ctrl+alt+shift+left")
+        );
+        assert_eq!(
+            hotkey_text(hotkey(Key::Character {
+                character: "k".into()
+            }))
+            .as_deref(),
+            Some("ctrl+alt+shift+k")
+        );
+        assert_eq!(
+            hotkey_text(hotkey(Key::Character {
+                character: "ab".into()
+            })),
+            None
+        );
     }
 
     #[test]

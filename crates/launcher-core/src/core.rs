@@ -63,6 +63,8 @@ pub enum Icon {
     Code,
     /// An external plugin without a more specific icon.
     Plugin,
+    /// The launcher's own.
+    Launcher,
     /// A swatch of an sRGB colour, each channel and alpha from 0 to 255.
     Colour {
         red: u8,
@@ -210,6 +212,8 @@ pub enum Action {
     Reveal(PathBuf),
     /// Opened in the browser, or in the app the address's scheme belongs to.
     OpenUrl(String),
+    /// Opens the launcher's settings, however the shell shows them.
+    OpenSettings,
     /// Puts text in the query field and keeps the panel open.
     Fill(String),
     /// Runs the producing plugin asynchronously on Enter; the panel stays open until it finishes.
@@ -692,6 +696,14 @@ impl Plugins {
         matches!(self.0.get(place), Some(Slot::Crashed(_)))
     }
 
+    /// Whether any plugin from `place` on crashed.
+    pub fn crashed_from(&self, place: usize) -> bool {
+        self.0
+            .iter()
+            .skip(place)
+            .any(|slot| matches!(slot, Slot::Crashed(_)))
+    }
+
     fn put(&mut self, place: usize, slot: Slot) {
         match self.0.get_mut(place) {
             Some(old) => drop_plugin(std::mem::replace(old, slot)),
@@ -791,6 +803,7 @@ impl Plugins {
                 Action::Copy(path.to_string_lossy().into_owned()),
             ],
             Action::OpenUrl(url) => vec![Action::Copy(url.clone())],
+            Action::OpenSettings => Vec::new(),
         };
         let own = self
             .ask(plugin.0, |found| found.actions(query.trim(), item))
