@@ -11,12 +11,23 @@ final class Windows {
     /// Kept even if the user moves the window in between: telling their move from an app adjusting
     /// the frame it was given (to a minimum size, a terminal's cell grid, late) isn't reliable.
     private var originals: [AXUIElement: (frame: CGRect, displays: [Display])] = [:]
-    private var askedForPermission = false
-    private var explaining = false
+    private let accessibility: Accessibility
+
+    init(accessibility: Accessibility) {
+        self.accessibility = accessibility
+    }
 
     func perform(_ action: WindowAction) {
+        guard accessibility.isTrusted else {
+            log("no Accessibility permission to move windows")
+            accessibility.ask(
+                "Launcher can't move windows",
+                "Turn Launcher on in System Settings › Privacy & Security › Accessibility, then press the shortcut again."
+            )
+            return
+        }
         // Frontmost only while showing an alert, which isn't for moving.
-        guard isTrusted(), let app = NSWorkspace.shared.frontmostApplication, app != .current else { return }
+        guard let app = NSWorkspace.shared.frontmostApplication, app != .current else { return }
         let element = AXUIElementCreateApplication(app.processIdentifier)
         // Hotkeys run on the main thread: a hung app mustn't stall the launcher for AX's default 6 s.
         // Each element has its own timeout, so the window gets it too.
@@ -62,34 +73,6 @@ final class Windows {
             let within = CGRect(windowMovedWithin(frame: Rect(placed), visible: placement.visible))
             if within.origin != placed.origin { window.setPosition(within.origin) }
         }
-    }
-
-    /// Asks for the Accessibility permission the first time it's missing, then explains how to
-    /// grant it.
-    private func isTrusted() -> Bool {
-        if AXIsProcessTrusted() { return true }
-        log("no Accessibility permission to move windows")
-        guard askedForPermission else {
-            askedForPermission = true
-            // Lists Launcher, switched off, under Accessibility and shows the system's prompt. The
-            // key is `kAXTrustedCheckOptionPrompt`'s value: Swift 6 rejects reading that global var.
-            AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-            return false
-        }
-        // Hotkeys still arrive while the alert is up; one alert is enough.
-        guard !explaining else { return false }
-        explaining = true
-        defer { explaining = false }
-        let response = showAlert(
-            "Launcher can't move windows",
-            "Turn Launcher on in System Settings › Privacy & Security › Accessibility, then press the shortcut again.",
-            buttons: ["Open System Settings", "Cancel"]
-        )
-        if response == .alertFirstButtonReturn,
-           let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(settings)
-        }
-        return false
     }
 }
 

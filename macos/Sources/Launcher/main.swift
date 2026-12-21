@@ -538,7 +538,8 @@ final class DetailText: NSTextView {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSWindowDelegate, NSMenuDelegate {
     lazy var launcher = Launcher(listener: MainRelay { [weak self] in self?.resultsChanged() })
-    let windows = Windows()
+    let accessibility = Accessibility()
+    lazy var windows = Windows(accessibility: accessibility)
     // Non-activating, so the app the user was in stays frontmost: window snapping acts on it.
     let panel = Panel(
         contentRect: NSRect(x: 0, y: 0, width: Metrics.width, height: Metrics.headerHeight),
