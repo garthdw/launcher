@@ -40,7 +40,7 @@ struct PanelMetrics: Equatable {
         row: 44, icon: 28, titleSize: 17, titleHeight: 22, subtitleSize: 13, subtitleHeight: 18
     )
     static let compact = PanelMetrics(
-        header: 56, fieldSize: 20, fieldHeight: 26, groupHeader: 28,
+        header: 44, fieldSize: 17, fieldHeight: 22, groupHeader: 24,
         row: 32, icon: 20, titleSize: 14, titleHeight: 18, subtitleSize: 12, subtitleHeight: 16
     )
 
