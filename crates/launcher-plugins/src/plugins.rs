@@ -253,9 +253,12 @@ impl Launcher {
     }
 
     /// The shell hid the panel, or is about to run an item's action.
+    /// Plugins drop work for the query shown, so its results are asked for again when the panel
+    /// comes back.
     pub fn hidden(&mut self) {
         self.selection.hidden();
         self.plugins.hidden();
+        (self.results_changed)();
     }
 
     pub fn config(&self) -> &Config {
@@ -656,6 +659,22 @@ mod tests {
                 vec!["fallbacks: no plugin offers `nope`".to_owned()]
             )
         );
+    }
+
+    #[test]
+    fn hiding_says_the_results_changed_so_the_panel_asks_again() {
+        let refreshes = Arc::new(AtomicUsize::new(0));
+        let counter = refreshes.clone();
+        let mut launcher = Launcher::with(
+            Plugins::new(vec![Box::new(Echo)]),
+            Config::default(),
+            None,
+            Arc::new(move || {
+                counter.fetch_add(1, Ordering::Relaxed);
+            }),
+        );
+        launcher.hidden();
+        assert_eq!(refreshes.load(Ordering::Relaxed), 1);
     }
 
     #[test]

@@ -530,7 +530,8 @@ pub trait Plugin {
     /// The shell ran `action` from one of this plugin's items, or from one's menu.
     fn ran(&mut self, _action: &Action) {}
 
-    /// The panel hid, so work for the query it showed would go unseen.
+    /// The panel hid, so work for the query it showed would go unseen and can be dropped: the
+    /// shell asks again for the query when the panel comes back.
     fn hidden(&mut self) {}
 
     /// True while the plugin has background work in flight for the current query.
