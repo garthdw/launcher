@@ -1,10 +1,10 @@
 # Launcher
 
-A launcher written with the core written in Rust and "plugins" written directly as part of the launcher for now.
-
-Plans for a WASM plugin system in the future if needed.
-
-Built to use as little memory as possible while running or idle.
+A keyboard launcher for macOS, built to use as little memory as possible while open or idle. It
+finds apps and System Settings panes, calculates, converts units and currencies, and moves windows.
+The built-in plugins are Rust and the macOS shell is native AppKit; you can add your own
+[external plugins](docs/external-plugins/_index.md) in any language. See the
+[docs](https://docs.dewet.dev/launcher/).
 
 ⌥Space opens the panel. → on a result opens its details; click a picture for the full size. ⌘K
 lists what else a result can do, such as showing an app in Finder, copying its path, or copying a
