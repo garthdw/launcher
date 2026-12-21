@@ -501,9 +501,8 @@ pub trait Plugin {
     /// is trimmed, and empty once cleared.
     fn query(&mut self, query: &str) -> Vec<Item>;
 
-    /// The row the fallback named `id` offers for `query`, shown only when no plugin answers
-    /// it. `id` is what the settings name after the plugin's own name, empty when they name the
-    /// plugin alone. Like `query`, runs on the UI thread and must stay well under a frame.
+    /// The row this plugin's fallback `id` offers for `query`, shown only when no plugin answers
+    /// it. Like `query`, runs on the UI thread and must stay well under a frame.
     fn fallback(&mut self, _id: &str, _query: &str) -> Option<Item> {
         None
     }
@@ -595,11 +594,17 @@ impl Plugins {
         self.put(place, started);
     }
 
-    /// Appends a plugin made by `start`, named `name`, after the existing places.
-    pub fn push_start(&mut self, name: &str, start: impl FnOnce() -> Box<dyn Plugin + Send>) {
+    /// Appends a plugin made by `start`, named `name`, after the existing places; returns its
+    /// place.
+    pub fn push_start(
+        &mut self,
+        name: &str,
+        start: impl FnOnce() -> Box<dyn Plugin + Send>,
+    ) -> usize {
         let started =
             catch_plugin_panic(name, start).map_or_else(|| Slot::Crashed(name.into()), Slot::On);
         self.0.push(started);
+        self.0.len() - 1
     }
 
     /// Drops every plugin from `len` onward, keeping earlier places and their ids intact.
@@ -643,10 +648,7 @@ impl Plugins {
                     (None, Some(Slot::Crashed(name))) => (name.clone(), vec![crashed_notice()]),
                     (None, _) => return None,
                 };
-                for item in &mut items {
-                    make_one_line(&mut item.title);
-                    make_one_line(&mut item.subtitle);
-                }
+                items.iter_mut().for_each(make_item_one_line);
                 (!items.is_empty()).then_some(Group {
                     plugin: PluginId(place),
                     name: (*name).into(),
@@ -680,8 +682,7 @@ impl Plugins {
             let Some((name, Some(mut item))) = answer else {
                 continue;
             };
-            make_one_line(&mut item.title);
-            make_one_line(&mut item.subtitle);
+            make_item_one_line(&mut item);
             match groups.last_mut() {
                 Some(group) if group.plugin == PluginId(fallback.place) => group.items.push(item),
                 _ => groups.push(Group {
@@ -953,6 +954,11 @@ impl Selection {
     }
 }
 
+fn make_item_one_line(item: &mut Item) {
+    make_one_line(&mut item.title);
+    make_one_line(&mut item.subtitle);
+}
+
 /// The shell draws titles and subtitles on one line, but plugins can pass on text with line
 /// breaks or tabs, as a calculator string or a token's claims. Each run of control characters
 /// or Unicode line and paragraph separators becomes one space, and runs at either end go.
@@ -1136,8 +1142,12 @@ mod tests {
 
     /// Each group's name and its items' titles, in the order shown.
     fn shown(plugins: &mut Plugins, query: &str) -> Vec<(String, Vec<String>)> {
-        plugins
-            .query(query)
+        titles(plugins.query(query))
+    }
+
+    /// Each group's name and its items' titles.
+    fn titles(groups: Vec<Group>) -> Vec<(String, Vec<String>)> {
+        groups
             .into_iter()
             .map(|group| {
                 let titles = group.items.into_iter().map(|item| item.title).collect();
@@ -1671,26 +1681,18 @@ mod tests {
             fallback(1, "web"),
             fallback(1, "none"),
             fallback(1, "docs"),
-            fallback(0, ""),
+            fallback(0, "web"),
             fallback(1, "maps"),
             fallback(7, "gone"),
         ];
-        let shown: Vec<(String, Vec<String>)> = plugins
-            .fallbacks(" rust\n", &fallbacks)
-            .into_iter()
-            .map(|group| {
-                let titles = group.items.into_iter().map(|item| item.title).collect();
-                (group.name, titles)
-            })
-            .collect();
         assert_eq!(
-            shown,
+            titles(plugins.fallbacks(" rust\n", &fallbacks)),
             [
                 (
                     "second".into(),
                     vec!["second web rust".to_owned(), "second docs rust".into()]
                 ),
-                ("first".into(), vec!["first  rust".to_owned()]),
+                ("first".into(), vec!["first web rust".to_owned()]),
                 ("second".into(), vec!["second maps rust".to_owned()]),
             ]
         );

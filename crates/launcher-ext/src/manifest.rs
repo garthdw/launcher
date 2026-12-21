@@ -217,15 +217,13 @@ fn validate(manifest: &Manifest) -> Result<(), String> {
 
     let mut command_ids = HashSet::new();
     for command in &manifest.commands {
-        if command.id.trim().is_empty() {
-            return Err("command `id` must not be empty".into());
-        }
-        if !command_ids.insert(command.id.as_str()) {
-            return Err(format!("duplicate command id `{}`", command.id));
-        }
-        if command.title.trim().is_empty() {
-            return Err(format!("command `{}` must have a title", command.id));
-        }
+        check_contribution(
+            "command",
+            &command.id,
+            Some(&command.title),
+            command.timeout_ms,
+            &mut command_ids,
+        )?;
         let actions = [&command.fill, &command.invoke, &command.paste];
         if actions.iter().filter(|action| action.is_some()).count() != 1 {
             return Err(format!(
@@ -233,74 +231,77 @@ fn validate(manifest: &Manifest) -> Result<(), String> {
                 command.id
             ));
         }
-        if let Some(timeout_ms) = command.timeout_ms {
-            check_timeout(&format!("command `{}` timeout_ms", command.id), timeout_ms)?;
-        }
     }
 
     let mut prefix_ids = HashSet::new();
     for prefix in &manifest.prefixes {
-        if prefix.id.trim().is_empty() {
-            return Err("prefix `id` must not be empty".into());
-        }
-        if !prefix_ids.insert(prefix.id.as_str()) {
-            return Err(format!("duplicate prefix id `{}`", prefix.id));
-        }
+        check_contribution(
+            "prefix",
+            &prefix.id,
+            Some(&prefix.title),
+            prefix.timeout_ms,
+            &mut prefix_ids,
+        )?;
         if prefix.prefix.is_empty() {
             return Err(format!(
                 "prefix `{}` must have a non-empty `prefix`",
                 prefix.id
             ));
         }
-        if prefix.title.trim().is_empty() {
-            return Err(format!("prefix `{}` must have a title", prefix.id));
-        }
-        if let Some(timeout_ms) = prefix.timeout_ms {
-            check_timeout(&format!("prefix `{}` timeout_ms", prefix.id), timeout_ms)?;
-        }
     }
 
     let mut provider_ids = HashSet::new();
     for provider in &manifest.providers {
-        if provider.id.trim().is_empty() {
-            return Err("provider `id` must not be empty".into());
-        }
-        if !provider_ids.insert(provider.id.as_str()) {
-            return Err(format!("duplicate provider id `{}`", provider.id));
-        }
+        check_contribution(
+            "provider",
+            &provider.id,
+            None,
+            provider.timeout_ms,
+            &mut provider_ids,
+        )?;
         if provider.min_chars == 0 {
             return Err(format!(
                 "provider `{}` must have `min_chars` of at least 1",
                 provider.id
             ));
         }
-        if let Some(timeout_ms) = provider.timeout_ms {
-            check_timeout(
-                &format!("provider `{}` timeout_ms", provider.id),
-                timeout_ms,
-            )?;
-        }
     }
 
     let mut fallback_ids = HashSet::new();
     for fallback in &manifest.fallbacks {
-        if fallback.id.trim().is_empty() {
-            return Err("fallback `id` must not be empty".into());
-        }
-        if !fallback_ids.insert(fallback.id.as_str()) {
-            return Err(format!("duplicate fallback id `{}`", fallback.id));
-        }
-        if fallback.title.trim().is_empty() {
-            return Err(format!("fallback `{}` must have a title", fallback.id));
-        }
-        if let Some(timeout_ms) = fallback.timeout_ms {
-            check_timeout(
-                &format!("fallback `{}` timeout_ms", fallback.id),
-                timeout_ms,
-            )?;
-        }
+        check_contribution(
+            "fallback",
+            &fallback.id,
+            Some(&fallback.title),
+            fallback.timeout_ms,
+            &mut fallback_ids,
+        )?;
     }
 
+    Ok(())
+}
+
+/// What every `kind` of contribution needs: an id unique among that kind, a title when it has
+/// one, and a timeout in bounds.
+fn check_contribution<'a>(
+    kind: &str,
+    id: &'a str,
+    title: Option<&str>,
+    timeout_ms: Option<u64>,
+    ids: &mut HashSet<&'a str>,
+) -> Result<(), String> {
+    if id.trim().is_empty() {
+        return Err(format!("{kind} `id` must not be empty"));
+    }
+    if !ids.insert(id) {
+        return Err(format!("duplicate {kind} id `{id}`"));
+    }
+    if title.is_some_and(|title| title.trim().is_empty()) {
+        return Err(format!("{kind} `{id}` must have a title"));
+    }
+    if let Some(timeout_ms) = timeout_ms {
+        check_timeout(&format!("{kind} `{id}` timeout_ms"), timeout_ms)?;
+    }
     Ok(())
 }
 
