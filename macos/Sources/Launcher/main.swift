@@ -1395,7 +1395,6 @@ extension Action {
     }
 }
 
-
 /// Text marked `transient` is there only to paste: clipboard managers that follow nspasteboard.org's
 /// convention leave it out of their history.
 @discardableResult
