@@ -169,8 +169,6 @@ pub struct ExternalPlugin {
     last_query: String,
     /// Last answered dynamic rows for a contribution, filtered in place while a refined query loads.
     last_answered: Option<(String, Vec<Row>)>,
-    /// True while a dynamic prefix query is debouncing or waiting for its answer.
-    pending_prefix: bool,
 }
 
 #[derive(Clone)]
@@ -212,6 +210,18 @@ struct WorkerState {
     invoke_status: InvokeStatus,
     /// Action produced by a finished `invoke`, waiting for `take_action`.
     pending_action: Option<Action>,
+}
+
+impl WorkerState {
+    /// Stops the request in flight, which then answers nothing, so the plugin isn't loading.
+    fn cancel_query(&mut self) {
+        if let Some(cancel) = self.active_query_cancel.take() {
+            cancel.cancel();
+        }
+        if let Some((_, QueryProgress::Pending)) = self.queried {
+            self.queried = None;
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -264,7 +274,6 @@ impl ExternalPlugin {
             last_rows: Vec::new(),
             last_query: String::new(),
             last_answered: None,
-            pending_prefix: false,
         }
     }
 
@@ -297,13 +306,15 @@ impl ExternalPlugin {
             }
         };
 
+        let in_flight_for_another =
+            latest.is_none() && matches!(state.queried, Some((_, QueryProgress::Pending)));
         let next_wanted = job.filter(|_| !settled);
         let changed =
             state.wanted.as_ref().map(|job| &job.key) != next_wanted.as_ref().map(|job| &job.key);
+        if changed || in_flight_for_another {
+            state.cancel_query();
+        }
         if changed {
-            if let Some(cancel) = state.active_query_cancel.take() {
-                cancel.cancel();
-            }
             state.wanted = next_wanted;
             state.typed += 1;
             self.shared.wake.notify_one();
@@ -337,9 +348,7 @@ impl ExternalPlugin {
         let mut state = lock(&self.shared.state);
         state.wanted = None;
         state.typed += 1;
-        if let Some(cancel) = state.active_query_cancel.take() {
-            cancel.cancel();
-        }
+        state.cancel_query();
         if let InvokeStatus::Busy { cancel, .. } =
             std::mem::replace(&mut state.invoke_status, InvokeStatus::Idle)
         {
@@ -361,9 +370,7 @@ impl Drop for ExternalPlugin {
             let mut state = lock(&self.shared.state);
             state.stopped = true;
             state.wanted = None;
-            if let Some(cancel) = state.active_query_cancel.take() {
-                cancel.cancel();
-            }
+            state.cancel_query();
             if let InvokeStatus::Busy { cancel, .. } =
                 std::mem::replace(&mut state.invoke_status, InvokeStatus::Idle)
             {
@@ -408,14 +415,12 @@ impl Plugin for ExternalPlugin {
         if query.is_empty() {
             self.want_query(None);
             self.last_answered = None;
-            self.pending_prefix = false;
             return Vec::new();
         }
 
         if !self.available() {
             self.want_query(None);
             self.last_answered = None;
-            self.pending_prefix = false;
             return Vec::new();
         }
 
@@ -442,7 +447,6 @@ impl Plugin for ExternalPlugin {
 
         let mut rows: Vec<ShownRow> = Vec::new();
         let mut dynamic_job: Option<QueryJob> = None;
-        let mut is_dynamic_prefix = false;
 
         // 1. Prefix contributions.
         for prefix in &self.manifest.prefixes {
@@ -454,7 +458,6 @@ impl Plugin for ExternalPlugin {
                     .map_or(Icon::Plugin, |icon| icon.to_core());
                 if prefix.dynamic {
                     if arg.chars().count() >= prefix.min_chars {
-                        is_dynamic_prefix = true;
                         dynamic_job = Some(QueryJob {
                             key: QueryKey {
                                 contribution: prefix.id.clone(),
@@ -589,7 +592,6 @@ impl Plugin for ExternalPlugin {
         if job_key.is_none() {
             self.last_answered = None;
         }
-        self.pending_prefix = false;
         match self.want_query(dynamic_job) {
             Some(QueryProgressSnapshot::Answered(dynamic_rows)) => {
                 if let Some(key) = job_key {
@@ -607,7 +609,6 @@ impl Plugin for ExternalPlugin {
                 });
             }
             Some(QueryProgressSnapshot::Pending) | None => {
-                self.pending_prefix = is_dynamic_prefix;
                 if let (Some(key), Some((cached_contribution, cached_rows))) =
                     (job_key, &self.last_answered)
                     && *cached_contribution == key.contribution
@@ -794,16 +795,13 @@ impl Plugin for ExternalPlugin {
 
     fn hidden(&mut self) {
         self.last_answered = None;
-        self.pending_prefix = false;
         self.cancel_in_flight();
     }
 
     fn loading(&self) -> bool {
-        if self.pending_prefix {
-            return true;
-        }
         let state = lock(&self.shared.state);
-        matches!(state.queried, Some((_, QueryProgress::Pending)))
+        state.wanted.is_some()
+            || matches!(state.queried, Some((_, QueryProgress::Pending)))
             || matches!(state.invoke_status, InvokeStatus::Busy { .. })
     }
 }
@@ -1239,6 +1237,29 @@ done
         let second = plugin.query("abc");
         assert_eq!(second.len(), 1);
         assert_eq!(second[0].title, "Got 2");
+        Ok(())
+    }
+
+    #[test]
+    fn a_provider_is_loading_only_while_its_query_is_wanted()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (mut plugin, rx) = make_plugin(
+            folder.path(),
+            "name = \"slow\"\nexec = \"slow.sh\"\npause_ms = 50\n[[provider]]\nid = \"search\"\n",
+            "slow.sh",
+            "#!/bin/sh\nread -r line\nsleep 5\n",
+        )?;
+        plugin.query("ab");
+        assert!(plugin.loading(), "loading while typing pauses");
+        thread::sleep(Duration::from_millis(300));
+        assert!(plugin.loading(), "loading while the request runs");
+        plugin.query("a");
+        assert!(
+            !plugin.loading(),
+            "a query too short for the provider cancels it"
+        );
+        assert!(rx.try_recv().is_err());
         Ok(())
     }
 
