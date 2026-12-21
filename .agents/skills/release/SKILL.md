@@ -14,6 +14,11 @@ itself, so don't `git tag` or `git push` a tag first.
 `scripts/bundle` takes the app's version (`CFBundleShortVersionString`) from `version` under
 `[workspace.package]` in `Cargo.toml`, not from the tag, so the tag must match it.
 
+The release's docs run deploys from the tag, so the `github-pages` environment needs a `v*` tag
+rule beside its `main` branch rule, or the publish job is refused. Check it's there
+(`gh api 'repos/{owner}/{repo}/environments/github-pages/deployment-branch-policies'`); if not,
+stop: the user adds it.
+
 ## Steps
 
 1. **Confirm the working tree is clean, on `main`, and up to date with `origin/main`**
