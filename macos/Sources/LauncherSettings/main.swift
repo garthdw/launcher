@@ -190,6 +190,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.setContentSize(NSSize(width: 760, height: 520))
         window.center()
         window.makeKeyAndOrderFront(nil)
+        // AppKit focuses the first text field, where a stray keystroke would replace the hotkey.
+        DispatchQueue.main.async { window.makeFirstResponder(nil) }
         self.window = window
         NSApp.activate()
     }
