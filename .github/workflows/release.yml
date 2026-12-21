@@ -1,0 +1,116 @@
+name: release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  bundle:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    environment: release
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ARCHIVE: launcher-${{ github.ref_name }}-aarch64-apple-darwin.zip
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Every release signed by the same Apple Development certificate keeps one identity, so macOS
+      # keeps the Accessibility permission across updates; an ad hoc signature would lose it. codesign
+      # finds the identity in a keychain of the job's own, which the partition list lets it use
+      # without a prompt, and needs the intermediate certificate that issued it.
+      - name: Import the signing certificate
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(uuidgen)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          base64 --decode <<<"$MAC_CERT_P12" >"$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$MAC_CERT_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          curl -fsSL https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer -o "$RUNNER_TEMP/wwdr.cer"
+          security import "$RUNNER_TEMP/wwdr.cer" -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+
+      # The tag's `v` is stripped so the bundle version reads like Cargo's.
+      - run: LAUNCHER_VERSION="${GITHUB_REF_NAME#v}" scripts/bundle
+        env:
+          MAC_APP_SIGN: ${{ secrets.MAC_APP_SIGN }}
+
+      # ditto keeps the bundle's signature and symlinks intact, which zip does not.
+      - run: |
+          ditto -c -k --keepParent target/release/Launcher.app "$ARCHIVE"
+          gh release upload --clobber "$GITHUB_REF_NAME" "$ARCHIVE"
+
+      # The app is not notarized, so the cask clears the quarantine flag Homebrew sets, which
+      # would make Gatekeeper block the first launch. A rerun with an unchanged cask commits nothing.
+      - name: Publish the Homebrew cask
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          sha256=$(shasum -a 256 "$ARCHIVE" | cut -d ' ' -f 1)
+          tap="$RUNNER_TEMP/homebrew-tap"
+          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/garthdw/homebrew-tap.git" "$tap"
+          mkdir -p "$tap/Casks"
+          cat >"$tap/Casks/launcher.rb" <<EOF
+          cask "launcher" do
+            version "$version"
+            sha256 "$sha256"
+
+            url "https://github.com/garthdw/launcher/releases/download/v#{version}/launcher-v#{version}-aarch64-apple-darwin.zip"
+            name "Launcher"
+            desc "Keyboard launcher with a calculator, unit conversion and window management"
+            homepage "https://github.com/garthdw/launcher"
+
+            depends_on arch: :arm64
+            depends_on macos: :tahoe
+
+            app "Launcher.app"
+
+            postflight_steps do
+              run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/Launcher.app"]
+            end
+
+            uninstall quit: "dev.dewet.launcher"
+
+            zap trash: [
+              "~/.config/launcher",
+              "~/Library/Caches/dev.dewet.launcher",
+              "~/Library/Logs/launcher.log",
+              "~/Library/Logs/launcher.log.1",
+            ]
+          end
+          EOF
+          git -C "$tap" add Casks/launcher.rb
+          if git -C "$tap" diff --cached --quiet; then exit 0; fi
+          git -C "$tap" -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "launcher $version"
+          git -C "$tap" push origin HEAD
+
+      # The marker keeps a rerun from appending the note twice.
+      - run: |
+          notes=$(gh release view "$GITHUB_REF_NAME" --json body --jq .body)
+          case "$notes" in *"<!-- install -->"*) exit 0 ;; esac
+          gh release edit "$GITHUB_REF_NAME" --notes "$notes
+
+          <!-- install -->
+          ## Install
+
+          \`\`\`sh
+          brew install garthdw/tap/launcher
+          \`\`\`
+
+          Or unzip and move \`Launcher.app\` to \`~/Applications\` or \`/Applications\`. The app is not notarized, so macOS blocks the first launch of a copy downloaded in a browser: open it once, then choose **Open Anyway** in System Settings → Privacy & Security, or run:
+
+          \`\`\`sh
+          xattr -dr com.apple.quarantine /Applications/Launcher.app
+          \`\`\`"

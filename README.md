@@ -35,6 +35,15 @@ open target/release/Launcher.app
 ## Install
 
 ```sh
+brew install garthdw/tap/launcher
+```
+
+Or download the zip from the [latest release](https://github.com/garthdw/launcher/releases/latest),
+unzip it and move `Launcher.app` to `/Applications`. The app is not notarised, so on first launch
+choose **Open Anyway** in System Settings → Privacy & Security. To build and install from source
+instead:
+
+```sh
 scripts/install   # or `just install`
 ```
 

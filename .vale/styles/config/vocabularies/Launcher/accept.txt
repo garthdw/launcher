@@ -14,3 +14,4 @@ TOML
 Taplo
 AWS
 System Settings
+Homebrew
