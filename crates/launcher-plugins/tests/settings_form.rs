@@ -37,18 +37,10 @@ fn a_setting_set_in_the_form_is_in_the_file_and_the_form_read_again()
     let table =
         |table: &[&str]| -> Vec<String> { table.iter().map(|part| (*part).into()).collect() };
 
-    SettingsForm::read().set(
-        &table(&["plugins", "repos"]),
-        "org",
-        SettingValue::String("acme".into()),
-    )?;
-    SettingsForm::read().set(
-        &table(&["window"]),
-        "centre",
-        SettingValue::String("none".into()),
-    )?;
-    SettingsForm::read().set(&table(&[]), "menu_bar", SettingValue::Bool(true))?;
-    SettingsForm::read().set(&table(&[]), "menu_bar", SettingValue::Bool(false))?;
+    SettingsForm::read().set(&table(&["plugins", "repos"]), "org", "acme")?;
+    SettingsForm::read().set(&table(&["window"]), "centre", "none")?;
+    SettingsForm::read().set(&table(&[]), "menu_bar", "true")?;
+    SettingsForm::read().set(&table(&[]), "menu_bar", "false")?;
 
     let text = fs::read_to_string(folder.path().join("config.toml"))?;
     assert!(
@@ -85,8 +77,8 @@ fn a_setting_set_in_the_form_is_in_the_file_and_the_form_read_again()
             "Developer tools",
             "JSON Web Token",
             "Kagi",
-            "repos",
             "System Settings",
+            "repos",
         ]
     );
     assert_eq!(

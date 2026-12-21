@@ -3,6 +3,8 @@
 //! `[[setting]]` tables. The launcher's own, such as its hotkeys, are described the same way, so
 //! one description gives the settings window its form and the file its defaults.
 
+use std::fmt;
+
 use crate::Hotkey;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,9 +102,45 @@ impl Setting {
         }
     }
 
+    /// The value typed as `text`, as the settings window takes it, if this setting takes it: a
+    /// list as comma-separated items.
+    pub fn parse(&self, text: &str) -> Result<SettingValue, String> {
+        let value = match &self.kind {
+            SettingKind::Bool { .. } => {
+                SettingValue::Bool(text.trim().parse().map_err(|_| self.wrong_type())?)
+            }
+            SettingKind::Integer { .. } => {
+                SettingValue::Integer(text.trim().parse().map_err(|_| self.wrong_type())?)
+            }
+            SettingKind::List { .. } => SettingValue::List(
+                text.split(',')
+                    .map(str::trim)
+                    .filter(|item| !item.is_empty())
+                    .map(String::from)
+                    .collect(),
+            ),
+            SettingKind::String { .. }
+            | SettingKind::Choice { .. }
+            | SettingKind::Hotkey { .. } => SettingValue::String(text.into()),
+        };
+        self.check(value)
+    }
+
     /// Why a value of another type won't do.
     pub fn wrong_type(&self) -> String {
         format!("`{}` takes {}", self.key, self.kind.takes())
+    }
+}
+
+/// The value as `Setting::parse` reads it back.
+impl fmt::Display for SettingValue {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Bool(value) => write!(formatter, "{value}"),
+            Self::String(value) => formatter.write_str(value),
+            Self::Integer(value) => write!(formatter, "{value}"),
+            Self::List(values) => formatter.write_str(&values.join(", ")),
+        }
     }
 }
 
@@ -187,6 +225,34 @@ mod tests {
             setting(SettingKind::Bool { default: false }).check(SettingValue::Integer(1)),
             Err("`it` takes true or false".into())
         );
+    }
+
+    #[test]
+    fn typed_text_parses_by_kind_and_reads_back_the_same() {
+        let count = setting(SettingKind::Integer {
+            default: 3,
+            min: Some(1),
+            max: Some(5),
+        });
+        assert_eq!(count.parse(" 4 "), Ok(SettingValue::Integer(4)));
+        assert_eq!(count.parse("4a"), Err("`it` takes a whole number".into()));
+        assert_eq!(count.parse("9"), Err("`it` is 9: use 1 to 5".into()));
+        let on = setting(SettingKind::Bool { default: false });
+        assert_eq!(on.parse("true"), Ok(SettingValue::Bool(true)));
+        assert_eq!(on.parse("yes"), Err("`it` takes true or false".into()));
+        let list = setting(SettingKind::List {
+            default: Vec::new(),
+        });
+        let parsed = list.parse(" kagi, ,gh.search ");
+        assert_eq!(
+            parsed,
+            Ok(SettingValue::List(vec!["kagi".into(), "gh.search".into()]))
+        );
+        assert_eq!(
+            parsed.map(|value| value.to_string()),
+            Ok("kagi, gh.search".into())
+        );
+        assert_eq!(list.parse(""), Ok(SettingValue::List(Vec::new())));
     }
 
     #[test]

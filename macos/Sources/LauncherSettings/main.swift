@@ -1,37 +1,29 @@
 import AppKit
 import LauncherFFI
+import SettingsFile
 import SwiftUI
-
-/// Posted after a setting is written; the launcher reloads its settings, as ⌘R does.
-let reloadNotification = Notification.Name("dev.dewet.launcher.reload")
 
 /// The form, read afresh after each write, so the values and the problem are the file's.
 @MainActor @Observable
 final class SettingsModel {
     var form = settingsForm()
-    /// Why a field's last value wasn't written, by `id(table:key:)`.
-    var refused: [String: String] = [:]
+    /// Why a field's last value wasn't written, by its table and key.
+    var refused: [[String]: String] = [:]
     /// Why config.toml couldn't be opened in an editor.
     var unopened: String?
 
-    static func id(table: [String], key: String) -> String {
-        (table + [key]).joined(separator: ".")
-    }
-
-    func set(_ value: SettingValue, table: [String], key: String) {
-        let id = Self.id(table: table, key: key)
+    func set(_ text: String, table: [String], key: String) {
         do {
-            try setSetting(table: table, key: key, value: value)
-            refused[id] = nil
+            form = try setSetting(table: table, key: key, text: text)
+            refused[table + [key]] = nil
             DistributedNotificationCenter.default().postNotificationName(
-                reloadNotification, object: nil, userInfo: nil, deliverImmediately: true
+                reloadSettingsNotification, object: nil, userInfo: nil, deliverImmediately: true
             )
         } catch let SettingError.Refused(reason) {
-            refused[id] = reason
+            refused[table + [key]] = reason
         } catch {
-            refused[id] = "\(error)"
+            refused[table + [key]] = "\(error)"
         }
-        form = settingsForm()
     }
 }
 
@@ -42,16 +34,15 @@ struct SettingsView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $selected) {
-                ForEach(model.form.sections.filter { !isPlugin($0) }, id: \.table) { sidebarRow($0) }
-                Section("Plugins") {
-                    ForEach(model.form.sections.filter(isPlugin), id: \.table) { sidebarRow($0) }
-                }
+                rows(.launcher)
+                Section("Built-in") { rows(.builtIn) }
+                Section("Plugins") { rows(.external) }
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200)
         } detail: {
             Form {
                 if let problem = model.form.problem {
-                    Label(LocalizedStringKey(problem), systemImage: "exclamationmark.triangle")
+                    Label { markdown(problem) } icon: { Image(systemName: "exclamationmark.triangle") }
                         .foregroundStyle(.red)
                         .textSelection(.enabled)
                 }
@@ -67,7 +58,7 @@ struct SettingsView: View {
                         Text(section.title)
                     } footer: {
                         if !section.description.isEmpty {
-                            Text(LocalizedStringKey(section.description)).foregroundStyle(.secondary)
+                            markdown(section.description).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -80,32 +71,27 @@ struct SettingsView: View {
         .frame(minWidth: 640, minHeight: 440)
     }
 
-    private func isPlugin(_ section: SettingsSection) -> Bool {
-        section.table.first == "plugins"
-    }
-
-    private func sidebarRow(_ section: SettingsSection) -> some View {
-        Text(section.title).tag(Optional(section.table))
+    private func rows(_ group: SettingsGroup) -> some View {
+        ForEach(model.form.sections.filter { $0.group == group }, id: \.table) { section in
+            Text(section.title).tag(Optional(section.table))
+        }
     }
 
     private func openFile() {
-        do {
-            let file = URL(fileURLWithPath: try settingsFile())
-            let workspace = NSWorkspace.shared
-            guard let editor = workspace.urlForApplication(toOpen: file)
-                ?? workspace.urlForApplication(withBundleIdentifier: "com.apple.TextEdit")
-            else {
-                model.unopened = "No app opens \(file.path)."
-                return
-            }
+        do throws(SettingsFileProblem) {
+            let (file, editor) = try settingsFileEditor()
             model.unopened = nil
-            workspace.open([file], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
-        } catch let SettingsFileError.Unavailable(reason) {
-            model.unopened = reason
+            NSWorkspace.shared.open([file], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
         } catch {
-            model.unopened = "\(error)"
+            model.unopened = error.reason
         }
     }
+}
+
+/// `text` with its inline Markdown, such as `code` and *emphasis*, drawn.
+func markdown(_ text: String) -> Text {
+    let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+    return Text((try? AttributedString(markdown: text, options: options)) ?? AttributedString(text))
 }
 
 /// A setting's control, its description and why its last value wasn't written.
@@ -118,10 +104,10 @@ struct FieldView: View {
         VStack(alignment: .leading, spacing: 4) {
             control
             if !field.description.isEmpty {
-                Text(LocalizedStringKey(field.description)).font(.caption).foregroundStyle(.secondary)
+                markdown(field.description).font(.caption).foregroundStyle(.secondary)
             }
-            if let refused = model.refused[SettingsModel.id(table: table, key: field.key)] {
-                Text(LocalizedStringKey(refused)).font(.caption).foregroundStyle(.red)
+            if let refused = model.refused[table + [field.key]] {
+                markdown(refused).font(.caption).foregroundStyle(.red)
             }
         }
     }
@@ -129,48 +115,20 @@ struct FieldView: View {
     @ViewBuilder private var control: some View {
         switch field.kind {
         case .bool:
-            Toggle(field.title, isOn: Binding(
-                get: { if case let .bool(value) = field.value { value } else { false } },
-                set: { set(.bool(value: $0)) }
-            ))
+            Toggle(field.title, isOn: Binding(get: { field.value == "true" }, set: { set(String($0)) }))
         case let .choice(choices):
-            Picker(field.title, selection: Binding(
-                get: { text(field.value) },
-                set: { set(.text(value: $0)) }
-            )) {
+            Picker(field.title, selection: Binding(get: { field.value }, set: set)) {
                 ForEach(choices, id: \.self) { Text($0).tag($0) }
             }
-        case .integer:
-            CommitField(title: field.title, text: text(field.value)) { typed in
-                guard let number = Int64(typed.trimmingCharacters(in: .whitespaces)) else {
-                    model.refused[SettingsModel.id(table: table, key: field.key)] = "`\(typed)` isn't a whole number"
-                    return
-                }
-                set(.integer(value: number))
-            }
         case .list:
-            CommitField(title: field.title, text: text(field.value), prompt: "Comma-separated") { typed in
-                let values = typed.split(separator: ",")
-                    .map { $0.trimmingCharacters(in: .whitespaces) }
-                    .filter { !$0.isEmpty }
-                set(.list(values: values))
-            }
-        case .text, .hotkey:
-            CommitField(title: field.title, text: text(field.value)) { set(.text(value: $0)) }
+            CommitField(title: field.title, text: field.value, prompt: "Comma-separated", commit: set)
+        case .text, .integer, .hotkey:
+            CommitField(title: field.title, text: field.value, commit: set)
         }
     }
 
-    private func set(_ value: SettingValue) {
-        model.set(value, table: table, key: field.key)
-    }
-
-    private func text(_ value: SettingValue) -> String {
-        switch value {
-        case let .bool(value): String(value)
-        case let .text(value): value
-        case let .integer(value): String(value)
-        case let .list(values): values.joined(separator: ", ")
-        }
+    private func set(_ text: String) {
+        model.set(text, table: table, key: field.key)
     }
 }
 

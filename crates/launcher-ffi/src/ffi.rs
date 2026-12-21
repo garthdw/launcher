@@ -452,46 +452,6 @@ pub fn settings_file() -> Result<String, SettingsFileError> {
         })
 }
 
-/// A setting's value in the settings window.
-#[derive(Debug, PartialEq, uniffi::Enum)]
-pub enum SettingValue {
-    Bool {
-        value: bool,
-    },
-    /// Text, a choice or a hotkey.
-    Text {
-        value: String,
-    },
-    Integer {
-        value: i64,
-    },
-    List {
-        values: Vec<String>,
-    },
-}
-
-impl From<launcher_core::SettingValue> for SettingValue {
-    fn from(value: launcher_core::SettingValue) -> Self {
-        match value {
-            launcher_core::SettingValue::Bool(value) => Self::Bool { value },
-            launcher_core::SettingValue::String(value) => Self::Text { value },
-            launcher_core::SettingValue::Integer(value) => Self::Integer { value },
-            launcher_core::SettingValue::List(values) => Self::List { values },
-        }
-    }
-}
-
-impl From<SettingValue> for launcher_core::SettingValue {
-    fn from(value: SettingValue) -> Self {
-        match value {
-            SettingValue::Bool { value } => Self::Bool(value),
-            SettingValue::Text { value } => Self::String(value),
-            SettingValue::Integer { value } => Self::Integer(value),
-            SettingValue::List { values } => Self::List(values),
-        }
-    }
-}
-
 /// What a setting takes, which decides the control the settings window draws for it.
 #[derive(Debug, PartialEq, uniffi::Enum)]
 pub enum SettingKind {
@@ -531,9 +491,9 @@ pub struct SettingField {
     pub title: String,
     pub description: String,
     pub kind: SettingKind,
-    /// What the config file gives it, or its default.
-    pub value: SettingValue,
-    pub default: SettingValue,
+    /// What the config file gives it, or its default, as `set_setting` takes it: `true` or
+    /// `false` for a bool, comma-separated items for a list.
+    pub value: String,
 }
 
 /// A table of the config file, as a section of the settings window.
@@ -544,7 +504,27 @@ pub struct SettingsSection {
     pub table: Vec<String>,
     pub title: String,
     pub description: String,
+    pub group: SettingsGroup,
     pub fields: Vec<SettingField>,
+}
+
+/// Whose settings a section holds, in the order the settings window lists them.
+#[derive(Debug, PartialEq, uniffi::Enum)]
+pub enum SettingsGroup {
+    Launcher,
+    BuiltIn,
+    /// An external plugin's.
+    External,
+}
+
+impl From<launcher_plugins::SettingsGroup> for SettingsGroup {
+    fn from(group: launcher_plugins::SettingsGroup) -> Self {
+        match group {
+            launcher_plugins::SettingsGroup::Launcher => Self::Launcher,
+            launcher_plugins::SettingsGroup::BuiltIn => Self::BuiltIn,
+            launcher_plugins::SettingsGroup::External => Self::External,
+        }
+    }
 }
 
 /// What the settings window shows: every setting, built-in and external plugins' alike, with
@@ -565,16 +545,16 @@ impl From<launcher_plugins::SettingsForm> for SettingsForm {
                 table: section.table,
                 title: section.title,
                 description: section.description,
+                group: section.group.into(),
                 fields: section
                     .fields
                     .into_iter()
                     .map(|field| SettingField {
-                        default: field.setting.default().into(),
                         key: field.setting.key,
                         title: field.setting.title,
                         description: field.setting.description,
                         kind: field.setting.kind.into(),
-                        value: field.value.into(),
+                        value: field.value.to_string(),
                     })
                     .collect(),
             })
@@ -604,18 +584,20 @@ impl fmt::Display for SettingError {
     }
 }
 
-/// Sets `key` in `table` of the config file, keeping the rest of the file as it is, after
-/// checking `value` against the setting's description; set back to its default, it's commented
-/// out. The running launcher reads it on its next reload.
+/// Sets `key` in `table` of the config file to the value typed as `text`, keeping the rest of the
+/// file as it is, after checking it against the setting's description; set back to its default,
+/// it's commented out. Gives the form read again. The running launcher reads it on its next
+/// reload.
 #[uniffi::export]
 pub fn set_setting(
     table: Vec<String>,
     key: String,
-    value: SettingValue,
-) -> Result<(), SettingError> {
+    text: String,
+) -> Result<SettingsForm, SettingError> {
     launcher_plugins::SettingsForm::read()
-        .set(&table, &key, value.into())
-        .map_err(|reason| SettingError::Refused { reason })
+        .set(&table, &key, &text)
+        .map_err(|reason| SettingError::Refused { reason })?;
+    Ok(settings_form())
 }
 
 /// Where `action` puts `window`, all in top-left-origin global coordinates; `None` for `Restore`,

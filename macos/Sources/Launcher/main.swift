@@ -4,6 +4,7 @@ import LauncherFFI
 import PanelLayout
 import QuartzCore
 import ServiceManagement
+import SettingsFile
 
 let started = CFAbsoluteTimeGetCurrent()
 
@@ -28,19 +29,16 @@ final class Panel: NSPanel {
     /// ⌘, ⌥⌘, ⌘R and ⌘K.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
-        if modifiers == [.command, .option], event.charactersIgnoringModifiers == "," {
-            return NSApp.sendAction(#selector(AppDelegate.openSettingsFile), to: nil, from: self)
-        }
-        guard modifiers == .command else { return super.performKeyEquivalent(with: event) }
-        let action: Selector? = switch event.charactersIgnoringModifiers?.lowercased() {
-        case "c": #selector(NSText.copy(_:))
-        case "v": #selector(NSText.paste(_:))
-        case "x": #selector(NSText.cut(_:))
-        case "a": #selector(NSText.selectAll(_:))
-        case "q": #selector(NSApplication.terminate(_:))
-        case ",": #selector(AppDelegate.openSettingsWindow)
-        case "r": #selector(AppDelegate.reloadSettings)
-        case "k": #selector(AppDelegate.showActions)
+        let action: Selector? = switch (modifiers, event.charactersIgnoringModifiers?.lowercased()) {
+        case (.command, "c"): #selector(NSText.copy(_:))
+        case (.command, "v"): #selector(NSText.paste(_:))
+        case (.command, "x"): #selector(NSText.cut(_:))
+        case (.command, "a"): #selector(NSText.selectAll(_:))
+        case (.command, "q"): #selector(NSApplication.terminate(_:))
+        case (.command, ","): #selector(AppDelegate.openSettingsWindow)
+        case ([.command, .option], ","): #selector(AppDelegate.openSettingsFile)
+        case (.command, "r"): #selector(AppDelegate.reloadSettings)
+        case (.command, "k"): #selector(AppDelegate.showActions)
         default: nil
         }
         guard let action else { return super.performKeyEquivalent(with: event) }
@@ -609,7 +607,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         apply(launcher.settings())
         // The settings window writes the file, then asks for what ⌘R does.
         DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name("dev.dewet.launcher.reload"), object: nil, queue: .main
+            forName: reloadSettingsNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.reloadSettings() }
         }
@@ -746,24 +744,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     /// Opens the config file in the app that opens `.toml` files, else TextEdit, writing it first
     /// when there's none.
     @objc func openSettingsFile() {
-        let file: URL
-        do {
-            file = try URL(fileURLWithPath: settingsFile())
-        } catch let SettingsFileError.Unavailable(reason) {
-            showAlert("Can't open the settings", reason)
-            return
+        do throws(SettingsFileProblem) {
+            let (file, editor) = try settingsFileEditor()
+            open(file, with: editor)
         } catch {
-            showAlert("Can't open the settings", "\(error)")
-            return
+            showAlert("Can't open the settings", error.reason)
         }
-        let workspace = NSWorkspace.shared
-        guard let editor = workspace.urlForApplication(toOpen: file)
-            ?? workspace.urlForApplication(withBundleIdentifier: "com.apple.TextEdit")
-        else {
-            showAlert("Can't open the settings", "No app opens \(file.path).")
-            return
-        }
-        open(file, with: editor)
     }
 
     /// Ticks Launch at Login from the system's state each time the menu opens, since System

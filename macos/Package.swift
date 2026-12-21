@@ -17,10 +17,12 @@ let package = Package(
                 .linkedLibrary("launcher_ffi"),
             ]
         ),
+        // What the launcher and the settings window share about the config file.
+        .target(name: "SettingsFile", dependencies: ["LauncherFFI"]),
         .target(name: "PanelLayout"),
         .testTarget(name: "PanelLayoutTests", dependencies: ["PanelLayout"]),
-        .executableTarget(name: "Launcher", dependencies: ["LauncherFFI", "PanelLayout"]),
+        .executableTarget(name: "Launcher", dependencies: ["LauncherFFI", "PanelLayout", "SettingsFile"]),
         // The settings window, in a process of its own so the launcher never loads SwiftUI.
-        .executableTarget(name: "LauncherSettings", dependencies: ["LauncherFFI"]),
+        .executableTarget(name: "LauncherSettings", dependencies: ["LauncherFFI", "SettingsFile"]),
     ]
 )
