@@ -199,15 +199,18 @@ struct Shared {
 
 #[derive(Default)]
 struct WorkerState {
-    /// Dynamic query requested once typing pauses: `(contribution_id, query_text, timeout)`.
+    /// The dynamic query the shown query needs, from the keystroke until its answer arrives;
+    /// the worker sends it once typing pauses. Set exactly while the plugin is loading.
     wanted: Option<QueryJob>,
+    /// Counts changes to `wanted`, so the worker can tell typing hasn't paused.
     typed: u64,
-    /// Latest completed or in-flight dynamic query.
-    queried: Option<(QueryKey, QueryProgress)>,
+    /// The request the worker sent, cancelled once it's no longer the one wanted.
+    in_flight: Option<(QueryKey, Cancel)>,
+    /// The latest answer, kept so asking again for its query doesn't send it again.
+    answered: Option<(QueryKey, Answer)>,
+    /// A worker thread is running; it exits once nothing is wanted.
     working: bool,
     stopped: bool,
-    /// In-flight query cancellation token, cancelled when typing changes or the panel hides.
-    active_query_cancel: Option<Cancel>,
     /// In-flight or recently failed `invoke` state.
     invoke_status: InvokeStatus,
     /// Action produced by a finished `invoke`, waiting for `take_action`.
@@ -215,13 +218,10 @@ struct WorkerState {
 }
 
 impl WorkerState {
-    /// Stops the request in flight, which then answers nothing, so the plugin isn't loading.
-    fn cancel_query(&mut self) {
-        if let Some(cancel) = self.active_query_cancel.take() {
+    /// Stops the request in flight, whose answer is then dropped.
+    fn cancel_request(&mut self) {
+        if let Some((_, cancel)) = self.in_flight.take() {
             cancel.cancel();
-        }
-        if let Some((_, QueryProgress::Pending)) = self.queried {
-            self.queried = None;
         }
     }
 }
@@ -239,9 +239,9 @@ struct QueryJob {
     default_icon: Icon,
 }
 
-enum QueryProgress {
-    Pending,
-    Answered(Vec<Row>),
+#[derive(Clone)]
+enum Answer {
+    Rows(Vec<Row>),
     Failed(String),
 }
 
@@ -287,37 +287,25 @@ impl ExternalPlugin {
             && find_executable(&self.manifest.exec, &self.directory, path).is_some()
     }
 
-    fn want_query(&mut self, job: Option<QueryJob>) -> Option<QueryProgressSnapshot> {
+    /// Wants `job` answered, once typing pauses, unless its answer is in: then returns it.
+    fn want_query(&mut self, job: Option<QueryJob>) -> Option<Answer> {
         let mut state = lock(&self.shared.state);
-        let wanted_key = job.as_ref().map(|job| &job.key);
-
-        let latest = state
-            .queried
+        let answer = state
+            .answered
             .as_ref()
-            .filter(|(key, _)| Some(key) == wanted_key)
-            .map(|(_, progress)| progress);
-
-        let (snapshot, settled) = match latest {
-            None => (None, false),
-            Some(QueryProgress::Pending) => (Some(QueryProgressSnapshot::Pending), true),
-            Some(QueryProgress::Answered(rows)) => {
-                (Some(QueryProgressSnapshot::Answered(rows.clone())), true)
-            }
-            Some(QueryProgress::Failed(message)) => {
-                (Some(QueryProgressSnapshot::Failed(message.clone())), true)
-            }
-        };
-
-        let in_flight_for_another =
-            latest.is_none() && matches!(state.queried, Some((_, QueryProgress::Pending)));
-        let next_wanted = job.filter(|_| !settled);
-        let changed =
-            state.wanted.as_ref().map(|job| &job.key) != next_wanted.as_ref().map(|job| &job.key);
-        if changed || in_flight_for_another {
-            state.cancel_query();
+            .filter(|(key, _)| Some(key) == job.as_ref().map(|job| &job.key))
+            .map(|(_, answer)| answer.clone());
+        let wanted = job.filter(|_| answer.is_none());
+        let wanted_key = wanted.as_ref().map(|job| &job.key);
+        if state
+            .in_flight
+            .as_ref()
+            .is_some_and(|(key, _)| Some(key) != wanted_key)
+        {
+            state.cancel_request();
         }
-        if changed {
-            state.wanted = next_wanted;
+        if state.wanted.as_ref().map(|job| &job.key) != wanted_key {
+            state.wanted = wanted;
             state.typed += 1;
             self.shared.wake.notify_one();
         }
@@ -343,7 +331,7 @@ impl ExternalPlugin {
                 }
             }
         }
-        snapshot
+        answer
     }
 
     /// What ↵ on a row the manifest describes invokes, with the manifest's busy text and
@@ -368,7 +356,7 @@ impl ExternalPlugin {
         let mut state = lock(&self.shared.state);
         state.wanted = None;
         state.typed += 1;
-        state.cancel_query();
+        state.cancel_request();
         if let InvokeStatus::Busy { cancel, .. } =
             std::mem::replace(&mut state.invoke_status, InvokeStatus::Idle)
         {
@@ -378,19 +366,13 @@ impl ExternalPlugin {
     }
 }
 
-enum QueryProgressSnapshot {
-    Pending,
-    Answered(Vec<Row>),
-    Failed(String),
-}
-
 impl Drop for ExternalPlugin {
     fn drop(&mut self) {
         {
             let mut state = lock(&self.shared.state);
             state.stopped = true;
             state.wanted = None;
-            state.cancel_query();
+            state.cancel_request();
             if let InvokeStatus::Busy { cancel, .. } =
                 std::mem::replace(&mut state.invoke_status, InvokeStatus::Idle)
             {
@@ -605,13 +587,13 @@ impl Plugin for ExternalPlugin {
             self.last_answered = None;
         }
         match self.want_query(dynamic_job) {
-            Some(QueryProgressSnapshot::Answered(dynamic_rows)) => {
+            Some(Answer::Rows(dynamic_rows)) => {
                 if let Some(key) = job_key {
                     self.last_answered = Some((key.contribution, dynamic_rows.clone()));
                 }
                 push_dynamic_rows(&mut rows, dynamic_rows, timeout);
             }
-            Some(QueryProgressSnapshot::Failed(message)) => {
+            Some(Answer::Failed(message)) => {
                 self.last_answered = None;
                 rows.push(ShownRow {
                     item: Item::notice(&message, "", Icon::Warning, 40),
@@ -620,7 +602,7 @@ impl Plugin for ExternalPlugin {
                     invokes: Vec::new(),
                 });
             }
-            Some(QueryProgressSnapshot::Pending) | None => {
+            None => {
                 if let (Some(key), Some((cached_contribution, cached_rows))) =
                     (job_key, &self.last_answered)
                     && *cached_contribution == key.contribution
@@ -845,9 +827,7 @@ impl Plugin for ExternalPlugin {
 
     fn loading(&self) -> bool {
         let state = lock(&self.shared.state);
-        state.wanted.is_some()
-            || matches!(state.queried, Some((_, QueryProgress::Pending)))
-            || matches!(state.invoke_status, InvokeStatus::Busy { .. })
+        state.wanted.is_some() || matches!(state.invoke_status, InvokeStatus::Busy { .. })
     }
 }
 
@@ -900,60 +880,71 @@ fn query_worker(
 ) {
     let pause = manifest.pause();
     while let Some((job, cancel)) = next_query_job(shared, pause) {
-        let Some(path_env) = env.path() else {
-            continue;
-        };
-        let Some(executable) = find_executable(&manifest.exec, directory, path_env) else {
-            finish_query(
-                shared,
-                job.key,
-                QueryProgress::Failed(format!("Executable `{}` not found", manifest.exec)),
-            );
-            continue;
-        };
-        let id = next_id.fetch_add(1, Ordering::Relaxed);
-        let request = Request::query(id, &job.key.contribution, &job.key.query);
-        let outcome = match manifest.mode {
-            Mode::Oneshot => call_oneshot(
-                &executable,
-                directory,
-                path_env,
-                &request,
-                job.timeout,
-                &cancel,
-            ),
-            Mode::Persistent => runner.call(
-                &executable,
-                directory,
-                path_env,
-                &request,
-                job.timeout,
-                &cancel,
-            ),
-        };
-        if cancel.is_cancelled() {
-            continue;
-        }
-        let progress = match outcome {
-            Ok(Response {
-                error: Some(message),
-                ..
-            }) => QueryProgress::Failed(message),
-            Ok(Response {
-                items: Some(items), ..
-            }) => QueryProgress::Answered(
-                items
-                    .into_iter()
-                    .map(|item| item.into_row(&job.default_icon, manifest.may_paste()))
-                    .collect(),
-            ),
-            Ok(_) => QueryProgress::Answered(Vec::new()),
-            Err(message) => QueryProgress::Failed(message),
-        };
-        finish_query(shared, job.key, progress);
+        let answer = ask(&job, &cancel, manifest, directory, env, next_id, runner);
+        finish_query(shared, job.key, answer);
     }
 }
 
+/// Sends `job` to the plugin and reads its answer; `None` when cancelled or not sent.
+fn ask(
+    job: &QueryJob,
+    cancel: &Cancel,
+    manifest: &Manifest,
+    directory: &Path,
+    env: &SharedEnv,
+    next_id: &AtomicU64,
+    runner: &PersistentRunner,
+) -> Option<Answer> {
+    let path_env = env.path()?;
+    let Some(executable) = find_executable(&manifest.exec, directory, path_env) else {
+        return Some(Answer::Failed(format!(
+            "Executable `{}` not found",
+            manifest.exec
+        )));
+    };
+    let id = next_id.fetch_add(1, Ordering::Relaxed);
+    let request = Request::query(id, &job.key.contribution, &job.key.query);
+    let outcome = match manifest.mode {
+        Mode::Oneshot => call_oneshot(
+            &executable,
+            directory,
+            path_env,
+            &request,
+            job.timeout,
+            cancel,
+        ),
+        Mode::Persistent => runner.call(
+            &executable,
+            directory,
+            path_env,
+            &request,
+            job.timeout,
+            cancel,
+        ),
+    };
+    if cancel.is_cancelled() {
+        return None;
+    }
+    Some(match outcome {
+        Ok(Response {
+            error: Some(message),
+            ..
+        }) => Answer::Failed(message),
+        Ok(Response {
+            items: Some(items), ..
+        }) => Answer::Rows(
+            items
+                .into_iter()
+                .map(|item| item.into_row(&job.default_icon, manifest.may_paste()))
+                .collect(),
+        ),
+        Ok(_) => Answer::Rows(Vec::new()),
+        Err(message) => Answer::Failed(message),
+    })
+}
+
+/// Waits for typing to pause with a query wanted, and marks it in flight; `None` once nothing
+/// is wanted, when the worker exits.
 fn next_query_job(shared: &Shared, pause: Duration) -> Option<(QueryJob, Cancel)> {
     let mut state = lock(&shared.state);
     loop {
@@ -971,23 +962,36 @@ fn next_query_job(shared: &Shared, pause: Duration) -> Option<(QueryJob, Cancel)
         };
         state = paused;
         if waited.timed_out()
-            && let Some(job) = state.wanted.take()
+            && let Some(job) = state.wanted.clone()
         {
             let cancel = Cancel::new();
-            state.active_query_cancel = Some(cancel.clone());
-            state.queried = Some((job.key.clone(), QueryProgress::Pending));
+            state.in_flight = Some((job.key.clone(), cancel.clone()));
             return Some((job, cancel));
         }
     }
 }
 
-fn finish_query(shared: &Shared, key: QueryKey, progress: QueryProgress) {
+/// The request for `key` is over. With an answer, it's kept, and the query that wanted it is no
+/// longer loading. Without one, a query still wanted is sent again once typing pauses.
+fn finish_query(shared: &Shared, key: QueryKey, answer: Option<Answer>) {
     let mut state = lock(&shared.state);
+    if state
+        .in_flight
+        .as_ref()
+        .is_some_and(|(sent, _)| *sent == key)
+    {
+        state.in_flight = None;
+    }
+    let Some(answer) = answer else {
+        return;
+    };
     if state.stopped {
         return;
     }
-    state.active_query_cancel = None;
-    state.queried = Some((key, progress));
+    if state.wanted.as_ref().is_some_and(|job| job.key == key) {
+        state.wanted = None;
+    }
+    state.answered = Some((key, answer));
     drop(state);
     (shared.changed)();
 }
@@ -1343,6 +1347,11 @@ printf '{"id":%s,"action":{"open_url":"https://example.com/?q=%s"}}\n' "$id" "$a
             !plugin.loading(),
             "a query too short for the provider cancels it"
         );
+        plugin.query("abc");
+        thread::sleep(Duration::from_millis(300));
+        assert!(plugin.loading());
+        plugin.hidden();
+        assert!(!plugin.loading(), "hiding the panel cancels it");
         assert!(rx.try_recv().is_err());
         Ok(())
     }
