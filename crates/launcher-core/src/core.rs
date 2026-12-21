@@ -768,6 +768,13 @@ pub struct Selection {
     moved_to: Option<usize>,
 }
 
+/// The `Selection::shown` hash of `item`, from `plugin`.
+fn shown_hash(plugin: PluginId, item: &Item) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    (plugin.0, &item.title, &item.subtitle).hash(&mut hasher);
+    hasher.finish()
+}
+
 impl Selection {
     /// Takes `groups`, shown for `query`, and returns the index of the picked item among their
     /// items, counted across groups.
@@ -779,11 +786,10 @@ impl Selection {
         // Refilled rather than rebuilt, as this runs on every keystroke.
         self.shown.clear();
         self.shown.extend(groups.iter().flat_map(|group| {
-            group.items.iter().map(|item| {
-                let mut hasher = DefaultHasher::new();
-                (group.plugin.0, &item.title, &item.subtitle).hash(&mut hasher);
-                hasher.finish()
-            })
+            group
+                .items
+                .iter()
+                .map(|item| shown_hash(group.plugin, item))
         }));
         self.moved_to = kept.and_then(|kept| self.shown.iter().position(|&item| item == kept));
         query.clone_into(&mut self.query);
