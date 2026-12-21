@@ -560,8 +560,7 @@ impl Launcher {
         let Some(mut launcher) = self.lock() else {
             return Results::default();
         };
-        let (groups, picked) = launcher.query(&query);
-        let loading = launcher.plugins().loading();
+        let (groups, picked, loading) = launcher.query(&query);
         let query: Arc<str> = query.into();
         let confirming = launcher.confirming().and_then(|(plugin, item, remaining)| {
             let launcher_core::Action::Confirm { prompt, .. } = &item.action else {

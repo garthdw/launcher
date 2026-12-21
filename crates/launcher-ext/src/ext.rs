@@ -21,7 +21,7 @@ use crate::manifest::{MANIFEST_FILE, Manifest, Mode};
 use crate::process::{
     Cancel, PersistentRunner, call_oneshot, find_executable, has_all_requires, resolve_login_path,
 };
-use crate::protocol::{Request, Response, Row, WireAction};
+use crate::protocol::{Request, Response, Row, WireAction, WireIcon};
 
 const PREFIX_RELEVANCE: u8 = 95;
 const COMMAND_MIN_RELEVANCE: u8 = 50;
@@ -472,10 +472,7 @@ impl Plugin for ExternalPlugin {
         for prefix in &self.manifest.prefixes {
             if let Some(rest) = match_prefix(query, &prefix.prefix) {
                 let arg = rest.trim();
-                let icon = prefix
-                    .icon
-                    .as_ref()
-                    .map_or(Icon::Plugin, |icon| icon.to_core());
+                let icon = icon_or_plugin(prefix.icon.as_ref());
                 if prefix.dynamic {
                     if arg.chars().count() >= prefix.min_chars {
                         dynamic_job = Some(QueryJob {
@@ -538,10 +535,7 @@ impl Plugin for ExternalPlugin {
                 if relevance < COMMAND_MIN_RELEVANCE {
                     continue;
                 }
-                let icon = command
-                    .icon
-                    .as_ref()
-                    .map_or(Icon::Plugin, |icon| icon.to_core());
+                let icon = icon_or_plugin(command.icon.as_ref());
                 let (action, invokes) = if let Some(fill) = &command.fill {
                     (Action::Fill(fill.clone()), Vec::new())
                 } else if let Some(text) = &command.paste {
@@ -650,7 +644,7 @@ impl Plugin for ExternalPlugin {
         items
     }
 
-    /// Asked after `query`, so the row joins those `invoke` looks up.
+    /// Keeps no row: `invoke` finds the fallback in the manifest by its id.
     fn fallback(&mut self, id: &str, query: &str) -> Option<Item> {
         if !self.available() {
             return None;
@@ -660,30 +654,14 @@ impl Plugin for ExternalPlugin {
             .fallbacks
             .iter()
             .find(|fallback| fallback.id == id)?;
-        let item = Item {
+        Some(Item {
             title: fallback.title.replace("{query}", query),
             subtitle: fallback.subtitle.clone().unwrap_or_default(),
-            icon: fallback
-                .icon
-                .as_ref()
-                .map_or(Icon::Plugin, |icon| icon.to_core()),
+            icon: icon_or_plugin(fallback.icon.as_ref()),
             action: WireAction::Invoke(fallback.id.clone()).into_core(false),
             has_detail: false,
             relevance: 0,
-        };
-        let target = self.invoke_target(
-            &fallback.id,
-            Some(query),
-            fallback.busy.as_deref(),
-            fallback.timeout_ms,
-        );
-        self.last_rows.push(ShownRow {
-            item: item.clone(),
-            detail: Vec::new(),
-            actions: Vec::new(),
-            invokes: vec![target],
-        });
-        Some(item)
+        })
     }
 
     fn detail(&mut self, _query: &str, item: &Item) -> Vec<Section> {
@@ -723,6 +701,19 @@ impl Plugin for ExternalPlugin {
                     .find(|target| *target.contribution == **id)
             })
             .cloned()
+            .or_else(|| {
+                let fallback = self
+                    .manifest
+                    .fallbacks
+                    .iter()
+                    .find(|fallback| *fallback.id == **id)?;
+                Some(self.invoke_target(
+                    &fallback.id,
+                    Some(query),
+                    fallback.busy.as_deref(),
+                    fallback.timeout_ms,
+                ))
+            })
         else {
             return;
         };
@@ -858,6 +849,11 @@ impl Plugin for ExternalPlugin {
             || matches!(state.queried, Some((_, QueryProgress::Pending)))
             || matches!(state.invoke_status, InvokeStatus::Busy { .. })
     }
+}
+
+/// A contribution's icon from its manifest, or the plugin icon without one.
+fn icon_or_plugin(icon: Option<&WireIcon>) -> Icon {
+    icon.map_or(Icon::Plugin, WireIcon::to_core)
 }
 
 fn push_dynamic_rows(rows: &mut Vec<ShownRow>, dynamic_rows: Vec<Row>, timeout: Duration) {
