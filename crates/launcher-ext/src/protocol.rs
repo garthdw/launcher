@@ -133,32 +133,48 @@ fn default_relevance() -> u8 {
     DEFAULT_RELEVANCE
 }
 
-/// An item's action, which can ask before it runs with `"confirm"` beside its key, as in
-/// `{"invoke": "quit", "confirm": "Force quit Safari?"}`.
+/// Names an invocation in an item's menu when the plugin gives it no title.
+const RUN: &str = "Run";
+
+/// An item's action, with optional settings beside its key: `"confirm"` asks before it runs,
+/// and `"title"` names an invocation in the menu, as in
+/// `{"invoke": "force", "title": "Force Quit", "confirm": "Force quit Safari?"}`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ItemAction {
     pub action: WireAction,
     pub confirm: Option<WireConfirm>,
+    pub title: Option<String>,
 }
 
 impl<'de> Deserialize<'de> for ItemAction {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let mut value = Value::deserialize(deserializer)?;
-        let confirm = value
-            .as_object_mut()
-            .and_then(|object| object.remove("confirm"))
+        let mut setting = |key: &str| value.as_object_mut().and_then(|object| object.remove(key));
+        let confirm = setting("confirm")
             .map(WireConfirm::deserialize)
             .transpose()
             .map_err(D::Error::custom)?;
+        let title = setting("title")
+            .map(String::deserialize)
+            .transpose()
+            .map_err(D::Error::custom)?;
         let action = WireAction::deserialize(value).map_err(D::Error::custom)?;
-        Ok(Self { action, confirm })
+        Ok(Self {
+            action,
+            confirm,
+            title,
+        })
     }
 }
 
 impl ItemAction {
-    /// The action of the item titled `title`; see `WireAction::into_core`.
+    /// The action of the item titled `title`; see `WireAction::into_core`. A title for any
+    /// action but an invocation goes unused: the menu names those by what they do.
     pub fn into_core(self, may_paste: bool, title: &str) -> Action {
-        let action = self.action.into_core(may_paste);
+        let mut action = self.action.into_core(may_paste);
+        if let (Action::Invoke { title: named, .. }, Some(name)) = (&mut action, self.title) {
+            *named = name.into();
+        }
         match &self.confirm {
             Some(confirm) => confirm.ask(title, action),
             None => action,
@@ -216,15 +232,11 @@ impl WireAction {
             Self::Reveal(path) => Action::Reveal(path),
             Self::OpenUrl(url) => Action::OpenUrl(url),
             Self::Fill(text) => Action::Fill(text),
-            Self::Invoke(_) => Action::Invoke,
+            Self::Invoke(contribution) => Action::Invoke {
+                id: contribution.into(),
+                title: RUN.into(),
+            },
             Self::Nothing => Action::Nothing,
-        }
-    }
-
-    pub fn invoke_contribution(&self) -> Option<&str> {
-        match self {
-            Self::Invoke(contribution) => Some(contribution.as_str()),
-            _ => None,
         }
     }
 }
@@ -314,14 +326,26 @@ impl WireSection {
     }
 }
 
-/// A parsed item from a plugin response, keeping its detail, extra actions, and invoke metadata.
+/// A parsed item from a plugin response, keeping its detail, extra actions, and the data sent
+/// back when one of its actions invokes the plugin.
 #[derive(Clone, Debug)]
 pub struct Row {
     pub item: Item,
     pub detail: Vec<Section>,
     pub actions: Vec<Action>,
-    pub invoke_contribution: Option<String>,
     pub data: Option<Value>,
+}
+
+impl Row {
+    /// The contributions its action and menu entries invoke.
+    pub fn invoked(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(&self.item.action)
+            .chain(&self.actions)
+            .filter_map(|action| match action.confirmed() {
+                Action::Invoke { id, .. } => Some(&**id),
+                _ => None,
+            })
+    }
 }
 
 impl WireItem {
@@ -330,7 +354,6 @@ impl WireItem {
             .icon
             .as_ref()
             .map_or_else(|| default_icon.clone(), WireIcon::to_core);
-        let invoke_contribution = self.action.action.invoke_contribution().map(str::to_owned);
         let detail: Vec<Section> = self
             .detail
             .into_iter()
@@ -353,7 +376,6 @@ impl WireItem {
             item,
             detail,
             actions,
-            invoke_contribution,
             data: self.data,
         }
     }
@@ -443,9 +465,12 @@ mod tests {
         let Some(row) = row else {
             panic!("expected an item");
         };
-        let asking = |prompt: &str| Action::Confirm {
+        let asking = |prompt: &str, id: &str| Action::Confirm {
             prompt: prompt.into(),
-            action: Box::new(Action::Invoke),
+            action: Box::new(Action::Invoke {
+                id: id.into(),
+                title: RUN.into(),
+            }),
         };
         assert_eq!(
             row.item.action,
@@ -453,7 +478,10 @@ mod tests {
         );
         assert_eq!(
             row.actions,
-            [asking("Safari"), asking("Force quit Safari?")],
+            [
+                asking("Safari", "quit"),
+                asking("Force quit Safari?", "force")
+            ],
             "true shows the item's title"
         );
     }
