@@ -58,7 +58,7 @@ struct SettingsView: View {
                         Text(section.title)
                     } footer: {
                         if !section.description.isEmpty {
-                            markdown(section.description).foregroundStyle(.secondary)
+                            Description(text: section.description).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -94,6 +94,27 @@ func markdown(_ text: String) -> Text {
     return Text((try? AttributedString(markdown: text, options: options)) ?? AttributedString(text))
 }
 
+/// A description's lines in inline Markdown, those starting "- " as list items whose wrapped
+/// lines indent under their text, which a single `Text` can't do.
+struct Description: View {
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(text.split(separator: "\n", omittingEmptySubsequences: false).enumerated()), id: \.offset) { _, line in
+                if line.hasPrefix("- ") {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("•")
+                        markdown(String(line.dropFirst(2)))
+                    }
+                } else {
+                    markdown(String(line))
+                }
+            }
+        }
+    }
+}
+
 /// A setting's control, its description and why its last value wasn't written.
 struct FieldView: View {
     let field: SettingField
@@ -104,7 +125,7 @@ struct FieldView: View {
         VStack(alignment: .leading, spacing: 4) {
             control
             if !field.description.isEmpty {
-                markdown(field.description).font(.caption).foregroundStyle(.secondary)
+                Description(text: field.description).font(.caption).foregroundStyle(.secondary)
             }
             if let refused = model.refused[table + [field.key]] {
                 markdown(refused).font(.caption).foregroundStyle(.red)
