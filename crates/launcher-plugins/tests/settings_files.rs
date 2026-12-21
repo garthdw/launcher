@@ -34,17 +34,25 @@ fn config_crate() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../launcher-config")
 }
 
-/// `text` as `# ` comments of at most `WIDTH` characters.
+/// `text` as `# ` comments of at most `WIDTH` characters, keeping its line breaks. A list item's
+/// wrapped lines are indented under its text.
 fn comment(text: &str) -> String {
     let mut lines: Vec<String> = Vec::new();
-    for word in text.split_whitespace() {
-        match lines.last_mut() {
-            Some(line) if line.chars().count() + 1 + word.chars().count() <= WIDTH => {
-                line.push(' ');
-                line.push_str(word);
+    for paragraph in text.lines() {
+        let continuation = if paragraph.starts_with("- ") {
+            "#  "
+        } else {
+            "#"
+        };
+        let mut line = String::from("#");
+        for word in paragraph.split_whitespace() {
+            if line.chars().count() + 1 + word.chars().count() > WIDTH && line.len() > 1 {
+                lines.push(std::mem::replace(&mut line, continuation.into()));
             }
-            _ => lines.push(format!("# {word}")),
+            line.push(' ');
+            line.push_str(word);
         }
+        lines.push(line);
     }
     lines.iter().map(|line| format!("{line}\n")).collect()
 }

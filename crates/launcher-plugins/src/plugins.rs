@@ -139,10 +139,13 @@ impl Place {
             ),
             Self::DevTools => (
                 "devtools",
-                "Developer tools: \"encode a b\" and \"decode YSBi\" in base64 and URL encoding; \
-                \"hash a b\", or \"md5\", \"sha1\" or \"sha256\" with text; \"uuid\" for new UUIDs; \
-                pasted base64 or URL encoding decodes, pasted JSON shows pretty-printed and \
-                minified, and a colour such as \"#ff8800\" shows in its other forms.",
+                "Developer tools:\n\
+                - `encode a b` and `decode YSBi` in base64 and URL encoding\n\
+                - `hash a b`, or `md5`, `sha1` or `sha256` with text\n\
+                - `uuid` for new UUIDs\n\
+                - pasted base64 or URL encoding decodes\n\
+                - pasted JSON shows pretty-printed and minified\n\
+                - a colour such as `#ff8800` shows in its other forms",
                 DevTools::settings(),
             ),
             Self::Apps => ("apps", "Finds and opens apps.", Apps::settings()),
@@ -154,11 +157,12 @@ impl Place {
             Self::Kagi => (
                 "kagi",
                 "Searches the web with Kagi, only for queries that start with its prefix and a \
-                space, such as \"k rust\", offering to search kagi.com in the browser. With an \
-                API token it also shows Kagi's results once typing pauses, at Kagi's price per \
-                search. Store the token with `Launcher secret set kagi`, which reads it from \
-                stdin, and remove it with `Launcher secret remove kagi`; it's kept in the \
-                keychain.",
+                space, such as `k rust`:\n\
+                - a row searches kagi.com in the browser\n\
+                - with an API token, Kagi's results show once typing pauses, at Kagi's price per \
+                search\n\
+                - `Launcher secret set kagi` stores the token in the keychain, reading it from \
+                stdin, and `Launcher secret remove kagi` removes it",
                 Kagi::settings(),
             ),
         };
