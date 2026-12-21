@@ -613,11 +613,11 @@ pub fn top_level_settings() -> Vec<Setting> {
         Setting {
             key: "menu_bar".into(),
             title: "Menu bar item".into(),
-            description: "Shows an item in the menu bar to open the launcher or this file, reload \
-                settings, launch at login and quit. Off by default, since showing it takes about 2 \
+            description: "Shows an item in the menu bar to open the launcher, the settings window \
+                or the settings file, reload settings, launch at login and quit. Off by default, since showing it takes about 2 \
                 MB. Launch at login stays as set when it's hidden; without it, `Launcher login on` \
-                (or `off`, `status`) sets it from a terminal. Either way, ⌘Q in the launcher quits \
-                and ⌘, opens this file."
+                (or `off`, `status`) sets it from a terminal. Either way, ⌘Q in the launcher quits, \
+                ⌘, opens the settings window and ⌥⌘, opens the settings file."
                 .into(),
             kind: SettingKind::Bool {
                 default: defaults.menu_bar,

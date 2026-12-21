@@ -25,17 +25,20 @@ final class Panel: NSPanel {
     override var canBecomeKey: Bool { true }
 
     /// The app has no main menu to route shortcuts, so the panel sends them itself: editing, ⌘Q,
-    /// ⌘, ⌘R and ⌘K.
+    /// ⌘, ⌥⌘, ⌘R and ⌘K.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command
-        else { return super.performKeyEquivalent(with: event) }
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
+        if modifiers == [.command, .option], event.charactersIgnoringModifiers == "," {
+            return NSApp.sendAction(#selector(AppDelegate.openSettingsFile), to: nil, from: self)
+        }
+        guard modifiers == .command else { return super.performKeyEquivalent(with: event) }
         let action: Selector? = switch event.charactersIgnoringModifiers?.lowercased() {
         case "c": #selector(NSText.copy(_:))
         case "v": #selector(NSText.paste(_:))
         case "x": #selector(NSText.cut(_:))
         case "a": #selector(NSText.selectAll(_:))
         case "q": #selector(NSApplication.terminate(_:))
-        case ",": #selector(AppDelegate.openSettingsFile)
+        case ",": #selector(AppDelegate.openSettingsWindow)
         case "r": #selector(AppDelegate.reloadSettings)
         case "k": #selector(AppDelegate.showActions)
         default: nil
@@ -604,6 +607,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         buildPanel()
         handleHotkeys()
         apply(launcher.settings())
+        // The settings window writes the file, then asks for what ⌘R does.
+        DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("dev.dewet.launcher.reload"), object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reloadSettings() }
+        }
         // Opens the panel at launch with this query, for measuring without the hotkey.
         if let query = ProcessInfo.processInfo.environment["LAUNCHER_OPEN"] {
             // Apps the launcher opens inherit its environment.
@@ -707,7 +716,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             let menu = NSMenu()
             for (title, action, key) in [
                 ("Open Launcher", #selector(openPanel), ""),
-                ("Open Settings", #selector(openSettingsFile), ","),
+                ("Settings…", #selector(openSettingsWindow), ","),
+                ("Open Settings File", #selector(openSettingsFile), ""),
                 ("Reload Settings", #selector(reloadSettings), ""),
                 ("Launch at Login", #selector(toggleLaunchAtLogin), ""),
             ] {
@@ -724,6 +734,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
 
     @objc func openPanel() {
         summon(at: CFAbsoluteTimeGetCurrent())
+    }
+
+    @objc func openSettingsWindow() {
+        hide()
+        if !openSettings() {
+            showAlert("Can't open the settings", "\(Bundle.main.bundlePath) has no settings window.")
+        }
     }
 
     /// Opens the config file in the app that opens `.toml` files, else TextEdit, writing it first
@@ -1443,7 +1460,7 @@ func log(_ message: String) {
 do {
     // A block, so `arguments` stays local rather than a global every file could see.
     let arguments = Array(CommandLine.arguments.dropFirst())
-    if let status = loginCommand(arguments) ?? runCommand(arguments: arguments) {
+    if let status = loginCommand(arguments) ?? settingsCommand(arguments) ?? runCommand(arguments: arguments) {
         exit(status)
     }
 }

@@ -7,9 +7,11 @@ weight: 80
 
 # Configuration
 
-Launcher works without a settings file. To make one, press ⌘, in the panel. Launcher writes `~/.config/launcher/config.toml` with every setting commented out at its default, and opens it in your editor.
+Launcher works without a settings file. Press ⌘, in the panel to open the settings window, which lists every setting with its description. The window writes each change to `~/.config/launcher/config.toml`, and the change takes effect at once.
 
-To change a setting, remove the `#` in front of it and edit its value. Leave the others commented out, so that a later version's defaults still reach them. Press ⌘R in the panel to read the file again.
+To edit the file itself, press ⌥⌘, in the panel, or click the settings window's button for the file. Launcher first writes the file with every setting commented out at its default, then opens it in your editor. The settings window edits the same file, uncommenting a setting you change and commenting it out again when you set it back to its default.
+
+To change a setting in the file, remove the `#` in front of it and edit its value. Leave the others commented out, so that a later version's defaults still reach them. Press ⌘R in the panel to read the file again.
 
 ```toml
 hotkey = "cmd+space"
@@ -41,7 +43,7 @@ The file starts with a `#:schema` line. Editors that read it, such as those usin
 | Setting | Default | Does |
 |---------|---------|------|
 | `hotkey` | `"alt+space"` | Opens the panel. |
-| `menu_bar` | `false` | Shows a menu bar item to open the panel or the settings file, reload the settings, switch launch at login and quit. It takes about 2 MB, so it's off by default. |
+| `menu_bar` | `false` | Shows a menu bar item to open the panel, the settings window or the settings file, reload the settings, switch launch at login and quit. It takes about 2 MB, so it's off by default. |
 | `fallbacks` | `[]` | Rows offered when nothing answers a query, such as a web search for it, in this order. Name an external plugin's [fallback](external-plugins/reference.md#fallbacks) by the plugin's `name` and the fallback's `id`, joined by `.`, such as `"web-search.duckduckgo"`. Empty turns them off. |
 
 ## Hotkeys
