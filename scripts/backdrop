@@ -1,6 +1,7 @@
 #!/bin/sh
 # Puts plain grey behind where the panel opens until killed, so screenshots of its glass match;
-# see backdrop.swift. Compiled on first use and when it changes.
+# `scripts/backdrop status TEXT` shows a script's progress on it. See backdrop.swift. Compiled on
+# first use and when it changes.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 binary="$root/target/backdrop"
