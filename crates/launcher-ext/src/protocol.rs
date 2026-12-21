@@ -108,6 +108,9 @@ pub struct Response {
     pub action: Option<WireAction>,
     #[serde(default)]
     pub error: Option<String>,
+    /// More answers to the request follow, each replacing this one.
+    #[serde(default)]
+    pub partial: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]

@@ -208,7 +208,7 @@ struct WorkerState {
     /// The latest answer, kept so asking again for its query doesn't send it again, and so a
     /// refined query to the same contribution shows its rows that still match while it loads.
     /// Dropped when the panel hides, so reopening asks again.
-    answered: Option<(QueryKey, Answer)>,
+    answered: Option<Answered>,
     /// A worker thread is running; it exits once nothing is wanted.
     working: bool,
     stopped: bool,
@@ -247,6 +247,13 @@ struct QueryJob {
     key: QueryKey,
     timeout: Duration,
     default_icon: Icon,
+}
+
+struct Answered {
+    key: QueryKey,
+    answer: Answer,
+    /// Whether it's the last answer to its request, rather than one more may replace.
+    complete: bool,
 }
 
 #[derive(Clone)]
@@ -309,27 +316,33 @@ impl ExternalPlugin {
     /// show meanwhile.
     fn want_query(&mut self, job: Option<QueryJob>) -> Option<Latest> {
         let mut state = lock(&self.shared.state);
-        let latest = match (&job, &state.answered) {
-            (Some(job), Some((key, answer))) if *key == job.key => {
-                Some(Latest::Answer(answer.clone()))
-            }
-            (Some(job), Some((key, Answer::Rows(rows))))
-                if key.contribution == job.key.contribution =>
-            {
+        let (latest, complete) = match (&job, &state.answered) {
+            (Some(job), Some(answered)) if answered.key == job.key => (
+                Some(Latest::Answer(answered.answer.clone())),
+                answered.complete,
+            ),
+            (
+                Some(job),
+                Some(Answered {
+                    key,
+                    answer: Answer::Rows(rows),
+                    ..
+                }),
+            ) if key.contribution == job.key.contribution => {
                 let mut matcher = Matcher::new(&job.key.query);
-                Some(Latest::Matching(
-                    rows.iter()
-                        .filter(|row| {
-                            matcher.score(&row.item.title).is_some()
-                                || matcher.score(&row.item.subtitle).is_some()
-                        })
-                        .cloned()
-                        .collect(),
-                ))
+                let matching = rows
+                    .iter()
+                    .filter(|row| {
+                        matcher.score(&row.item.title).is_some()
+                            || matcher.score(&row.item.subtitle).is_some()
+                    })
+                    .cloned()
+                    .collect();
+                (Some(Latest::Matching(matching)), false)
             }
-            _ => None,
+            _ => (None, false),
         };
-        let wanted = job.filter(|_| !matches!(latest, Some(Latest::Answer(_))));
+        let wanted = job.filter(|_| !complete);
         if state.wanted.as_ref().map(|job| &job.key) != wanted.as_ref().map(|job| &job.key) {
             state.cancel_request();
             state.wanted = wanted;
@@ -581,7 +594,7 @@ impl Plugin for ExternalPlugin {
             });
         }
 
-        // 4. Schedule or read dynamic query results.
+        // 4. Schedule or read dynamic query results, which may still be streaming.
         let timeout = self.manifest.timeout(None);
         match self.want_query(dynamic_job) {
             Some(Latest::Answer(Answer::Rows(dynamic_rows)) | Latest::Matching(dynamic_rows)) => {
@@ -704,7 +717,14 @@ impl Plugin for ExternalPlugin {
             .name(format!("ext invoke {}", self.manifest.name))
             .spawn(move || {
                 let outcome = send(
-                    &manifest, &directory, &path_env, &runner, &request, timeout, &cancel,
+                    &manifest,
+                    &directory,
+                    &path_env,
+                    &runner,
+                    &request,
+                    timeout,
+                    &cancel,
+                    &mut |_| {},
                 );
                 if cancel.is_cancelled() {
                     return;
@@ -827,7 +847,22 @@ fn query_worker(
         let answer = env.path().map(|path_env| {
             let id = next_id.fetch_add(1, Ordering::Relaxed);
             let request = Request::query(id, &job.key.contribution, &job.key.query);
-            match send(
+            let answer = |response: Response| match response {
+                Response {
+                    error: Some(message),
+                    ..
+                } => Answer::Failed(message),
+                Response {
+                    items: Some(items), ..
+                } => Answer::Rows(
+                    items
+                        .into_iter()
+                        .map(|item| item.into_row(&job.default_icon, manifest.may_paste()))
+                        .collect(),
+                ),
+                Response { .. } => Answer::Rows(Vec::new()),
+            };
+            send(
                 manifest,
                 directory,
                 path_env,
@@ -835,29 +870,20 @@ fn query_worker(
                 &request,
                 job.timeout,
                 &cancel,
-            ) {
-                Ok(Response {
-                    error: Some(message),
-                    ..
-                }) => Answer::Failed(message),
-                Ok(Response {
-                    items: Some(items), ..
-                }) => Answer::Rows(
-                    items
-                        .into_iter()
-                        .map(|item| item.into_row(&job.default_icon, manifest.may_paste()))
-                        .collect(),
-                ),
-                Ok(_) => Answer::Rows(Vec::new()),
-                Err(message) => Answer::Failed(message),
-            }
+                &mut |response| stream_query(shared, &job.key, answer(response)),
+            )
+            .map_or_else(Answer::Failed, answer)
         });
         finish_query(shared, job.key, answer);
     }
 }
 
 /// Sends `request` to the plugin's executable, found in `directory` or on `path_env`, in the
-/// manifest's mode.
+/// manifest's mode: hands each partial answer to `partial` and returns the last.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is what a request needs, from the plugin and the caller"
+)]
 fn send(
     manifest: &Manifest,
     directory: &Path,
@@ -866,12 +892,29 @@ fn send(
     request: &Request,
     timeout: Duration,
     cancel: &Cancel,
+    partial: &mut dyn FnMut(Response),
 ) -> Result<Response, String> {
     let executable = find_executable(&manifest.exec, directory, path_env)
         .ok_or_else(|| format!("Executable `{}` not found", manifest.exec))?;
     match manifest.mode {
-        Mode::Oneshot => call_oneshot(&executable, directory, path_env, request, timeout, cancel),
-        Mode::Persistent => runner.call(&executable, directory, path_env, request, timeout, cancel),
+        Mode::Oneshot => call_oneshot(
+            &executable,
+            directory,
+            path_env,
+            request,
+            timeout,
+            cancel,
+            partial,
+        ),
+        Mode::Persistent => runner.call(
+            &executable,
+            directory,
+            path_env,
+            request,
+            timeout,
+            cancel,
+            partial,
+        ),
     }
 }
 
@@ -915,7 +958,27 @@ fn finish_query(shared: &Shared, key: QueryKey, answer: Option<Answer>) {
         return;
     };
     state.wanted = None;
-    state.answered = Some((key, answer));
+    state.answered = Some(Answered {
+        key,
+        answer,
+        complete: true,
+    });
+    drop(state);
+    (shared.changed)();
+}
+
+/// One answer to the request for `key` that more will replace, kept and shown while its query
+/// stays loading, unless the request was cancelled meanwhile.
+fn stream_query(shared: &Shared, key: &QueryKey, answer: Answer) {
+    let mut state = lock(&shared.state);
+    if state.in_flight.is_none() {
+        return;
+    }
+    state.answered = Some(Answered {
+        key: key.clone(),
+        answer,
+        complete: false,
+    });
     drop(state);
     (shared.changed)();
 }
@@ -1221,6 +1284,83 @@ done
         let second = plugin.query("abc");
         assert_eq!(second.len(), 1);
         assert_eq!(second[0].title, "Got 2");
+        Ok(())
+    }
+
+    /// Writes `answers` to the request in `line`, 300 ms apart, all but the last partial.
+    const STREAM: &str = r#"stream() {
+  id=$(printf '%s' "$1" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  shift
+  while [ $# -gt 1 ]; do
+    printf '{"id":%s,"partial":true,%s}\n' "$id" "$1"
+    shift
+    sleep 0.3
+  done
+  printf '{"id":%s,%s}\n' "$id" "$1"
+}
+"#;
+
+    #[test]
+    fn a_query_shows_each_streamed_answer_until_the_last() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let answers = r#"'"items":[{"title":"Hel"}]' '"items":[{"title":"Hello"}]' '"items":[{"title":"Hello there"}]'"#;
+        for (mode, body) in [
+            (
+                "oneshot",
+                format!("read -r line\nstream \"$line\" {answers}\n"),
+            ),
+            (
+                "persistent",
+                format!("while IFS= read -r line; do\n  stream \"$line\" {answers}\ndone\n"),
+            ),
+        ] {
+            let folder = tempfile::tempdir()?;
+            // Each gap is under the timeout, though the whole reply takes longer.
+            let (mut plugin, rx) = make_plugin(
+                folder.path(),
+                &format!(
+                    "name = \"chat\"\nexec = \"chat.sh\"\nmode = \"{mode}\"\npause_ms = 50\ntimeout_ms = 500\n[[provider]]\nid = \"ask\"\n"
+                ),
+                "chat.sh",
+                &format!("#!/bin/sh\n{STREAM}{body}"),
+            )?;
+            plugin.query("hi");
+            for (title, loading) in [("Hel", true), ("Hello", true), ("Hello there", false)] {
+                rx.recv_timeout(Duration::from_secs(2))?;
+                let titles: Vec<String> = plugin
+                    .query("hi")
+                    .into_iter()
+                    .map(|item| item.title)
+                    .collect();
+                assert_eq!(titles, [title], "{mode}");
+                assert_eq!(plugin.loading(), loading, "{mode}: {title}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_query_streaming_again_after_a_detour_asks_again() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let folder = tempfile::tempdir()?;
+        let (mut plugin, rx) = make_plugin(
+            folder.path(),
+            "name = \"chat\"\nexec = \"chat.sh\"\npause_ms = 50\n[[provider]]\nid = \"ask\"\n",
+            "chat.sh",
+            &format!(
+                "#!/bin/sh\n{STREAM}read -r line\nstream \"$line\" '\"items\":[{{\"title\":\"Hel\"}}]' '\"items\":[{{\"title\":\"Hello\"}}]'\n"
+            ),
+        )?;
+        plugin.query("hi");
+        rx.recv_timeout(Duration::from_secs(2))?;
+        assert_eq!(plugin.query("hi")[0].title, "Hel");
+        plugin.query("hit");
+        let back = plugin.query("hi");
+        assert_eq!(
+            back[0].title, "Hel",
+            "the unfinished answer shows meanwhile"
+        );
+        assert!(plugin.loading(), "and the query is asked again");
         Ok(())
     }
 

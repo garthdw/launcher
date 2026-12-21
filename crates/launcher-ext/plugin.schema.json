@@ -55,7 +55,7 @@
       "minimum": 100,
       "maximum": 120000,
       "default": 5000,
-      "description": "Default request timeout in milliseconds."
+      "description": "How long to wait for each answer to a request, in milliseconds, unless a contribution overrides it."
     },
     "pause_ms": {
       "type": "integer",

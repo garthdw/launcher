@@ -197,7 +197,8 @@ fn is_executable_file(path: &Path) -> bool {
     metadata.is_file() && (metadata.permissions().mode() & 0o111 != 0)
 }
 
-/// Runs a oneshot plugin executable for a single request.
+/// Runs a oneshot plugin executable for a single request: hands each partial answer to
+/// `partial` and returns the last. `timeout` bounds the wait for each answer.
 pub fn call_oneshot(
     executable: &Path,
     plugin_dir: &Path,
@@ -205,6 +206,7 @@ pub fn call_oneshot(
     request: &Request,
     timeout: Duration,
     cancel: &Cancel,
+    partial: &mut dyn FnMut(Response),
 ) -> Result<Response, String> {
     if cancel.is_cancelled() {
         return Err("Cancelled".into());
@@ -252,8 +254,8 @@ pub fn call_oneshot(
     let reader = thread::Builder::new()
         .name("launcher-ext oneshot".into())
         .spawn(move || {
-            let answer = read_first_response(stdout, expected_id);
-            let _send_failed = sender.send(OneshotEvent::Finished(answer));
+            read_answers(stdout, expected_id, &sender);
+            let _send_failed = sender.send(OneshotEvent::Ended);
         });
     if let Err(error) = reader {
         kill_group(group);
@@ -261,49 +263,54 @@ pub fn call_oneshot(
         return Err(format!("can't read plugin output: {error}"));
     }
 
-    match receiver.recv_timeout(timeout) {
-        Ok(OneshotEvent::Finished(Some(response))) => {
-            reap(child);
-            Ok(response)
-        }
-        Ok(OneshotEvent::Finished(None)) => {
-            let status = child.wait().ok();
-            Err(no_answer_message(status, &mut stderr))
-        }
-        Ok(OneshotEvent::Cancelled) => {
-            kill_group(group);
-            reap(child);
-            Err("Cancelled".into())
-        }
-        Err(mpsc::RecvTimeoutError::Timeout) => {
-            kill_group(group);
-            reap(child);
-            Err(format!("Timed out after {} ms", timeout.as_millis()))
-        }
-        Err(mpsc::RecvTimeoutError::Disconnected) => {
-            let status = child.wait().ok();
-            Err(no_answer_message(status, &mut stderr))
+    loop {
+        match receiver.recv_timeout(timeout) {
+            Ok(OneshotEvent::Answer(response)) if response.partial => partial(response),
+            Ok(OneshotEvent::Answer(response)) => {
+                reap(child);
+                return Ok(response);
+            }
+            Ok(OneshotEvent::Ended) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                let status = child.wait().ok();
+                return Err(no_answer_message(status, &mut stderr));
+            }
+            Ok(OneshotEvent::Cancelled) => {
+                kill_group(group);
+                reap(child);
+                return Err("Cancelled".into());
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                kill_group(group);
+                reap(child);
+                return Err(format!("Timed out after {} ms", timeout.as_millis()));
+            }
         }
     }
 }
 
 enum OneshotEvent {
-    Finished(Option<Response>),
+    Answer(Response),
+    /// Its output closed before the last answer.
+    Ended,
     Cancelled,
 }
 
-fn read_first_response(stdout: ChildStdout, expected_id: u64) -> Option<Response> {
+/// Sends each answer to request `expected_id` until the last, which isn't partial.
+fn read_answers(stdout: ChildStdout, expected_id: u64, sender: &mpsc::Sender<OneshotEvent>) {
     let mut reader = BufReader::new(stdout);
     let mut line = Vec::new();
     loop {
         line.clear();
         match reader.read_until(b'\n', &mut line) {
-            Ok(0) | Err(_) => return None,
+            Ok(0) | Err(_) => return,
             Ok(_) => {
                 if let Some(response) = parse_response_line(&line)
                     && response.id == expected_id
                 {
-                    return Some(response);
+                    let last = !response.partial;
+                    if sender.send(OneshotEvent::Answer(response)).is_err() || last {
+                        return;
+                    }
                 }
             }
         }
@@ -340,6 +347,12 @@ impl PersistentRunner {
         }
     }
 
+    /// Sends `request`: hands each partial answer to `partial` and returns the last. `timeout`
+    /// bounds the wait for each answer.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors `call_oneshot`, which `send` picks between"
+    )]
     pub fn call(
         &self,
         executable: &Path,
@@ -348,6 +361,7 @@ impl PersistentRunner {
         request: &Request,
         timeout: Duration,
         cancel: &Cancel,
+        partial: &mut dyn FnMut(Response),
     ) -> Result<Response, String> {
         if cancel.is_cancelled() {
             return Err("Cancelled".into());
@@ -376,19 +390,21 @@ impl PersistentRunner {
             let _send_failed = cancel_sender.send(Err("Cancelled".into()));
         });
 
-        match receiver.recv_timeout(timeout) {
-            Ok(result) => {
-                if cancel.is_cancelled() {
+        loop {
+            match receiver.recv_timeout(timeout) {
+                Ok(_) if cancel.is_cancelled() => {
                     self.give_up(request.id);
+                    return Err("Cancelled".into());
                 }
-                result
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                self.give_up(request.id);
-                Err(format!("Timed out after {} ms", timeout.as_millis()))
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                Err("Plugin exited without answering".into())
+                Ok(Ok(response)) if response.partial => partial(response),
+                Ok(result) => return result,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    self.give_up(request.id);
+                    return Err(format!("Timed out after {} ms", timeout.as_millis()));
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("Plugin exited without answering".into());
+                }
             }
         }
     }
@@ -492,7 +508,11 @@ fn route_answers(stdout: ChildStdout, pending: &PendingMap) {
             Ok(0) | Err(_) => return,
             Ok(_) => {
                 if let Some(response) = parse_response_line(&line) {
-                    let caller = lock(pending).remove(&response.id);
+                    let caller = if response.partial {
+                        lock(pending).get(&response.id).cloned()
+                    } else {
+                        lock(pending).remove(&response.id)
+                    };
                     if let Some(caller) = caller {
                         let _send_failed = caller.send(Ok(response));
                     }
