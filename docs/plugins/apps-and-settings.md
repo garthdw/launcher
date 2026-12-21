@@ -16,6 +16,7 @@ Launcher finds apps in these folders, and in the folders one level inside them:
 - `/Applications`
 - `/System/Applications`
 - `/System/Applications/Utilities`
+- `/System/Library/CoreServices/Applications`, which holds Keychain Access
 - `~/Applications`
 
 Apps show under the names Finder gives them, in your Mac's language. When you install or remove an app, the list catches up within a few seconds.
