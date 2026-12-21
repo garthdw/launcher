@@ -25,6 +25,8 @@ use crate::protocol::{Request, Response, Row, WireAction};
 
 const PREFIX_RELEVANCE: u8 = 95;
 const COMMAND_MIN_RELEVANCE: u8 = 50;
+/// Shown while an `invoke` runs, unless the manifest says otherwise.
+const BUSY: &str = "Running…";
 
 /// JSON Schema for `plugin.toml`, printed by `Launcher plugin schema`.
 pub const SCHEMA: &str = include_str!("../plugin.schema.json");
@@ -344,6 +346,24 @@ impl ExternalPlugin {
         snapshot
     }
 
+    /// What ↵ on a row the manifest describes invokes, with the manifest's busy text and
+    /// timeout for it, or the defaults.
+    fn invoke_target(
+        &self,
+        contribution: &str,
+        arg: Option<&str>,
+        busy: Option<&str>,
+        timeout_ms: Option<u64>,
+    ) -> InvokeTarget {
+        InvokeTarget {
+            contribution: contribution.to_owned(),
+            arg: arg.map(str::to_owned),
+            data: None,
+            busy: busy.unwrap_or(BUSY).to_owned(),
+            timeout: self.manifest.timeout(timeout_ms),
+        }
+    }
+
     fn cancel_in_flight(&mut self) {
         let mut state = lock(&self.shared.state);
         state.wanted = None;
@@ -494,13 +514,12 @@ impl Plugin for ExternalPlugin {
                         item,
                         detail: Vec::new(),
                         actions: Vec::new(),
-                        invokes: vec![InvokeTarget {
-                            contribution: prefix.id.clone(),
-                            arg: Some(arg.to_owned()),
-                            data: None,
-                            busy: prefix.busy.clone().unwrap_or_else(|| "Running…".into()),
-                            timeout: self.manifest.timeout(prefix.timeout_ms),
-                        }],
+                        invokes: vec![self.invoke_target(
+                            &prefix.id,
+                            Some(arg),
+                            prefix.busy.as_deref(),
+                            prefix.timeout_ms,
+                        )],
                     });
                 }
                 break;
@@ -531,13 +550,12 @@ impl Plugin for ExternalPlugin {
                 } else if let Some(contribution) = &command.invoke {
                     (
                         WireAction::Invoke(contribution.clone()).into_core(false),
-                        vec![InvokeTarget {
-                            contribution: contribution.clone(),
-                            arg: None,
-                            data: None,
-                            busy: command.busy.clone().unwrap_or_else(|| "Running…".into()),
-                            timeout: self.manifest.timeout(command.timeout_ms),
-                        }],
+                        vec![self.invoke_target(
+                            contribution,
+                            None,
+                            command.busy.as_deref(),
+                            command.timeout_ms,
+                        )],
                     )
                 } else {
                     continue;
@@ -814,7 +832,7 @@ fn push_dynamic_rows(rows: &mut Vec<ShownRow>, dynamic_rows: Vec<Row>, timeout: 
                 contribution: contribution.to_owned(),
                 arg: None,
                 data: row.data.clone(),
-                busy: "Running…".into(),
+                busy: BUSY.into(),
                 timeout,
             })
             .collect();
