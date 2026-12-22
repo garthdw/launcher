@@ -38,7 +38,7 @@ const THIS_LAUNCHER: &str = env!("CARGO_PKG_VERSION");
 const STAGING_PREFIX: &str = ".installing-";
 
 /// Exactly which files a plugin is, and where they come from.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Pin {
     pub name: String,
     /// The web page of the files at the commit reviewed.
@@ -138,9 +138,10 @@ impl Index {
     }
 }
 
-#[derive(Default, Deserialize)]
+/// What `plugins.lock` holds.
+#[derive(Default, Deserialize, Serialize)]
 struct Lock {
-    #[serde(default, rename = "plugin")]
+    #[serde(default, rename = "plugin", skip_serializing_if = "Vec::is_empty")]
     plugins: Vec<Pin>,
 }
 
@@ -249,10 +250,14 @@ impl Marketplace {
 
     /// The pins in `plugins.lock`.
     pub fn locked(&self) -> Result<Vec<Pin>, String> {
+        Ok(self.lock()?.plugins)
+    }
+
+    fn lock(&self) -> Result<Lock, String> {
         let path = self.lock_path();
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Lock::default()),
             Err(error) => return Err(format!("can't read {}: {error}", path.display())),
         };
         let lock: Lock = toml::from_str(&text)
@@ -260,7 +265,7 @@ impl Marketplace {
         for pin in &lock.plugins {
             pin.check()?;
         }
-        Ok(lock.plugins)
+        Ok(lock)
     }
 
     fn installed_by_name<'name>(
@@ -313,7 +318,7 @@ impl Marketplace {
         let pin = &download.pin;
         let name = &pin.name;
         let _guard = self.lock_folder()?;
-        let mut pins = self.locked()?;
+        let mut lock = self.lock()?;
         let previous = self.replaceable(name)?;
         // Hidden, so a reload meanwhile doesn't load it, and beside where it goes, so a rename
         // puts it there.
@@ -347,9 +352,9 @@ impl Marketplace {
             put_back()?;
             return Err(problem);
         }
-        pins.retain(|locked| locked.name != *name);
-        pins.push(pin.clone());
-        self.write_lock(pins)?;
+        lock.plugins.retain(|locked| locked.name != *name);
+        lock.plugins.push(pin.clone());
+        self.write_lock(lock)?;
         Ok(manifest)
     }
 
@@ -389,19 +394,19 @@ impl Marketplace {
     pub fn remove(&self, name: &str) -> Result<(), String> {
         check_name(name)?;
         let _guard = self.lock_folder()?;
-        let mut pins = self.locked()?;
+        let mut lock = self.lock()?;
         match self.installed(name)? {
             Installed::Local => return Err(format!("`{name}` is your own plugin")),
             Installed::Edited(_) => return Err(self.edited(name)),
-            Installed::Missing if pins.iter().all(|pin| pin.name != name) => {
+            Installed::Missing if lock.plugins.iter().all(|pin| pin.name != name) => {
                 return Err(format!("`{name}` isn't installed"));
             }
             Installed::Missing => {}
             Installed::Managed(_) => fs::remove_dir_all(self.plugins().join(name))
                 .map_err(|error| format!("can't remove `{name}`: {error}"))?,
         }
-        pins.retain(|pin| pin.name != name);
-        self.write_lock(pins)
+        lock.plugins.retain(|pin| pin.name != name);
+        self.write_lock(lock)
     }
 
     /// The fallbacks in `config.toml` that name the plugin's, which are mistakes once it's gone.
@@ -525,24 +530,23 @@ impl Marketplace {
         lock().map_err(|error: io::Error| format!("can't write to {}: {error}", plugins.display()))
     }
 
-    fn write_lock(&self, mut pins: Vec<Pin>) -> Result<(), String> {
-        pins.sort_by(|one, other| one.name.cmp(&other.name));
-        let mut text = String::from("# Written by Launcher: the marketplace plugins installed.\n");
-        for pin in &pins {
-            // `Pin::check` lets through nothing that TOML needs escaped.
-            text += &format!(
-                "\n[[plugin]]\nname = \"{}\"\nsource = \"{}\"\narchive = \"{}\"\nsha256 = \"{}\"\n",
-                pin.name, pin.source, pin.archive, pin.sha256
-            );
-        }
+    fn write_lock(&self, mut lock: Lock) -> Result<(), String> {
+        lock.plugins.sort_by(|one, other| one.name.cmp(&other.name));
         let path = self.lock_path();
-        write_whole(&path, &text)
+        toml::to_string(&lock)
+            .map_err(|error| error.to_string())
+            .and_then(|tables| {
+                let text = format!(
+                    "# Written by Launcher: the marketplace plugins installed.\n\n{tables}"
+                );
+                write_whole(&path, &text).map_err(|error| error.to_string())
+            })
             .map_err(|error| format!("can't write {}: {error}", path.display()))
     }
 }
 
 impl Pin {
-    /// Refuses what could lead outside the plugins folder or break the lockfile: an index or a
+    /// Refuses what could lead outside the plugins folder or somewhere unsafe: an index or a
     /// lockfile comes from elsewhere.
     fn check(&self) -> Result<(), String> {
         check_name(&self.name)?;

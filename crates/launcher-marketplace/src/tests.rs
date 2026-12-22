@@ -382,6 +382,23 @@ fn a_lockfile_linked_from_dotfiles_stays_a_link() -> Tested {
 }
 
 #[test]
+fn the_lockfile_reads_well_in_a_diff() -> Tested {
+    let registry = Registry::start()?;
+    let pin = registry.publish(MANIFEST, "one")?;
+    registry.marketplace.install_pin(&pin)?;
+    let (source, archive, sha256) = (pin.source, pin.archive, pin.sha256);
+    assert_eq!(
+        fs::read_to_string(registry.marketplace.lock_path())?,
+        format!(
+            "# Written by Launcher: the marketplace plugins installed.\n\n[[plugin]]\n\
+             name = \"ping\"\nsource = \"{source}\"\narchive = \"{archive}\"\n\
+             sha256 = \"{sha256}\"\n"
+        )
+    );
+    Ok(())
+}
+
+#[test]
 fn a_removed_plugins_fallbacks_can_leave_the_config_file() -> Tested {
     let registry = Registry::start()?;
     let marketplace = &registry.marketplace;
