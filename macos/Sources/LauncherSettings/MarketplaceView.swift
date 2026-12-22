@@ -81,7 +81,9 @@ struct MarketplaceView: View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(plugin.title)
-                Description(text: plugin.description).font(.caption).foregroundStyle(.secondary)
+                if !plugin.description.isEmpty {
+                    Description(text: plugin.description).font(.caption).foregroundStyle(.secondary)
+                }
                 if let revoked = plugin.revoked {
                     Label("The version you have was revoked: \(revoked)", systemImage: "exclamationmark.triangle")
                         .font(.caption)

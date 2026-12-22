@@ -654,7 +654,14 @@ fn a_revoked_plugin_is_listed_first_and_never_offered() -> Tested {
     let marketplace = &registry.marketplace;
     let pin = registry.publish(MANIFEST, "one")?;
     marketplace.install_pin(&pin)?;
-    let others = [serde_json::json!({"name": "clip", "title": "Clipboard", "downloads": 9})];
+    // Installed at another version than the one listed, so it has an update.
+    let clip = registry.folder.path().join("plugins/clip");
+    fs::create_dir(&clip)?;
+    fs::write(clip.join("plugin.toml"), MANIFEST.replace("ping", "clip"))?;
+    fs::write(clip.join(RECEIPT_FILE), tree::hash(&clip)?)?;
+    let others = [serde_json::json!({
+        "name": "clip", "title": "Clipboard", "downloads": 9, "sha256": "0".repeat(64),
+    })];
     let index = index_revoking(&pin, &others)?;
     registry.serve("/index.json", Answer::Body(index));
     let listing = marketplace.listing()?;

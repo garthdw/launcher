@@ -28,18 +28,11 @@ pub struct Listed {
     pub revoked: Option<String>,
 }
 
-impl Listed {
-    /// Whether it's one of those the panel's notice counts.
-    fn needs_attention(&self) -> bool {
-        self.revoked.is_some() || self.entry.updates(&self.installed)
-    }
-}
-
 /// The registry's plugins as they were when it was fetched.
 pub struct Listing(Vec<Listed>);
 
 impl Listing {
-    /// Those `text` matches, in `order`, after any to update or remove.
+    /// Those `text` matches, in `order`, after any revoked, then any to update.
     pub fn plugins(&self, text: &str, order: Order) -> Vec<&Listed> {
         let mut plugins: Vec<&Listed> = self
             .0
@@ -52,7 +45,8 @@ impl Listing {
                 Order::Title => 0,
             };
             (
-                !listed.needs_attention(),
+                listed.revoked.is_none(),
+                !listed.entry.updates(&listed.installed),
                 Reverse(downloads),
                 listed.entry.title.to_lowercase(),
             )
