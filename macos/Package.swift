@@ -19,9 +19,11 @@ let package = Package(
         ),
         // What the launcher and the settings window share: the config file and the keys of hotkeys.
         .target(name: "SettingsFile", dependencies: ["LauncherFFI"]),
+        // Draws the core's icons, for the launcher's rows and the settings window's sidebar.
+        .target(name: "IconImage", dependencies: ["LauncherFFI"]),
         .target(name: "PanelLayout"),
         .testTarget(name: "PanelLayoutTests", dependencies: ["PanelLayout"]),
-        .executableTarget(name: "Launcher", dependencies: ["LauncherFFI", "PanelLayout", "SettingsFile"]),
+        .executableTarget(name: "Launcher", dependencies: ["IconImage", "LauncherFFI", "PanelLayout", "SettingsFile"]),
         // The settings window, in a process of its own so the launcher never loads SwiftUI.
         .executableTarget(name: "LauncherSettings", dependencies: ["LauncherFFI", "SettingsFile"]),
     ]
