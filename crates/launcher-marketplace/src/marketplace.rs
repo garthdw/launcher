@@ -1,0 +1,458 @@
+//! Installs plugins from a curated registry into `~/.config/launcher/plugins/`, each pinned to
+//! the archive of a reviewed version and the hash of its files, and records the pins in
+//! `plugins.lock`. Installing never runs a plugin's code.
+
+mod archive;
+mod command;
+mod tree;
+
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use launcher_ext::manifest::{MANIFEST_FILE, Manifest};
+use launcher_ext::{Discovered, RECEIPT_FILE};
+use serde::Deserialize;
+use url::Url;
+
+pub use command::run_command;
+
+/// Where the registry's index will be published, by CI from its reviewed `main`.
+const INDEX_URL: &str =
+    "https://raw.githubusercontent.com/garthdw/launcher-plugins/index/index.json";
+const TIMEOUT: Duration = Duration::from_secs(30);
+const INDEX_LIMIT: u64 = 4 * 1024 * 1024;
+const ARCHIVE_LIMIT: u64 = 32 * 1024 * 1024;
+/// GitHub keeps a release's files on another host.
+const REDIRECTS: usize = 3;
+const STAGING_PREFIX: &str = ".installing-";
+
+/// Exactly which files a plugin is, and where they come from.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Pin {
+    pub name: String,
+    /// The web page of the files at the commit reviewed.
+    pub source: String,
+    /// The address of the `.tar.gz` the registry published of them.
+    pub archive: String,
+    /// Of the files, as `tree::hash` gives it.
+    pub sha256: String,
+}
+
+/// A plugin the registry lists.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Entry {
+    #[serde(flatten)]
+    pub pin: Pin,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub requires: Vec<String>,
+    /// As text, so an index naming a permission this version doesn't know still loads.
+    #[serde(default)]
+    pub permissions: Vec<String>,
+    /// The oldest Launcher it works with, such as `0.2.0`.
+    pub launcher: Option<String>,
+}
+
+impl Entry {
+    /// Refuses a plugin that needs a later Launcher than this one.
+    pub fn check_launcher(&self) -> Result<(), String> {
+        let Some(oldest) = &self.launcher else {
+            return Ok(());
+        };
+        let numbers = |version: &str| -> Option<Vec<u32>> {
+            version.split('.').map(|part| part.parse().ok()).collect()
+        };
+        let this = env!("CARGO_PKG_VERSION");
+        if numbers(oldest).is_some_and(|oldest| Some(oldest) <= numbers(this)) {
+            Ok(())
+        } else {
+            Err(format!(
+                "`{}` needs Launcher {oldest} or later, and this is {this}",
+                self.pin.name
+            ))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Index {
+    version: u32,
+    plugins: Vec<Entry>,
+}
+
+#[derive(Default, Deserialize)]
+struct Lock {
+    #[serde(default, rename = "plugin")]
+    plugins: Vec<Pin>,
+}
+
+/// What's in the plugins folder under a plugin's name.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Installed {
+    Missing,
+    /// Not from the marketplace, so never replaced or removed.
+    Local,
+    /// From the marketplace, with the hash it was installed at.
+    Managed(String),
+    /// From the marketplace, with files changed since.
+    Edited,
+}
+
+pub struct Marketplace {
+    index_url: String,
+    /// Holds `config.toml`, `plugins/` and `plugins.lock`.
+    directory: PathBuf,
+}
+
+impl Marketplace {
+    /// `LAUNCHER_REGISTRY` replaces the index's address, to try a registry before it's published.
+    pub fn open() -> Result<Self, String> {
+        Ok(Self {
+            index_url: std::env::var("LAUNCHER_REGISTRY").unwrap_or(INDEX_URL.to_owned()),
+            directory: launcher_core::config_directory().ok_or("no home folder")?,
+        })
+    }
+
+    pub fn index(&self) -> Result<Vec<Entry>, String> {
+        let bytes = fetch(&self.index_url, INDEX_LIMIT)?;
+        let index: Index = serde_json::from_slice(&bytes)
+            .map_err(|error| format!("can't read the registry's index: {error}"))?;
+        if index.version != 1 {
+            return Err("the registry needs a newer version of Launcher".into());
+        }
+        for entry in &index.plugins {
+            entry.pin.check()?;
+        }
+        Ok(index.plugins)
+    }
+
+    /// The pins in `plugins.lock`.
+    pub fn locked(&self) -> Result<Vec<Pin>, String> {
+        let path = self.lock_path();
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(format!("can't read {}: {error}", path.display())),
+        };
+        let lock: Lock = toml::from_str(&text)
+            .map_err(|error| format!("{}: {}", path.display(), error.message()))?;
+        for pin in &lock.plugins {
+            pin.check()?;
+        }
+        Ok(lock.plugins)
+    }
+
+    pub fn installed(&self, name: &str) -> Result<Installed, String> {
+        let folder = self.plugins().join(name);
+        let problem = |error: io::Error| format!("can't read {}: {error}", folder.display());
+        match fs::symlink_metadata(&folder) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => return Ok(Installed::Local),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Installed::Missing),
+            Err(error) => return Err(problem(error)),
+        }
+        let receipt = match fs::read_to_string(folder.join(RECEIPT_FILE)) {
+            Ok(receipt) => receipt,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Installed::Local),
+            Err(error) => return Err(problem(error)),
+        };
+        Ok(if tree::hash(&folder).map_err(problem)? == receipt {
+            Installed::Managed(receipt)
+        } else {
+            Installed::Edited
+        })
+    }
+
+    /// Installs `pin`, or replaces the version installed, and records it in `plugins.lock`.
+    pub fn install(&self, pin: &Pin) -> Result<Manifest, String> {
+        pin.check()?;
+        let name = &pin.name;
+        let _guard = self.lock_folder()?;
+        let mut pins = self.locked()?;
+        let previous = self.installed(name)?;
+        match previous {
+            Installed::Local => {
+                return Err(format!(
+                    "`{name}` is your own plugin: move {} away first",
+                    self.plugins().join(name).display()
+                ));
+            }
+            Installed::Edited => return Err(self.edited(name)),
+            Installed::Missing | Installed::Managed(_) => {}
+        }
+
+        let archive = fetch(&pin.archive, ARCHIVE_LIMIT)?;
+        // Hidden, so a reload meanwhile doesn't load it, and beside where it goes, so a rename
+        // puts it there.
+        let staging = tempfile::Builder::new()
+            .prefix(STAGING_PREFIX)
+            .tempdir_in(self.plugins())
+            .map_err(|error| format!("can't write to {}: {error}", self.plugins().display()))?;
+        let new = staging.path().join("new");
+        archive::extract(&archive, &new)?;
+        let hash = tree::hash(&new).map_err(|error| error.to_string())?;
+        if hash != pin.sha256 {
+            return Err(format!(
+                "`{name}` isn't the version that was reviewed: its hash is {hash}, not {}",
+                pin.sha256
+            ));
+        }
+        let manifest = self.check_manifest(name, &new)?;
+
+        let write = |error: io::Error| format!("can't install `{name}`: {error}");
+        fs::write(new.join(RECEIPT_FILE), &hash).map_err(write)?;
+        let folder = self.plugins().join(name);
+        let old = staging.path().join("old");
+        if previous != Installed::Missing {
+            fs::rename(&folder, &old).map_err(write)?;
+        }
+        if let Err(error) = fs::rename(&new, &folder) {
+            if previous != Installed::Missing {
+                fs::rename(&old, &folder).map_err(write)?;
+            }
+            return Err(write(error));
+        }
+        pins.retain(|locked| locked.name != *name);
+        pins.push(pin.clone());
+        self.write_lock(pins)?;
+        Ok(manifest)
+    }
+
+    /// Removes a plugin the marketplace installed. Its table in `config.toml` and its data stay,
+    /// for installing it again.
+    pub fn remove(&self, name: &str) -> Result<(), String> {
+        check_name(name)?;
+        let _guard = self.lock_folder()?;
+        let mut pins = self.locked()?;
+        match self.installed(name)? {
+            Installed::Local => return Err(format!("`{name}` is your own plugin")),
+            Installed::Edited => return Err(self.edited(name)),
+            Installed::Missing if pins.iter().all(|pin| pin.name != name) => {
+                return Err(format!("`{name}` isn't installed"));
+            }
+            Installed::Missing => {}
+            Installed::Managed(_) => fs::remove_dir_all(self.plugins().join(name))
+                .map_err(|error| format!("can't remove `{name}`: {error}"))?,
+        }
+        pins.retain(|pin| pin.name != name);
+        self.write_lock(pins)
+    }
+
+    /// The fallbacks in `config.toml` that name the plugin's, which are mistakes once it's gone.
+    pub fn fallbacks(&self, name: &str) -> Vec<String> {
+        let (plugins, _) = launcher_ext::discover(&self.plugins());
+        // A config file that can't be read says so in the launcher.
+        launcher_config::load_in(&self.directory, &launcher_ext::declared(&plugins))
+            .map(|config| config.fallbacks)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|fallback| is_fallback_of(fallback, name))
+            .collect()
+    }
+
+    /// Takes the plugin's fallbacks out of `config.toml`.
+    pub fn forget_fallbacks(&self, name: &str) -> Result<(), String> {
+        let (plugins, _) = launcher_ext::discover(&self.plugins());
+        let declared = launcher_ext::declared(&plugins);
+        let mut fallbacks = launcher_config::load_in(&self.directory, &declared)?.fallbacks;
+        fallbacks.retain(|fallback| !is_fallback_of(fallback, name));
+        launcher_config::set_fallbacks_in(&self.directory, fallbacks, &declared)
+    }
+
+    /// The manifest in `folder`, once it's usable as the plugin `name` beside the others
+    /// installed and with what `config.toml` sets.
+    fn check_manifest(&self, name: &str, folder: &Path) -> Result<Manifest, String> {
+        let text = fs::read_to_string(folder.join(MANIFEST_FILE))
+            .map_err(|error| format!("`{name}` has no readable {MANIFEST_FILE}: {error}"))?;
+        let manifest = launcher_ext::manifest::parse(&text)
+            .map_err(|error| format!("`{name}` doesn't work with this Launcher: {error}"))?;
+        if manifest.name != name {
+            return Err(format!("`{name}` calls itself `{}`", manifest.name));
+        }
+        let (mut plugins, _) = launcher_ext::discover(&self.plugins());
+        if let Some(other) = plugins.iter().find(|plugin| {
+            plugin.manifest.name == name && plugin.directory != self.plugins().join(name)
+        }) {
+            return Err(format!(
+                "{} is already called `{name}`",
+                other.directory.display()
+            ));
+        }
+        // A setting the new version dropped would make the whole of config.toml a mistake.
+        let config = |plugins: &[Discovered]| {
+            launcher_config::load_in(&self.directory, &launcher_ext::declared(plugins))
+        };
+        let worked = config(&plugins).is_ok();
+        plugins.retain(|plugin| plugin.manifest.name != name);
+        plugins.push(Discovered {
+            manifest: manifest.clone(),
+            directory: folder.to_owned(),
+            data_directory: PathBuf::new(),
+            receipt: None,
+        });
+        match config(&plugins) {
+            Err(problem) if worked => Err(format!(
+                "this version of `{name}` doesn't take your settings: {problem}"
+            )),
+            _ => Ok(manifest),
+        }
+    }
+
+    fn edited(&self, name: &str) -> String {
+        format!(
+            "`{name}` has changed since it was installed: move {} away first to keep your changes",
+            self.plugins().join(name).display()
+        )
+    }
+
+    fn plugins(&self) -> PathBuf {
+        self.directory.join("plugins")
+    }
+
+    fn lock_path(&self) -> PathBuf {
+        self.directory.join("plugins.lock")
+    }
+
+    /// Keeps two processes from installing at the same time, until it's dropped. Clears away what
+    /// one that was cut short left.
+    fn lock_folder(&self) -> Result<fs::File, String> {
+        let plugins = self.plugins();
+        let lock = || {
+            fs::create_dir_all(&plugins)?;
+            let file = fs::File::create(plugins.join(".lock"))?;
+            file.lock()?;
+            for entry in fs::read_dir(&plugins)? {
+                let entry = entry?;
+                if entry
+                    .file_name()
+                    .as_encoded_bytes()
+                    .starts_with(STAGING_PREFIX.as_bytes())
+                {
+                    fs::remove_dir_all(entry.path())?;
+                }
+            }
+            Ok(file)
+        };
+        lock().map_err(|error: io::Error| format!("can't write to {}: {error}", plugins.display()))
+    }
+
+    fn write_lock(&self, mut pins: Vec<Pin>) -> Result<(), String> {
+        pins.sort_by(|one, other| one.name.cmp(&other.name));
+        let mut text = String::from("# Written by Launcher: the marketplace plugins installed.\n");
+        for pin in &pins {
+            // `Pin::check` lets through nothing that TOML needs escaped.
+            text += &format!(
+                "\n[[plugin]]\nname = \"{}\"\nsource = \"{}\"\narchive = \"{}\"\nsha256 = \"{}\"\n",
+                pin.name, pin.source, pin.archive, pin.sha256
+            );
+        }
+        let path = self.lock_path();
+        launcher_core::write_whole(&path, &text)
+            .map_err(|error| format!("can't write {}: {error}", path.display()))
+    }
+}
+
+impl Pin {
+    /// Refuses what could lead outside the plugins folder or break the lockfile: an index or a
+    /// lockfile comes from elsewhere.
+    fn check(&self) -> Result<(), String> {
+        check_name(&self.name)?;
+        let address = |text: &str| {
+            Url::parse(text).is_ok_and(|url| is_safe(&url))
+                && text
+                    .chars()
+                    .all(|character| character.is_ascii_graphic() && !"\"\\".contains(character))
+        };
+        let wrong = if !address(&self.source) {
+            "source"
+        } else if !address(&self.archive) {
+            "archive"
+        } else if self.sha256.len() != 64
+            || !self.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            "sha256"
+        } else {
+            return Ok(());
+        };
+        Err(format!("plugin `{}` has a wrong `{wrong}`", self.name))
+    }
+}
+
+/// Whether `fallback`, as `config.toml` names it, is the plugin's.
+fn is_fallback_of(fallback: &str, plugin: &str) -> bool {
+    fallback
+        .strip_prefix(plugin)
+        .is_some_and(|rest| rest.starts_with('.'))
+}
+
+fn check_name(name: &str) -> Result<(), String> {
+    let fits = !name.is_empty()
+        && !name.starts_with('-')
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+    if fits {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{}` can't name a plugin: use a-z, 0-9 and -",
+            name.escape_debug()
+        ))
+    }
+}
+
+/// Whether what's at `url` can't be changed on its way here.
+fn is_safe(url: &Url) -> bool {
+    url.scheme() == "https" || is_local(url)
+}
+
+/// A registry being tried on this machine.
+fn is_local(url: &Url) -> bool {
+    url.scheme() == "http" && url.host_str() == Some("127.0.0.1")
+}
+
+fn fetch(address: &str, limit: u64) -> Result<Vec<u8>, String> {
+    let problem = |error: &dyn std::fmt::Display| format!("can't fetch {address}: {error}");
+    let mut url = Url::parse(address).map_err(|error| problem(&error))?;
+    if !is_safe(&url) {
+        return Err(problem(&"it isn't an https address"));
+    }
+    for _ in 0..=REDIRECTS {
+        let response = attohttpc::get(url.as_str())
+            .timeout(TIMEOUT)
+            // Followed here, where they can't leave https.
+            .follow_redirects(false)
+            .send()
+            .map_err(|error| problem(&error))?;
+        if response.status().is_redirection() {
+            let next = response
+                .headers()
+                .get("location")
+                .and_then(|location| url.join(location.to_str().ok()?).ok())
+                .filter(|next| next.scheme() == "https" || is_local(&url) && is_local(next))
+                .ok_or_else(|| problem(&"it leads to no https address"))?;
+            url = next;
+            continue;
+        }
+        if !response.is_success() {
+            return Err(problem(&response.status()));
+        }
+        let mut bytes = Vec::new();
+        response
+            .take(limit + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| problem(&error))?;
+        if bytes.len() as u64 > limit {
+            return Err(problem(&format!("it's over {} MB", limit / 1024 / 1024)));
+        }
+        return Ok(bytes);
+    }
+    Err(problem(&"it redirects too often"))
+}
+
+#[cfg(test)]
+mod tests;

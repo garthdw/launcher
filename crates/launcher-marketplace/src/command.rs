@@ -1,0 +1,226 @@
+//! The `plugin` commands, which every shell shares.
+
+#![expect(
+    clippy::disallowed_macros,
+    reason = "a command's messages go to its terminal, not the log"
+)]
+
+use std::io::{self, Write};
+use std::path::Path;
+use std::slice;
+
+use launcher_ext::process::{has_all_requires, resolve_login_path};
+
+use crate::{Entry, Installed, Marketplace, tree};
+
+const USAGE: &str = "usage: plugin COMMAND
+  search [TEXT]           lists the registry's plugins
+  install NAME [--yes]    installs a plugin, or updates it to the registry's version
+  remove NAME [--yes]     removes a plugin, keeping its settings and data
+  list                    lists the plugins in plugins.lock
+  outdated                lists the plugins the registry has another version of
+  sync                    installs what plugins.lock lists and isn't there
+  hash FOLDER             prints the hash the registry lists a plugin's files by
+  schema                  prints the JSON schema for plugin.toml manifests
+--yes goes ahead without asking.";
+
+/// Runs `plugin` commands before the shell starts its UI: `None` when `arguments` aren't one,
+/// else the exit status.
+pub fn run_command(arguments: &[String]) -> Option<i32> {
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let ["plugin", command @ ..] = arguments.as_slice() else {
+        return None;
+    };
+    let done = match *command {
+        ["search"] => search(""),
+        ["search", text] => search(text),
+        ["install", name] => install(name, false),
+        ["install", name, "--yes"] => install(name, true),
+        ["remove", name] => remove(name, false),
+        ["remove", name, "--yes"] => remove(name, true),
+        ["list"] => list(),
+        ["outdated"] => outdated(),
+        ["sync"] => sync(),
+        ["hash", folder] => tree::hash(Path::new(folder))
+            .map(|hash| println!("{hash}"))
+            .map_err(|error| format!("can't hash {folder}: {error}")),
+        ["schema"] => {
+            print!("{}", launcher_ext::SCHEMA);
+            Ok(())
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            return Some(64);
+        }
+    };
+    Some(match done {
+        Ok(()) => 0,
+        Err(problem) => {
+            eprintln!("{problem}");
+            1
+        }
+    })
+}
+
+fn search(text: &str) -> Result<(), String> {
+    let text = text.to_lowercase();
+    for entry in Marketplace::open()?.index()? {
+        let all = format!("{} {} {}", entry.pin.name, entry.title, entry.description);
+        if all.to_lowercase().contains(&text) {
+            println!("{}\t{}", entry.pin.name, entry.description);
+        }
+    }
+    Ok(())
+}
+
+fn install(name: &str, yes: bool) -> Result<(), String> {
+    let marketplace = Marketplace::open()?;
+    let entry = marketplace
+        .index()?
+        .into_iter()
+        .find(|entry| entry.pin.name == name)
+        .ok_or_else(|| format!("the registry has no plugin `{name}`"))?;
+    if marketplace.installed(name)? == Installed::Managed(entry.pin.sha256.clone()) {
+        println!("{name} is up to date");
+        return Ok(());
+    }
+    entry.check_launcher()?;
+    if !yes && !ask(&summary(&entry))? {
+        return Err("not installed".into());
+    }
+    let manifest = marketplace.install(&entry.pin)?;
+    println!("installed {name}");
+    if !manifest.requires.is_empty() {
+        let path = resolve_login_path();
+        let missing: Vec<&str> = manifest
+            .requires
+            .iter()
+            .filter(|program| !has_all_requires(slice::from_ref(program), &path))
+            .map(String::as_str)
+            .collect();
+        if !missing.is_empty() {
+            println!("it stays hidden until you install {}", missing.join(", "));
+        }
+    }
+    Ok(())
+}
+
+fn summary(entry: &Entry) -> String {
+    let list = |items: &[String]| match items {
+        [] => "none".to_owned(),
+        items => items.join(", "),
+    };
+    format!(
+        "{}: {}\n  source       {}\n  requires     {}\n  permissions  {}\n\
+         It runs with your permissions, without a sandbox.\nInstall it?",
+        entry.title,
+        entry.description,
+        entry.pin.source,
+        list(&entry.requires),
+        list(&entry.permissions),
+    )
+}
+
+fn ask(question: &str) -> Result<bool, String> {
+    print!("{question} [y/N] ");
+    let mut answer = String::new();
+    io::stdout()
+        .flush()
+        .and_then(|()| io::stdin().read_line(&mut answer))
+        .map_err(|error| error.to_string())?;
+    Ok(answer.trim().eq_ignore_ascii_case("y"))
+}
+
+fn remove(name: &str, yes: bool) -> Result<(), String> {
+    let marketplace = Marketplace::open()?;
+    marketplace.remove(name)?;
+    println!("removed {name}");
+    let fallbacks = marketplace.fallbacks(name);
+    if fallbacks.is_empty() {
+        return Ok(());
+    }
+    let listed = fallbacks.join(", ");
+    if yes
+        || ask(&format!(
+            "Take {listed} out of the fallbacks in config.toml?"
+        ))?
+    {
+        marketplace.forget_fallbacks(name)?;
+        println!("took {listed} out of the fallbacks");
+    }
+    Ok(())
+}
+
+fn list() -> Result<(), String> {
+    let marketplace = Marketplace::open()?;
+    for pin in marketplace.locked()? {
+        let state = match marketplace.installed(&pin.name)? {
+            Installed::Managed(hash) if hash == pin.sha256 => "installed",
+            Installed::Managed(_) => "differs from plugins.lock",
+            Installed::Missing => "missing",
+            Installed::Edited => "edited",
+            Installed::Local => "replaced by your own",
+        };
+        println!("{}\t{state}", pin.name);
+    }
+    Ok(())
+}
+
+fn outdated() -> Result<(), String> {
+    let marketplace = Marketplace::open()?;
+    let locked = marketplace.locked()?;
+    if locked.is_empty() {
+        return Ok(());
+    }
+    for entry in marketplace.index()? {
+        if locked
+            .iter()
+            .any(|pin| pin.name == entry.pin.name && pin.sha256 != entry.pin.sha256)
+        {
+            println!("{}", entry.pin.name);
+        }
+    }
+    Ok(())
+}
+
+fn sync() -> Result<(), String> {
+    let marketplace = Marketplace::open()?;
+    let mut problems = Vec::new();
+    for pin in marketplace.locked()? {
+        if marketplace.installed(&pin.name)? == Installed::Managed(pin.sha256.clone()) {
+            continue;
+        }
+        match marketplace.install(&pin) {
+            Ok(_) => println!("installed {}", pin.name),
+            Err(problem) => problems.push(problem),
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join("\n"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn other_arguments_start_the_app_and_mistakes_show_the_usage() {
+        let run = |arguments: &[&str]| {
+            run_command(
+                &arguments
+                    .iter()
+                    .map(|&text| text.into())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(run(&[]), None);
+        assert_eq!(run(&["config", "init"]), None);
+        assert_eq!(run(&["plugin", "schema"]), Some(0));
+        assert_eq!(run(&["plugin"]), Some(64));
+        assert_eq!(run(&["plugin", "other"]), Some(64));
+        assert_eq!(run(&["plugin", "install"]), Some(64));
+    }
+}

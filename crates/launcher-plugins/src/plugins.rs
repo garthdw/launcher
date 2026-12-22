@@ -39,7 +39,7 @@ const SECRETS: [&str; 1] = [launcher_kagi::SECRET];
 pub fn run_command(arguments: &[String]) -> Option<i32> {
     launcher_config::run_command(arguments)
         .or_else(|| launcher_secret::run_command(arguments, &SECRETS))
-        .or_else(|| launcher_ext::run_command(arguments))
+        .or_else(|| launcher_marketplace::run_command(arguments))
 }
 
 /// The plugins, in the order their results show when equally relevant; each has a place in

@@ -34,24 +34,8 @@ const BUSY: &str = "Running…";
 /// JSON Schema for `plugin.toml`, printed by `Launcher plugin schema`.
 pub const SCHEMA: &str = include_str!("../plugin.schema.json");
 
-/// Runs `plugin` CLI subcommands before the shell starts its UI: `None` when `arguments` aren't
-/// one, else the exit status.
-#[expect(
-    clippy::disallowed_macros,
-    reason = "a command's messages go to its terminal, not the log"
-)]
-pub fn run_command(arguments: &[String]) -> Option<i32> {
-    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    let ["plugin", command @ ..] = arguments.as_slice() else {
-        return None;
-    };
-    if command != ["schema"] {
-        eprintln!("usage: plugin schema\n  prints the JSON schema for plugin.toml manifests");
-        return Some(64);
-    }
-    print!("{SCHEMA}");
-    Some(0)
-}
+/// Written by the marketplace into each plugin's folder it installs: the hash of its files.
+pub const RECEIPT_FILE: &str = ".launcher-installed";
 
 /// A discovered external plugin whose `plugin.toml` parsed and validated.
 #[derive(Clone, Debug, PartialEq)]
@@ -60,6 +44,9 @@ pub struct Discovered {
     pub directory: PathBuf,
     /// Where the plugin keeps its data: `data/<name>`, beside the plugins folder.
     pub data_directory: PathBuf,
+    /// The marketplace's receipt, so an update that changes only the executable counts as a
+    /// change.
+    pub receipt: Option<String>,
 }
 
 /// Scans `plugins_dir` for `<subdir>/plugin.toml`, returning valid plugins sorted by folder name
@@ -81,6 +68,11 @@ pub fn discover(plugins_dir: &Path) -> (Vec<Discovered>, Vec<String>) {
     let mut subdirectories: Vec<PathBuf> = entries
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
         .filter(|path| path.is_dir())
+        // The marketplace unpacks into hidden folders beside the plugins.
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| !name.as_encoded_bytes().starts_with(b"."))
+        })
         .collect();
     subdirectories.sort();
 
@@ -112,6 +104,7 @@ pub fn discover(plugins_dir: &Path) -> (Vec<Discovered>, Vec<String>) {
                 }
                 discovered.push(Discovered {
                     data_directory: plugins_dir.with_file_name("data").join(&manifest.name),
+                    receipt: fs::read_to_string(directory.join(RECEIPT_FILE)).ok(),
                     manifest,
                     directory,
                 });
@@ -1237,6 +1230,7 @@ mod tests {
                 data_directory: dir.join("data").join(&manifest.name),
                 manifest,
                 directory: dir.to_path_buf(),
+                receipt: None,
             },
             &BTreeMap::new(),
             env,
@@ -2054,14 +2048,5 @@ printf '{"id":%s,"items":[{"title":"Got %s","action":{"copy":"ok"}}]}\n' "$id" "
             2
         );
         Ok(())
-    }
-
-    #[test]
-    fn plugin_cli_command_handles_schema_and_usage() {
-        assert_eq!(run_command(&[]), None);
-        assert_eq!(run_command(&["config".into(), "init".into()]), None);
-        assert_eq!(run_command(&["plugin".into(), "schema".into()]), Some(0));
-        assert_eq!(run_command(&["plugin".into()]), Some(64));
-        assert_eq!(run_command(&["plugin".into(), "other".into()]), Some(64));
     }
 }

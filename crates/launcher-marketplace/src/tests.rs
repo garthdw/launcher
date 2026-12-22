@@ -1,0 +1,377 @@
+use std::collections::HashMap;
+use std::error::Error;
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::os::unix::fs::PermissionsExt;
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use flate2::Compression;
+use flate2::write::GzEncoder;
+
+use super::*;
+
+type Tested = Result<(), Box<dyn Error>>;
+
+const MANIFEST: &str = "name = \"ping\"\nexec = \"ping.sh\"\n[[provider]]\nid = \"a\"\n";
+
+#[derive(Clone)]
+enum Answer {
+    Body(Vec<u8>),
+    Redirect(String),
+}
+
+/// A registry on this machine, with what it answers by path, and a config folder.
+struct Registry {
+    marketplace: Marketplace,
+    address: String,
+    answers: Arc<Mutex<HashMap<String, Answer>>>,
+    folder: tempfile::TempDir,
+}
+
+impl Registry {
+    fn start() -> Result<Self, Box<dyn Error>> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let address = format!("http://{}", listener.local_addr()?);
+        let answers = Arc::new(Mutex::new(HashMap::new()));
+        let serving = answers.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
+                let request = lines.next().unwrap_or_default();
+                lines.take_while(|line| !line.is_empty()).for_each(drop);
+                let path = request.split(' ').nth(1).unwrap_or_default();
+                let answer = serving
+                    .lock()
+                    .ok()
+                    .and_then(|answers| answers.get(path).cloned());
+                let (head, body) = match answer {
+                    Some(Answer::Body(body)) => ("200 OK".to_owned(), body),
+                    Some(Answer::Redirect(to)) => {
+                        (format!("302 Found\r\nLocation: {to}"), Vec::new())
+                    }
+                    None => ("404 Not Found".to_owned(), Vec::new()),
+                };
+                let head = format!(
+                    "HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                // A client that hangs up early fails its own test.
+                if stream.write_all(head.as_bytes()).is_ok() {
+                    let _hung_up = stream.write_all(&body);
+                }
+            }
+        });
+        let folder = tempfile::tempdir()?;
+        Ok(Self {
+            marketplace: Marketplace {
+                index_url: format!("{address}/index.json"),
+                directory: folder.path().to_owned(),
+            },
+            address,
+            answers,
+            folder,
+        })
+    }
+
+    fn serve(&self, path: &str, answer: Answer) {
+        if let Ok(mut answers) = self.answers.lock() {
+            answers.insert(path.to_owned(), answer);
+        }
+    }
+
+    /// Publishes `ping` with these files, returning the pin a review of them would give.
+    fn publish(&self, manifest: &str, script: &str) -> Result<Pin, Box<dyn Error>> {
+        let reviewed = tempfile::tempdir()?;
+        fs::write(reviewed.path().join("plugin.toml"), manifest)?;
+        let path = reviewed.path().join("ping.sh");
+        fs::write(&path, script)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+        self.serve(
+            "/ping.tar.gz",
+            Answer::Body(packed(&[
+                ("./plugin.toml", manifest, 0o644),
+                ("./ping.sh", script, 0o755),
+            ])?),
+        );
+        Ok(Pin {
+            name: "ping".into(),
+            source: "https://github.com/garthdw/launcher-plugins/tree/0123456/plugins/ping".into(),
+            archive: format!("{}/ping.tar.gz", self.address),
+            sha256: tree::hash(reviewed.path())?,
+        })
+    }
+
+    fn plugin(&self) -> PathBuf {
+        self.folder.path().join("plugins/ping")
+    }
+
+    fn script(&self) -> io::Result<String> {
+        fs::read_to_string(self.plugin().join("ping.sh"))
+    }
+}
+
+/// An archive of files by path, contents and mode.
+fn packed(files: &[(&str, &str, u32)]) -> io::Result<Vec<u8>> {
+    let mut builder = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+    for (path, contents, mode) in files {
+        let mut header = tar::Header::new_ustar();
+        // By hand, since `set_path` refuses the `..` a hostile archive has.
+        header.as_mut_bytes()[..path.len()].copy_from_slice(path.as_bytes());
+        header.set_size(contents.len() as u64);
+        header.set_mode(*mode);
+        header.set_cksum();
+        builder.append(&header, contents.as_bytes())?;
+    }
+    builder.into_inner()?.finish()
+}
+
+#[test]
+fn installs_updates_and_removes() -> Tested {
+    let registry = Registry::start()?;
+    let marketplace = &registry.marketplace;
+    let first = registry.publish(MANIFEST, "one")?;
+    marketplace.install(&first)?;
+    assert_eq!(registry.script()?, "one");
+    assert_eq!(
+        marketplace.installed("ping")?,
+        Installed::Managed(first.sha256.clone())
+    );
+    assert_eq!(marketplace.locked()?, [first]);
+
+    // Left by an install that was cut short.
+    fs::create_dir(registry.folder.path().join("plugins/.installing-old"))?;
+    let second = registry.publish(MANIFEST, "two")?;
+    marketplace.install(&second)?;
+    assert_eq!(registry.script()?, "two");
+    assert_eq!(marketplace.locked()?, [second]);
+    let mut left: Vec<_> = fs::read_dir(registry.folder.path().join("plugins"))?
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect::<Result<_, _>>()?;
+    left.sort();
+    assert_eq!(left, [".lock", "ping"], "nothing staged is left");
+
+    marketplace.remove("ping")?;
+    assert_eq!(marketplace.installed("ping")?, Installed::Missing);
+    assert_eq!(marketplace.locked()?, []);
+    assert!(marketplace.remove("ping").is_err());
+    Ok(())
+}
+
+#[test]
+fn files_other_than_those_reviewed_leave_the_installed_version() -> Tested {
+    let registry = Registry::start()?;
+    let first = registry.publish(MANIFEST, "one")?;
+    registry.marketplace.install(&first)?;
+    let reviewed = registry.publish(MANIFEST, "two")?;
+    registry.publish(MANIFEST, "tampered")?;
+    let refused = registry.marketplace.install(&reviewed);
+    assert!(refused.is_err_and(|problem| problem.contains("isn't the version that was reviewed")));
+    assert_eq!(registry.script()?, "one");
+    assert_eq!(registry.marketplace.locked()?, [first]);
+    Ok(())
+}
+
+#[test]
+fn a_users_own_or_edited_plugin_is_never_replaced() -> Tested {
+    let registry = Registry::start()?;
+    let marketplace = &registry.marketplace;
+    let pin = registry.publish(MANIFEST, "one")?;
+    fs::create_dir_all(registry.plugin())?;
+    assert!(marketplace.install(&pin).is_err());
+    assert!(marketplace.remove("ping").is_err());
+    fs::remove_dir(registry.plugin())?;
+
+    marketplace.install(&pin)?;
+    fs::write(registry.plugin().join(".DS_Store"), "Finder's")?;
+    assert_eq!(
+        marketplace.installed("ping")?,
+        Installed::Managed(pin.sha256.clone())
+    );
+    fs::write(registry.plugin().join("ping.sh"), "mine")?;
+    assert!(marketplace.install(&pin).is_err());
+    assert!(marketplace.remove("ping").is_err());
+    assert_eq!(registry.script()?, "mine");
+    Ok(())
+}
+
+#[test]
+fn a_name_another_folder_uses_is_refused() -> Tested {
+    let registry = Registry::start()?;
+    let own = registry.folder.path().join("plugins/my-ping");
+    fs::create_dir_all(&own)?;
+    fs::write(own.join("plugin.toml"), MANIFEST)?;
+    let refused = registry
+        .marketplace
+        .install(&registry.publish(MANIFEST, "one")?);
+    assert!(refused.is_err_and(|problem| problem.contains("is already called `ping`")));
+    assert!(!registry.plugin().exists());
+    Ok(())
+}
+
+#[test]
+fn an_update_that_would_break_the_config_file_is_refused() -> Tested {
+    let registry = Registry::start()?;
+    let setting =
+        "[[setting]]\nkey = \"count\"\ntitle = \"Count\"\ntype = \"integer\"\ndefault = 5\n";
+    let first = registry.publish(&format!("{MANIFEST}{setting}"), "one")?;
+    registry.marketplace.install(&first)?;
+    fs::write(
+        registry.folder.path().join("config.toml"),
+        "[plugins.ping]\ncount = 3\n",
+    )?;
+    let refused = registry
+        .marketplace
+        .install(&registry.publish(MANIFEST, "two")?);
+    assert!(refused.is_err_and(|problem| problem.contains("doesn't take your settings")));
+    assert_eq!(registry.script()?, "one");
+    Ok(())
+}
+
+#[test]
+fn a_broken_lockfile_stops_an_install_before_it_changes_anything() -> Tested {
+    let registry = Registry::start()?;
+    let lock = registry.folder.path().join("plugins.lock");
+    fs::write(&lock, "[[plugin")?;
+    let refused = registry
+        .marketplace
+        .install(&registry.publish(MANIFEST, "one")?);
+    assert!(refused.is_err());
+    assert!(!registry.plugin().exists());
+    assert_eq!(fs::read_to_string(lock)?, "[[plugin");
+    Ok(())
+}
+
+#[test]
+fn a_lockfile_linked_from_dotfiles_stays_a_link() -> Tested {
+    let registry = Registry::start()?;
+    let dotfiles = tempfile::tempdir()?;
+    let kept = dotfiles.path().join("plugins.lock");
+    fs::write(&kept, "")?;
+    let lock = registry.folder.path().join("plugins.lock");
+    std::os::unix::fs::symlink(&kept, &lock)?;
+    registry
+        .marketplace
+        .install(&registry.publish(MANIFEST, "one")?)?;
+    assert!(fs::symlink_metadata(&lock)?.is_symlink());
+    assert!(fs::read_to_string(kept)?.contains("name = \"ping\""));
+    Ok(())
+}
+
+#[test]
+fn a_removed_plugins_fallbacks_can_leave_the_config_file() -> Tested {
+    let registry = Registry::start()?;
+    let marketplace = &registry.marketplace;
+    let config = registry.folder.path().join("config.toml");
+    fs::write(
+        &config,
+        "# mine\nfallbacks = [\"ping.web\", \"kagi\", \"pinger.web\"]\n",
+    )?;
+    assert_eq!(marketplace.fallbacks("ping"), ["ping.web"]);
+    marketplace.forget_fallbacks("ping")?;
+    assert_eq!(marketplace.fallbacks("ping"), [""; 0]);
+    let text = fs::read_to_string(config)?;
+    assert!(text.contains("# mine"), "{text}");
+    assert!(text.contains("[\"kagi\", \"pinger.web\"]"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn a_redirect_is_followed_but_never_off_https() -> Tested {
+    let registry = Registry::start()?;
+    let pin = registry.publish(MANIFEST, "one")?;
+    let moved = Pin {
+        archive: format!("{}/moved", registry.address),
+        ..pin
+    };
+    let to = |address: &str| registry.serve("/moved", Answer::Redirect(address.into()));
+    to("http://example.com/ping.tar.gz");
+    let refused = registry.marketplace.install(&moved);
+    assert!(refused.is_err_and(|problem| problem.contains("no https address")));
+    to("/moved");
+    let refused = registry.marketplace.install(&moved);
+    assert!(refused.is_err_and(|problem| problem.contains("redirects too often")));
+    to("/ping.tar.gz");
+    registry.marketplace.install(&moved)?;
+    assert_eq!(registry.script()?, "one");
+    Ok(())
+}
+
+#[test]
+fn an_archive_cant_write_outside_the_plugin() -> Tested {
+    let folder = tempfile::tempdir()?;
+    let extract = |path: &str| {
+        let archive = packed(&[(path, "x", 0o644)])?;
+        Ok::<_, io::Error>(archive::extract(&archive, &folder.path().join("new")))
+    };
+    assert!(extract("../escaped")?.is_err());
+    assert!(extract("a/../../escaped")?.is_err());
+    assert!(extract("/tmp/escaped")?.is_err());
+    assert!(extract(".launcher-installed")?.is_err());
+    assert_eq!(fs::read_dir(folder.path())?.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_link_in_an_archive_is_refused() -> Tested {
+    let mut builder = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+    let mut header = tar::Header::new_ustar();
+    header.set_entry_type(tar::EntryType::Symlink);
+    header.set_size(0);
+    builder.append_link(&mut header, "ping.sh", "/bin/sh")?;
+    let archive = builder.into_inner()?.finish()?;
+    let folder = tempfile::tempdir()?;
+    let refused = archive::extract(&archive, &folder.path().join("new"));
+    assert!(refused.is_err_and(|problem| problem.contains("isn't a plain file")));
+    Ok(())
+}
+
+#[test]
+fn a_pin_that_leads_elsewhere_is_refused() -> Tested {
+    let good = Registry::start()?.publish(MANIFEST, "one")?;
+    assert_eq!(good.check(), Ok(()));
+    let bad = |change: fn(&mut Pin)| {
+        let mut pin = good.clone();
+        change(&mut pin);
+        pin.check().is_err()
+    };
+    assert!(bad(|pin| pin.name = "../ping".into()));
+    assert!(bad(|pin| pin.name = String::new()));
+    assert!(bad(|pin| pin.source = "javascript:alert(1)".into()));
+    assert!(bad(|pin| pin.archive = "http://example.com/a".into()));
+    assert!(bad(|pin| pin.archive = "https://example.com/\"\n".into()));
+    assert!(bad(|pin| pin.sha256 = "\"".repeat(64)));
+    Ok(())
+}
+
+#[test]
+fn an_index_of_a_later_launcher_loads_and_says_what_needs_it() -> Tested {
+    let registry = Registry::start()?;
+    let entry = |oldest: &str| {
+        format!(
+            "{{\"name\":\"ping\",\"source\":\"https://a.example\",\"archive\":\"https://b.example\",\
+             \"sha256\":\"{}\",\"title\":\"Ping\",\"permissions\":[\"later\"],\"later\":1{oldest}}}",
+            "0".repeat(64)
+        )
+    };
+    let index = format!(
+        "{{\"version\":1,\"plugins\":[{},{},{}]}}",
+        entry(""),
+        entry(",\"launcher\":\"0.0.9\""),
+        entry(",\"launcher\":\"1000.0.0\"")
+    );
+    registry.serve("/index.json", Answer::Body(index.into_bytes()));
+    let entries = registry.marketplace.index()?;
+    assert_eq!(entries[0].permissions, ["later"]);
+    let works: Vec<bool> = entries
+        .iter()
+        .map(|entry| entry.check_launcher().is_ok())
+        .collect();
+    assert_eq!(works, [true, true, false]);
+
+    let later = b"{\"version\":2,\"plugins\":[]}".to_vec();
+    registry.serve("/index.json", Answer::Body(later));
+    assert!(registry.marketplace.index().is_err());
+    Ok(())
+}

@@ -24,11 +24,20 @@ Without a command, the binary starts Launcher.
 | `login status` | Prints `enabled`, `not registered`, `requires approval` or `not found`. |
 | `config init` | Writes the settings file, with every setting commented out at its default. Refuses to replace a file that exists. |
 | `settings` | Opens the settings window, or brings it to the front when it's open. |
+| `plugin search [TEXT]` | Lists the marketplace's plugins, or those whose name, title or description contains the text. |
+| `plugin install NAME` | Installs a plugin after saying what it needs and may do, or updates it to the marketplace's version. `--yes` skips the question. |
+| `plugin remove NAME` | Removes a plugin that `plugin install` installed, keeping its settings and data. Offers to take its rows out of `fallbacks`, which `--yes` does without asking. |
+| `plugin list` | Lists the plugins in `plugins.lock`, and the state of each: installed, missing or edited. |
+| `plugin outdated` | Lists the installed plugins that the marketplace has another version of. |
+| `plugin sync` | Installs the plugins `plugins.lock` lists, at the same versions, such as on another Mac. |
+| `plugin hash FOLDER` | Prints the hash of a plugin's files, as the marketplace lists it. |
 | `plugin schema` | Prints the JSON schema for external plugins' `plugin.toml` manifests. |
 | `secret set kagi` | Stores the Kagi API token, read from the first line of standard input, in the login keychain. Replaces a token already stored. |
 | `secret remove kagi` | Removes the Kagi API token from the keychain. |
 
 `login on` prints `requires approval` when macOS wants you to turn Launcher on in System Settings › General › Login Items.
+
+The marketplace isn't open yet, so `plugin search`, `plugin install` and `plugin outdated` work only with a registry of your own, set in `LAUNCHER_REGISTRY`. A running Launcher loads the change after `plugin install`, `plugin remove` or `plugin sync`.
 
 ## Exit status
 
@@ -44,6 +53,7 @@ Without a command, the binary starts Launcher.
 |----------|------|
 | `LAUNCHER_CONFIG_DIR` | Keeps the settings file, external plugins, their data and frecency in this folder, instead of `~/.config/launcher`. Use it to try settings, or to run Launcher without yours. |
 | `LAUNCHER_OPEN` | Opens the panel at launch with this query, such as `LAUNCHER_OPEN='100 N to lbf'`. |
+| `LAUNCHER_REGISTRY` | The address of the marketplace's index, to try another. It must start with `https://`, or with `http://127.0.0.1` for one on this Mac. |
 | `RUST_BACKTRACE` | Set to `1` to log a backtrace when a plugin crashes. |
 
 Building the app reads two more:

@@ -18,6 +18,7 @@ launcher-devtools.workspace = true
 launcher-ext.workspace = true
 launcher-jwt.workspace = true
 launcher-kagi.workspace = true
+launcher-marketplace.workspace = true
 launcher-system-settings.workspace = true
 launcher-secret.workspace = true
 
