@@ -9,7 +9,8 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use launcher_core::{
-    Former, Hotkey, Key, Setting, SettingKind, SettingValue, config_directory, log, write_whole,
+    Hotkey, Key, Setting, SettingKind, SettingValue, config_directory, log, read_if_there,
+    write_whole,
 };
 use launcher_window::{Binding, DEFAULT_BINDINGS, WindowAction};
 use serde::Deserialize;
@@ -23,7 +24,8 @@ pub const DEFAULT_FILE: &str = include_str!("default.toml");
 mod edit;
 mod migrate;
 
-pub use edit::{Written, edit};
+pub use edit::Written;
+use edit::edit;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
@@ -439,7 +441,7 @@ enum WindowKey {
 impl<'de> Deserialize<'de> for WindowKey {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let name = String::deserialize(deserializer)?;
-        if name == "enabled" {
+        if name == Setting::ENABLED {
             return Ok(Self::Enabled);
         }
         let actions = DEFAULT_BINDINGS.iter().map(|binding| binding.action);
@@ -558,7 +560,7 @@ fn check_external(
     for (key, value) in table {
         let span = value.span();
         let value = value.into_inner();
-        if key == "enabled" {
+        if key == Setting::ENABLED {
             external.enabled = value
                 .as_bool()
                 .ok_or_else(|| (span.clone(), "`enabled` takes true or false".to_owned()))?;
@@ -568,7 +570,7 @@ fn check_external(
             continue;
         };
         let Some(setting) = declared.iter().find(|setting| setting.key == key) else {
-            let keys: Vec<String> = ["enabled"]
+            let keys: Vec<String> = [Setting::ENABLED]
                 .into_iter()
                 .chain(declared.iter().map(|setting| setting.key.as_str()))
                 .map(|key| format!("`{key}`"))
@@ -619,10 +621,11 @@ pub fn load_in(
 }
 
 fn read(path: &Path, declared: &BTreeMap<String, Vec<Setting>>) -> Result<Config, String> {
-    match fs::read_to_string(path) {
-        Ok(text) => parse(&text, declared).map_err(|error| format!("{}: {error}", path.display())),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Config::default()),
-        Err(error) => Err(format!("can't read {}: {error}", path.display())),
+    match read_if_there(path)? {
+        Some(text) => {
+            parse(&text, declared).map_err(|error| format!("{}: {error}", path.display()))
+        }
+        None => Ok(Config::default()),
     }
 }
 
@@ -675,91 +678,78 @@ pub fn run_command(arguments: &[String]) -> Option<i32> {
 pub fn top_level_settings() -> Vec<Setting> {
     let defaults = Config::default();
     vec![
-        Setting {
-            key: "hotkey".into(),
-            title: "Open the launcher".into(),
-            description: "Opens the launcher.".into(),
-            kind: SettingKind::Hotkey {
+        Setting::new(
+            "hotkey",
+            "Open the launcher",
+            "Opens the launcher.",
+            SettingKind::Hotkey {
                 default: defaults.hotkey,
                 optional: false,
             },
-            former: Former::default(),
-        },
-        Setting {
-            key: "menu_bar".into(),
-            title: "Menu bar item".into(),
-            description: "Shows an item in the menu bar to open the launcher, the settings window \
+        ),
+        Setting::new(
+            "menu_bar",
+            "Menu bar item",
+            "Shows an item in the menu bar to open the launcher, the settings window \
                 or the settings file, reload settings, launch at login and quit. Off by default, since showing it takes about 2 \
                 MB. Launch at login stays as set when it's hidden; without it, `Launcher login on` \
                 (or `off`, `status`) sets it from a terminal. Either way, ⌘Q in the launcher quits, \
-                ⌘, opens the settings window and ⌥⌘, opens the settings file."
-                .into(),
-            kind: SettingKind::Bool {
+                ⌘, opens the settings window and ⌥⌘, opens the settings file.",
+            SettingKind::Bool {
                 default: defaults.menu_bar,
             },
-            former: Former::default(),
-        },
-        Setting {
-            key: "check_plugin_updates".into(),
-            title: "Check for plugin updates".into(),
-            description: "Whether to look every three hours for updates to the plugins installed from \
+        ),
+        Setting::new(
+            "check_plugin_updates",
+            "Check for plugin updates",
+            "Whether to look every three hours for updates to the plugins installed from \
                 the marketplace, and to turn off any it revoked. The empty panel says when there \
                 are some; nothing is installed until you say so. While this is off, a revoked \
-                plugin stays on until you open the marketplace."
-                .into(),
-            kind: SettingKind::Bool {
+                plugin stays on until you open the marketplace.",
+            SettingKind::Bool {
                 default: defaults.check_plugin_updates,
             },
-            former: Former::default(),
-        },
-        Setting {
-            key: "density".into(),
-            title: "Density".into(),
-            description: "How much room each of the panel's rows takes: \"compact\" fits more \
-                results in shorter rows with smaller icons and text."
-                .into(),
-            kind: SettingKind::Choice {
+        ),
+        Setting::new(
+            "density",
+            "Density",
+            "How much room each of the panel's rows takes: \"compact\" fits more \
+                results in shorter rows with smaller icons and text.",
+            SettingKind::Choice {
                 default: "comfortable".into(),
                 choices: Density::NAMES.map(String::from).to_vec(),
             },
-            former: Former::default(),
-        },
-        Setting {
-            key: "fallbacks".into(),
-            title: "Fallbacks".into(),
-            description: "Rows offered when no plugin answers a query, such as a web search for \
+        ),
+        Setting::new(
+            "fallbacks",
+            "Fallbacks",
+            "Rows offered when no plugin answers a query, such as a web search for \
                 it, in this order. Name an external plugin's fallback by the plugin's name and the \
-                fallback's id, joined by \".\", such as \"gh.search\". Empty turns them off."
-                .into(),
-            kind: SettingKind::List {
+                fallback's id, joined by \".\", such as \"gh.search\". Empty turns them off.",
+            SettingKind::List {
                 default: defaults.fallbacks,
             },
-            former: Former::default(),
-        },
+        ),
     ]
 }
 
 /// The `[window]` table's settings: whether window management is on, then a hotkey for each
 /// window action, or `none`.
 pub fn window_settings() -> Vec<Setting> {
-    let enabled = Setting {
-        key: "enabled".into(),
-        title: "On".into(),
-        description: "Whether the window hotkeys lay out windows. Off, the launcher takes none \
-            of them, leaving them to other apps."
-            .into(),
-        kind: SettingKind::Bool { default: true },
-        former: Former::default(),
-    };
-    let actions = DEFAULT_BINDINGS.iter().map(|binding| Setting {
-        key: binding.action.name().into(),
-        title: binding.action.title().into(),
-        description: binding.action.description().into(),
-        kind: SettingKind::Hotkey {
-            default: binding.hotkey,
-            optional: true,
-        },
-        former: Former::default(),
+    let enabled = Setting::enabled(
+        "Whether the window hotkeys lay out windows. Off, the launcher takes none \
+            of them, leaving them to other apps.",
+    );
+    let actions = DEFAULT_BINDINGS.iter().map(|binding| {
+        Setting::new(
+            binding.action.name(),
+            binding.action.title(),
+            binding.action.description(),
+            SettingKind::Hotkey {
+                default: binding.hotkey,
+                optional: true,
+            },
+        )
     });
     std::iter::once(enabled).chain(actions).collect()
 }
@@ -829,10 +819,8 @@ pub fn migrate_plugin_in(
     kept: impl Fn(&str) -> bool,
 ) -> Result<Option<Migrated>, String> {
     let path = directory.join(FILE);
-    let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("can't read {}: {error}", path.display())),
+    let Some(text) = read_if_there(&path)? else {
+        return Ok(None);
     };
     let (mut text, mut changes) = migrate::migrate(&text, &["plugins", name], settings)?;
     let written = Written::parse(text.clone()).get(&[], "fallbacks");
@@ -859,11 +847,7 @@ fn set_at(
     default: &SettingValue,
     declared: &BTreeMap<String, Vec<Setting>>,
 ) -> Result<(), String> {
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => DEFAULT_FILE.to_owned(),
-        Err(error) => return Err(format!("can't read {}: {error}", path.display())),
-    };
+    let text = read_if_there(path)?.unwrap_or_else(|| DEFAULT_FILE.to_owned());
     let edited = checked_edit(&text, table, key, value, default, declared)?;
     write_whole(path, &edited).map_err(|error| format!("can't write {}: {error}", path.display()))
 }
@@ -878,7 +862,7 @@ fn checked_edit(
     default: &SettingValue,
     declared: &BTreeMap<String, Vec<Setting>>,
 ) -> Result<String, String> {
-    let edited = edit(text, table, key, value, default).map_err(|error| error.to_string())?;
+    let edited = edit(text, table, key, value, default)?;
     match parse(&edited, declared) {
         Err(problem) if parse(text, declared).is_ok() => Err(problem),
         _ => Ok(edited),
@@ -1128,13 +1112,7 @@ mod tests {
 
     /// What an external plugin `gh` declares.
     fn declared() -> BTreeMap<String, Vec<Setting>> {
-        let setting = |key: &str, kind| Setting {
-            key: key.into(),
-            title: key.into(),
-            description: String::new(),
-            kind,
-            former: Former::default(),
-        };
+        let setting = |key: &str, kind| Setting::new(key, key, "", kind);
         BTreeMap::from([(
             "gh".to_owned(),
             vec![

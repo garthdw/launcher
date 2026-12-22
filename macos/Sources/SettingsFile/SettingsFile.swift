@@ -29,16 +29,19 @@ public struct SettingsFileProblem: Error {
     public let reason: String
 }
 
+/// The core's message for an error it threw.
+public func reason(_ error: any Error) -> String {
+    if case let LauncherError.Failed(reason) = error { reason } else { "\(error)" }
+}
+
 /// The config file, written first when there's none, and the app to edit it in: the one that
 /// opens `.toml` files, else TextEdit.
 public func settingsFileEditor() throws(SettingsFileProblem) -> (file: URL, editor: URL) {
     let file: URL
     do {
         file = try URL(fileURLWithPath: settingsFile())
-    } catch let SettingsFileError.Unavailable(reason) {
-        throw SettingsFileProblem(reason: reason)
     } catch {
-        throw SettingsFileProblem(reason: "\(error)")
+        throw SettingsFileProblem(reason: reason(error))
     }
     let workspace = NSWorkspace.shared
     guard let editor = workspace.urlForApplication(toOpen: file)

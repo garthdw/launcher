@@ -455,6 +455,15 @@ pub fn written_within(path: &Path, age: Duration) -> bool {
         .is_ok_and(|modified| modified.elapsed().is_ok_and(|elapsed| elapsed < age))
 }
 
+/// The text of the file at `path`; `None` when there's no such file.
+pub fn read_if_there(path: &Path) -> Result<Option<String>, String> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("can't read {}: {error}", path.display())),
+    }
+}
+
 /// Writes `text` to `path` through a file beside it, so a process reading it meanwhile sees the
 /// old file or the new one, never half of one. Where `path` is a link, such as into a dotfiles
 /// repository, it stays one and the file it leads to is written.

@@ -40,7 +40,7 @@ pub const RECEIPT_FILE: &str = ".launcher-installed";
 /// A discovered external plugin whose `plugin.toml` parsed and validated.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Discovered {
-    pub manifest: Manifest,
+    pub manifest: Arc<Manifest>,
     pub directory: PathBuf,
     /// Where the plugin keeps its data: `data/<name>`, beside the plugins folder.
     pub data_directory: PathBuf,
@@ -105,7 +105,7 @@ pub fn discover(plugins_dir: &Path) -> (Vec<Discovered>, Vec<String>) {
                 discovered.push(Discovered {
                     data_directory: plugins_dir.with_file_name("data").join(&manifest.name),
                     receipt: fs::read_to_string(directory.join(RECEIPT_FILE)).ok(),
-                    manifest,
+                    manifest: Arc::new(manifest),
                     directory,
                 });
             }
@@ -339,17 +339,6 @@ enum InvokedDetail {
 }
 
 impl Invoked {
-    /// Says why the invoke from `query` failed, in place of the plugin's rows.
-    fn failed(query: String, message: &str) -> Self {
-        Self {
-            query,
-            rows: vec![failed_row(message)],
-            running: None,
-            answered: false,
-            detail: InvokedDetail::None,
-        }
-    }
-
     /// Says why it failed: below its rows, or at the end of the detail it answered with, which
     /// shows in place of the rows. With no answer yet, in place of the busy row.
     fn fail(&mut self, message: &str) {
@@ -467,7 +456,7 @@ impl ExternalPlugin {
             discovered.data_directory,
         );
         Self {
-            manifest: Arc::new(discovered.manifest),
+            manifest: discovered.manifest,
             directory: Arc::new(discovered.directory),
             env,
             shared: Arc::new(Shared {
@@ -666,15 +655,13 @@ impl Plugin for ExternalPlugin {
                         relevance: PREFIX_RELEVANCE,
                     };
                     rows.push(ShownRow {
-                        item,
-                        detail: Vec::new(),
-                        actions: Vec::new(),
                         invokes: vec![self.invoke_target(
                             &prefix.id,
                             Some(arg),
                             prefix.busy.as_deref(),
                             prefix.timeout_ms,
                         )],
+                        ..ShownRow::bare(item)
                     });
                 }
                 break;
@@ -684,7 +671,7 @@ impl Plugin for ExternalPlugin {
         // 2. Static command contributions (fuzzy matched via Matcher, zero spawn).
         if dynamic_job.is_none() && !self.manifest.commands.is_empty() {
             let mut matcher = Matcher::new(query);
-            let mut matched_commands: Vec<(u8, ShownRow)> = Vec::new();
+            let mut matched_commands: Vec<ShownRow> = Vec::new();
             for command in &self.manifest.commands {
                 let Some(score) = matcher.score(&command.title) else {
                     continue;
@@ -724,18 +711,13 @@ impl Plugin for ExternalPlugin {
                     has_detail: false,
                     relevance,
                 };
-                matched_commands.push((
-                    relevance,
-                    ShownRow {
-                        item,
-                        detail: Vec::new(),
-                        actions: Vec::new(),
-                        invokes,
-                    },
-                ));
+                matched_commands.push(ShownRow {
+                    invokes,
+                    ..ShownRow::bare(item)
+                });
             }
-            matched_commands.sort_by_key(|(relevance, _)| std::cmp::Reverse(*relevance));
-            rows.extend(matched_commands.into_iter().map(|(_, row)| row));
+            matched_commands.sort_by_key(|row| std::cmp::Reverse(row.item.relevance));
+            rows.extend(matched_commands);
         }
 
         // 3. Provider contributions (if no dynamic prefix claimed the query).
@@ -916,10 +898,10 @@ impl Plugin for ExternalPlugin {
                 "can't spawn invoke worker for {}: {error}",
                 self.manifest.name
             );
-            lock(&self.shared.state).invoked = Some(Invoked::failed(
-                query.to_owned(),
-                &format!("Can't start plugin: {error}"),
-            ));
+            if let Some(invoked) = &mut lock(&self.shared.state).invoked {
+                invoked.fail(&format!("Can't start plugin: {error}"));
+                invoked.running = None;
+            }
         }
     }
 
@@ -1228,7 +1210,7 @@ mod tests {
         let plugin = ExternalPlugin::new(
             Discovered {
                 data_directory: dir.join("data").join(&manifest.name),
-                manifest,
+                manifest: Arc::new(manifest),
                 directory: dir.to_path_buf(),
                 receipt: None,
             },

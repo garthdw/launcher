@@ -13,10 +13,11 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use launcher_config::Migrated;
-use launcher_core::{log, write_whole};
+use launcher_core::{log, read_if_there, write_whole};
 use launcher_ext::manifest::{MANIFEST_FILE, Manifest};
 use launcher_ext::{Discovered, RECEIPT_FILE};
 use serde::{Deserialize, Serialize};
@@ -91,9 +92,20 @@ impl Entry {
         })
     }
 
-    /// Whether it can replace what's `installed` with another version.
+    /// How this version stands beside what's `installed`.
+    pub fn state(&self, installed: &Installed) -> MarketplaceState {
+        match installed {
+            Installed::Missing => MarketplaceState::Available,
+            Installed::Managed(hash) if *hash == self.pin.sha256 => MarketplaceState::Installed,
+            Installed::Managed(_) => MarketplaceState::UpdateAvailable,
+            Installed::Edited(_) => MarketplaceState::Edited,
+            Installed::Local => MarketplaceState::Local,
+        }
+    }
+
+    /// Whether it's an update to what's `installed` that this Launcher can take.
     fn updates(&self, installed: &Installed) -> bool {
-        matches!(installed, Installed::Managed(hash) if *hash != self.pin.sha256)
+        self.state(installed) == MarketplaceState::UpdateAvailable
             && self.later_launcher().is_none()
     }
 
@@ -103,6 +115,19 @@ impl Entry {
             .to_lowercase()
             .contains(&text.to_lowercase())
     }
+}
+
+/// How a version the registry lists stands beside what's installed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarketplaceState {
+    Available,
+    Installed,
+    /// Maybe only to a later Launcher; see `Entry::later_launcher`.
+    UpdateAvailable,
+    /// Installed, with files the user changed since.
+    Edited,
+    /// The user's own plugin has the name.
+    Local,
 }
 
 /// A version downloaded and checked, for the user to confirm before it's installed.
@@ -253,11 +278,12 @@ impl Marketplace {
         if fetched.etag != known_etag {
             self.cache_index(fetched);
         }
-        let plugins = std::mem::take(&mut index.plugins);
-        index.plugins = plugins
-            .into_iter()
-            .filter(|entry| index.revoked(&entry.pin.name, &entry.pin.sha256).is_none())
-            .collect();
+        let revoked = &index.revoked;
+        index.plugins.retain(|entry| {
+            !revoked
+                .iter()
+                .any(|revoked| revoked.is(&entry.pin.name, &entry.pin.sha256))
+        });
         Ok(index)
     }
 
@@ -294,10 +320,8 @@ impl Marketplace {
 
     fn lock(&self) -> Result<Lock, String> {
         let path = self.lock_path();
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Lock::default()),
-            Err(error) => return Err(format!("can't read {}: {error}", path.display())),
+        let Some(text) = read_if_there(&path)? else {
+            return Ok(Lock::default());
         };
         let lock: Lock = toml::from_str(&text)
             .map_err(|error| format!("{}: {}", path.display(), error.message()))?;
@@ -507,7 +531,7 @@ impl Marketplace {
             launcher_config::load_in(&self.directory, &launcher_ext::declared(&plugins)).is_ok();
         plugins.retain(|plugin| plugin.manifest.name != name);
         plugins.push(Discovered {
-            manifest: manifest.clone(),
+            manifest: Arc::new(manifest.clone()),
             directory: folder.to_owned(),
             data_directory: PathBuf::new(),
             receipt: None,

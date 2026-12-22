@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use launcher_core::markdown::escape;
 use launcher_core::{
-    Action, Former, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, log,
+    Action, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, log,
 };
 use serde::Deserialize;
 use url::Url;
@@ -257,30 +257,26 @@ impl Plugin for Kagi {
 
     fn settings() -> Vec<Setting> {
         vec![
-            Setting {
-                key: "prefix".into(),
-                title: "Prefix".into(),
-                description: "The word that starts a search, followed by a space, so nothing \
-                    else typed reaches Kagi."
-                    .into(),
-                kind: SettingKind::String {
+            Setting::new(
+                "prefix",
+                "Prefix",
+                "The word that starts a search, followed by a space, so nothing \
+                    else typed reaches Kagi.",
+                SettingKind::String {
                     default: "k".into(),
                 },
-                former: Former::default(),
-            },
-            Setting {
-                key: "pause_ms".into(),
-                title: "Typing pause".into(),
-                description: "How long typing must pause, in milliseconds, before a search goes \
-                    to the API, which charges for each."
-                    .into(),
-                kind: SettingKind::Integer {
+            ),
+            Setting::new(
+                "pause_ms",
+                "Typing pause",
+                "How long typing must pause, in milliseconds, before a search goes \
+                    to the API, which charges for each.",
+                SettingKind::Integer {
                     default: 400,
                     min: Some((*PAUSES_MS.start()).into()),
                     max: Some((*PAUSES_MS.end()).into()),
                 },
-                former: Former::default(),
-            },
+            ),
         ]
     }
 

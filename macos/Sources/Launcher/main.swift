@@ -764,7 +764,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         field.font = .systemFont(ofSize: metrics.fieldSize)
         if metrics != self.metrics {
             self.metrics = metrics
-            if panel.isVisible { refresh() }
+            if panel.isVisible {
+                refresh()
+                // An open detail keeps `refresh` from fitting the panel to the new header.
+                if detail != nil { resize() }
+            }
         }
         let problems = [settings.problem].compactMap { $0 } + registerHotkeys()
         problems.forEach(log)
@@ -1018,12 +1022,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             badge.contentTintColor = notice.warns ? .systemRed : .secondaryLabelColor
             badge.sizeToFit()
         }
+        if detail != nil {
+            // The rows are behind it, so they wait until it closes: an answer streaming into it
+            // comes here many times a second.
+            picked = Int(shown.picked)
+            resultsStale = true
+            updateDetail()
+            return
+        }
         rows = []
         list.subviews.forEach { $0.removeFromSuperview() }
         // Eight rows under their header, and room for the next group's header to show there's more.
         let maxHeight = Metrics.inset * 2 + metrics.groupHeader * 2 + 8 * (metrics.row + 2)
         let titleX = Metrics.inset + 12
         var y = Metrics.inset
+        // Rows often share an icon, such as their plugin's, whose file is then read once.
+        var images: [Icon: NSImage] = [:]
         for group in groups {
             let header = NSTextField(labelWithString: group.name)
             header.font = .systemFont(ofSize: 12, weight: .semibold)
@@ -1035,7 +1049,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             y += metrics.groupHeader
             for item in group.items {
                 let asking = rows.count == Int(shown.picked) ? confirming?.prompt : nil
-                let row = row(for: item, at: rows.count, asking: asking, frame: NSRect(
+                let icon = asking == nil ? item.icon : .warning
+                let image = images[icon] ?? icon.image(side: metrics.icon)
+                images[icon] = image
+                let row = row(for: item, at: rows.count, asking: asking, image: image, frame: NSRect(
                     x: Metrics.inset, y: y, width: Metrics.width - Metrics.inset * 2, height: metrics.row
                 ))
                 row.reach = NSRect(x: 0, y: top, width: Metrics.width, height: y + metrics.row + Metrics.inset - top)
@@ -1050,16 +1067,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         results.frame = NSRect(x: 0, y: 0, width: Metrics.width, height: min(height, maxHeight))
         resize()
         show(Int(shown.picked))
-        if shown.opensDetail, detail == nil, items.indices.contains(picked) {
-            showDetail(of: picked)
-        } else {
-            updateDetail()
-        }
+        if shown.opensDetail, items.indices.contains(picked) { showDetail(of: picked) }
     }
 
     /// `item`'s row, the `index`th in `items`, or while an action of it waits for a second ↵,
     /// the confirmation `asking`.
-    func row(for item: Item, at index: Int, asking: String?, frame: NSRect) -> Row {
+    func row(for item: Item, at index: Int, asking: String?, image: NSImage, frame: NSRect) -> Row {
         let row = Row(frame: frame)
         row.clicked = { [unowned self] in choose(index) }
         row.hovered = { [unowned self] in
@@ -1067,7 +1080,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             picked = Int(launcher.pick(index: UInt32(index)))
             redrawEndedConfirmation()
         }
-        row.icon.image = (asking == nil ? item.icon : .warning).image(side: metrics.icon)
+        row.icon.image = image
         row.icon.frame = NSRect(x: 10, y: metrics.centredInRow(metrics.icon), width: metrics.icon, height: metrics.icon)
         row.title.font = .systemFont(ofSize: metrics.titleSize, weight: .semibold)
         row.subtitle.font = .systemFont(ofSize: metrics.subtitleSize)
@@ -1248,6 +1261,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     /// finishes later, starts.
     func clearAndHide() {
         field.stringValue = ""
+        // First, so refreshing drops the rows behind it.
+        closeDetail()
         refresh()
         hide()
     }
@@ -1255,7 +1270,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     /// ⌘K: the picked item's actions in a menu below its row, or below the title while its
     /// detail shows. Built each time, as most items' menus are never opened.
     @objc func showActions() {
-        guard items.indices.contains(picked), rows.indices.contains(picked) else { return }
+        guard items.indices.contains(picked), detail != nil || rows.indices.contains(picked) else { return }
         let entries = launcher.actions(choice: items[picked].choice)
         guard !entries.isEmpty else { return }
         let menu = NSMenu()
@@ -1269,11 +1284,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             menuItem.target = self
             menuItem.representedObject = entry
         }
-        let row = rows[picked]
         let (view, point): (NSView, NSPoint) = if let detail {
             (detail, NSPoint(x: 12, y: detail.bodyHeight))
         } else {
-            (row, NSPoint(x: row.title.frame.minX - 12, y: 0))
+            (rows[picked], NSPoint(x: rows[picked].title.frame.minX - 12, y: 0))
         }
         // Placed by its first entry, which the menu then highlights, so ↵ runs the item's own
         // action and ↓ reaches the next.
@@ -1292,7 +1306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         case let .paste(text):
             guard accessibility.isTrusted else {
                 log("no Accessibility permission to paste, so copying instead")
-                if copyToPasteboard(text), let choice { launcher.ran(choice: choice) }
+                run(.copy(text: text), choice: choice)
                 accessibility.explain(
                     "Launcher copied it instead of pasting",
                     "Press ⌘V to paste it. To paste straight away next time, turn Launcher on in System Settings › Privacy & Security › Accessibility."

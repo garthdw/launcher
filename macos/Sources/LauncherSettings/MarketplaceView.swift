@@ -1,4 +1,5 @@
 import LauncherFFI
+import SettingsFile
 import SwiftUI
 
 /// The plugins the marketplace lists, to install, update and remove, and to enable once revoked.
@@ -38,9 +39,7 @@ struct MarketplaceView: View {
         Section {
             if let problem {
                 HStack {
-                    Label { markdown(problem) } icon: { Image(systemName: "exclamationmark.triangle") }
-                        .foregroundStyle(.red)
-                        .textSelection(.enabled)
+                    ProblemLabel(text: problem)
                     if listing == nil {
                         Spacer()
                         Button("Try Again") { Task { await load() } }
@@ -233,9 +232,5 @@ struct MarketplaceView: View {
 
     private func offMain<Value: Sendable>(_ work: @escaping @Sendable () throws -> Value) async -> Result<Value, any Error> {
         await Task.detached { Result(catching: work) }.value
-    }
-
-    private func reason(_ error: any Error) -> String {
-        if case let MarketplaceError.Failed(reason) = error { reason } else { "\(error)" }
     }
 }

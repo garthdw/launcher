@@ -4,7 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use launcher_core::{Former, Icon, Setting, SettingKind, SettingValue};
+use launcher_config::Written;
+use launcher_core::{Icon, Setting, SettingValue};
 use launcher_ext::declared;
 
 use crate::{Found, PLACES, load};
@@ -40,13 +41,7 @@ impl SettingsSection {
         description: &str,
         settings: Vec<Setting>,
     ) -> Self {
-        let enabled = Setting {
-            key: "enabled".into(),
-            title: "On".into(),
-            description: "Whether the plugin answers queries.".into(),
-            kind: SettingKind::Bool { default: true },
-            former: Former::default(),
-        };
+        let enabled = Setting::enabled("Whether the plugin answers queries.");
         Self {
             table: vec!["plugins".into(), key.into()],
             title: title.into(),
@@ -83,30 +78,12 @@ pub fn settings_sections() -> Vec<SettingsSection> {
         .collect()
 }
 
-/// A setting as the settings window shows it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct FormField {
-    pub setting: Setting,
-    /// What the config file gives it, or its default.
-    pub value: SettingValue,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct FormSection {
-    pub table: Vec<String>,
-    pub title: String,
-    pub icon: Icon,
-    pub description: String,
-    pub group: SettingsGroup,
-    pub fields: Vec<FormField>,
-}
-
 /// What the settings window shows.
-#[derive(Clone, Debug, PartialEq)]
 pub struct SettingsForm {
     /// The tables of `settings_sections` and the external plugins', by group, and within the
     /// plugins' groups by title.
-    pub sections: Vec<FormSection>,
+    pub sections: Vec<SettingsSection>,
+    written: Written,
     /// Why the config file or an external plugin can't be used, as the launcher says it.
     pub problem: Option<String>,
     /// The external plugins' settings, which `set` checks the edited file against.
@@ -131,8 +108,7 @@ impl SettingsForm {
         let declared = declared(&discovered);
         let mut sections = settings_sections();
         let external = discovered.into_iter().map(|plugin| {
-            let mut manifest = plugin.manifest;
-            let settings = std::mem::take(&mut manifest.settings);
+            let manifest = plugin.manifest;
             let mut description = manifest.description.clone().unwrap_or_default();
             if let Some(reason) = turned_off.get(&manifest.name) {
                 description = format!(
@@ -146,7 +122,7 @@ impl SettingsForm {
                     manifest.display_name(),
                     manifest.icon(None, &plugin.directory),
                     &description,
-                    settings,
+                    manifest.settings.clone(),
                 )
             }
         });
@@ -156,73 +132,35 @@ impl SettingsForm {
             let plugin = section.group != SettingsGroup::Launcher;
             (section.group, plugin.then(|| section.title.to_lowercase()))
         });
-        Self::with_values(
-            sections,
-            &launcher_config::written(),
-            (!problems.is_empty()).then(|| problems.join("\n")),
-            declared,
-        )
-    }
-
-    /// `sections` with the values `written` gives them, when they can take them.
-    fn with_values(
-        sections: Vec<SettingsSection>,
-        written: &launcher_config::Written,
-        problem: Option<String>,
-        declared: BTreeMap<String, Vec<Setting>>,
-    ) -> Self {
-        let sections = sections
-            .into_iter()
-            .map(|section| {
-                let table: Vec<&str> = section.table.iter().map(String::as_str).collect();
-                let fields = section
-                    .settings
-                    .into_iter()
-                    .map(|setting| {
-                        let value = written
-                            .get(&table, &setting.key)
-                            .and_then(|value| setting.check(value).ok())
-                            .unwrap_or_else(|| setting.default());
-                        FormField { setting, value }
-                    })
-                    .collect();
-                FormSection {
-                    table: section.table,
-                    title: section.title,
-                    icon: section.icon,
-                    description: section.description,
-                    group: section.group,
-                    fields,
-                }
-            })
-            .collect();
         Self {
             sections,
-            problem,
+            written: launcher_config::written(),
+            problem: (!problems.is_empty()).then(|| problems.join("\n")),
             declared,
         }
+    }
+
+    /// What the config file gives `setting` in `table`, or its default when that's nothing it
+    /// can take.
+    pub fn value(&self, table: &[String], setting: &Setting) -> SettingValue {
+        let table: Vec<&str> = table.iter().map(String::as_str).collect();
+        setting.value_or_default(self.written.get(&table, &setting.key))
     }
 
     /// Sets `key` in `table` to the value typed as `text`, as the form describes it, in the
     /// config file: commented out when it's set back to its default. The running launcher reads
     /// it on its next reload.
     pub fn set(&self, table: &[String], key: &str, text: &str) -> Result<(), String> {
-        let field = self
+        let setting = self
             .sections
             .iter()
             .filter(|section| section.table == table)
-            .flat_map(|section| &section.fields)
-            .find(|field| field.setting.key == key)
+            .flat_map(|section| &section.settings)
+            .find(|setting| setting.key == key)
             .ok_or_else(|| format!("no setting `{key}` in [{}]", table.join(".")))?;
-        let value = field.setting.parse(text)?;
+        let value = setting.parse(text)?;
         let table: Vec<&str> = table.iter().map(String::as_str).collect();
-        launcher_config::set(
-            &table,
-            key,
-            &value,
-            &field.setting.default(),
-            &self.declared,
-        )
+        launcher_config::set(&table, key, &value, &setting.default(), &self.declared)
     }
 }
 
@@ -230,20 +168,29 @@ impl SettingsForm {
 mod tests {
     use super::*;
 
+    fn form(text: &str) -> SettingsForm {
+        SettingsForm {
+            sections: settings_sections(),
+            written: Written::parse(text.into()),
+            problem: None,
+            declared: BTreeMap::new(),
+        }
+    }
+
     #[test]
     fn the_form_shows_what_the_file_gives_or_the_default() {
-        let written = launcher_config::Written::parse(
+        let form = form(
             "hotkey = \"cmd+space\"\n[plugins.kagi]\nenabled = false\npause_ms = 50\n\
-             [window]\nenabled = false\n"
-                .into(),
+             [window]\nenabled = false\n",
         );
-        let form = SettingsForm::with_values(settings_sections(), &written, None, BTreeMap::new());
         let value = |table: &[&str], key: &str| {
             form.sections
                 .iter()
                 .find(|section| section.table == table)
-                .and_then(|section| section.fields.iter().find(|field| field.setting.key == key))
-                .map(|field| field.value.clone())
+                .and_then(|section| {
+                    let setting = section.settings.iter().find(|setting| setting.key == key)?;
+                    Some(form.value(&section.table, setting))
+                })
         };
         assert_eq!(
             value(&[], "hotkey"),
@@ -270,12 +217,7 @@ mod tests {
 
     #[test]
     fn a_setting_the_form_doesnt_have_or_cant_take_is_refused_before_writing() {
-        let form = SettingsForm::with_values(
-            settings_sections(),
-            &launcher_config::Written::parse(String::new()),
-            None,
-            BTreeMap::new(),
-        );
+        let form = form("");
         assert_eq!(
             form.set(&["plugins".into(), "kagi".into()], "pause_ms", "1"),
             Err("`pause_ms` is 1: use 100 to 5000".into())

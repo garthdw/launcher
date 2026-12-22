@@ -65,17 +65,8 @@ impl Context {
         let settings = declared
             .iter()
             .map(|setting| {
-                let value = set
-                    .get(&setting.key)
-                    .and_then(|value| setting.check(value.clone()).ok())
-                    .unwrap_or_else(|| setting.default());
-                let value = match value {
-                    SettingValue::Bool(value) => Value::from(value),
-                    SettingValue::String(value) => Value::from(value),
-                    SettingValue::Integer(value) => Value::from(value),
-                    SettingValue::List(values) => Value::from(values),
-                };
-                (setting.key.clone(), value)
+                let value = setting.value_or_default(set.get(&setting.key).cloned());
+                (setting.key.clone(), json_value(value))
             })
             .collect();
         Self {
@@ -83,6 +74,16 @@ impl Context {
             settings,
             data_directory,
         }
+    }
+}
+
+/// As a plugin's requests and the config file's schema write it.
+pub fn json_value(value: SettingValue) -> Value {
+    match value {
+        SettingValue::Bool(value) => value.into(),
+        SettingValue::String(value) => value.into(),
+        SettingValue::Integer(value) => value.into(),
+        SettingValue::List(values) => values.into(),
     }
 }
 
@@ -662,13 +663,7 @@ mod tests {
     #[test]
     fn a_request_carries_every_declared_setting_at_its_value_or_default()
     -> Result<(), Box<dyn std::error::Error>> {
-        let setting = |key: &str, kind| Setting {
-            key: key.into(),
-            title: key.into(),
-            description: String::new(),
-            kind,
-            former: launcher_core::Former::default(),
-        };
+        let setting = |key: &str, kind| Setting::new(key, key, "", kind);
         let declared = [
             setting(
                 "org",

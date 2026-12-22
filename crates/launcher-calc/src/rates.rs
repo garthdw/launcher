@@ -9,7 +9,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::{self, TimeZone};
-use launcher_core::{log, written_within};
+use launcher_core::{log, write_whole, written_within};
 
 use crate::units::{CURRENCIES, Rates, currency_index};
 
@@ -26,7 +26,7 @@ pub(crate) fn current(directory: &Path) -> Option<(Rates, Date)> {
         Some((rates, true)) => Some(rates),
         stale => match fetch() {
             Ok((xml, rates)) => {
-                if let Err(error) = store(&path, &xml) {
+                if let Err(error) = write_whole(&path, &xml) {
                     log!("could not cache exchange rates: {error}");
                 }
                 Some(rates)
@@ -64,17 +64,6 @@ fn fetch() -> Result<(String, (Rates, Date)), Box<dyn Error>> {
         .text()?;
     let rates = parse(&xml).ok_or_else(|| format!("no rates in the response from {ECB_URL}"))?;
     Ok((xml, rates))
-}
-
-/// Caches `xml` at `path`. Renamed into place, so a write cut short never leaves a cache that
-/// looks fresh.
-fn store(path: &Path, xml: &str) -> std::io::Result<()> {
-    if let Some(directory) = path.parent() {
-        fs::create_dir_all(directory)?;
-    }
-    let partial = path.with_extension("partial");
-    fs::write(&partial, xml)?;
-    fs::rename(&partial, path)
 }
 
 /// When the ECB fixed the rates of `date`: at 14:10 in Frankfurt, whose clocks change for summer.
