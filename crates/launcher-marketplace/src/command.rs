@@ -11,7 +11,7 @@ use std::slice;
 
 use launcher_ext::process::{has_all_requires, resolve_login_path};
 
-use crate::{Download, Entry, Installed, Marketplace, WARNING, tree};
+use crate::{Download, Entry, Index, Installed, Marketplace, Pin, WARNING, tree};
 
 /// The `plugin` commands, each with what it does, for a shell's help.
 pub const COMMANDS: [(&str, &str); 8] = [
@@ -27,7 +27,7 @@ pub const COMMANDS: [(&str, &str); 8] = [
     ("plugin list", "list the plugins in plugins.lock"),
     (
         "plugin outdated",
-        "list the plugins the registry has another version of",
+        "list the plugins to update, and those revoked",
     ),
     (
         "plugin sync",
@@ -85,7 +85,7 @@ pub fn run_command(arguments: &[String]) -> Option<i32> {
 }
 
 fn search(text: &str) -> Result<(), String> {
-    for entry in Marketplace::open()?.index()? {
+    for entry in Marketplace::open()?.index()?.plugins {
         if entry.matches(text) {
             println!("{}\t{}", entry.pin.name, entry.description);
         }
@@ -97,6 +97,7 @@ fn install(name: &str, yes: bool) -> Result<(), String> {
     let marketplace = Marketplace::open()?;
     let entry = marketplace
         .index()?
+        .plugins
         .into_iter()
         .find(|entry| entry.pin.name == name)
         .ok_or_else(|| format!("the registry has no plugin `{name}`"))?;
@@ -197,7 +198,7 @@ fn list() -> Result<(), String> {
             Installed::Managed(hash) if hash == pin.sha256 => "installed",
             Installed::Managed(_) => "differs from plugins.lock",
             Installed::Missing => "missing",
-            Installed::Edited => "edited",
+            Installed::Edited(_) => "edited",
             Installed::Local => "replaced by your own",
         };
         println!("{}\t{state}", pin.name);
@@ -206,17 +207,10 @@ fn list() -> Result<(), String> {
 }
 
 fn outdated() -> Result<(), String> {
-    let marketplace = Marketplace::open()?;
-    let locked = marketplace.locked()?;
-    if locked.is_empty() {
-        return Ok(());
-    }
-    for entry in marketplace.index()? {
-        if locked
-            .iter()
-            .any(|pin| pin.name == entry.pin.name && pin.sha256 != entry.pin.sha256)
-        {
-            println!("{}", entry.pin.name);
+    for update in Marketplace::open()?.check_updates()? {
+        match update.revoked {
+            Some(reason) => println!("{}\trevoked: {reason}", update.name),
+            None => println!("{}", update.name),
         }
     }
     Ok(())
@@ -224,16 +218,23 @@ fn outdated() -> Result<(), String> {
 
 fn sync() -> Result<(), String> {
     let marketplace = Marketplace::open()?;
-    let mut problems = Vec::new();
+    let mut missing = Vec::new();
     for pin in marketplace.locked()? {
-        if marketplace.installed(&pin.name)? == Installed::Managed(pin.sha256.clone()) {
-            continue;
+        if marketplace.installed(&pin.name)? != Installed::Managed(pin.sha256.clone()) {
+            missing.push(pin);
         }
-        let installed = marketplace.download(&pin).and_then(|download| {
-            marketplace.install(&download)?;
-            Ok(changes(&download))
-        });
-        match installed {
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    // The lockfile is enough to install from, so a registry that's away doesn't stop it.
+    let index = marketplace
+        .index()
+        .inspect_err(|problem| eprintln!("can't tell whether a version was revoked: {problem}"))
+        .ok();
+    let mut problems = Vec::new();
+    for pin in missing {
+        match sync_pin(&marketplace, &pin, index.as_ref()) {
             Ok(changes) => print!("installed {}\n{changes}", pin.name),
             Err(problem) => problems.push(problem),
         }
@@ -243,6 +244,20 @@ fn sync() -> Result<(), String> {
     } else {
         Err(problems.join("\n"))
     }
+}
+
+/// Installs the version `pin` names, unless `index` revokes it; returns what that changed.
+fn sync_pin(marketplace: &Marketplace, pin: &Pin, index: Option<&Index>) -> Result<String, String> {
+    if let Some(reason) = index.and_then(|index| index.revoked(&pin.name, &pin.sha256)) {
+        return Err(format!(
+            "`{}` was revoked: {reason}. `plugin install {0}` gets another version, if there is \
+             one, and `plugin remove {0}` forgets it",
+            pin.name
+        ));
+    }
+    let download = marketplace.download(pin)?;
+    marketplace.install(&download)?;
+    Ok(changes(&download))
 }
 
 #[cfg(test)]

@@ -32,6 +32,8 @@ pub struct Config {
     /// Shows an item in the menu bar to open the launcher or the config file, reload settings,
     /// launch at login and quit. Off by default, since showing it takes about 2 MB.
     pub menu_bar: bool,
+    /// Whether to look for updates to the marketplace's plugins once a day.
+    pub check_plugin_updates: bool,
     /// How much room each of the panel's rows takes.
     pub density: Density,
     /// Rows offered when no plugin answers a query, in this order: an external plugin's
@@ -53,6 +55,7 @@ impl Default for Config {
                 shift: false,
             },
             menu_bar: false,
+            check_plugin_updates: true,
             density: Density::Comfortable,
             fallbacks: Vec::new(),
             plugins: PluginTables::default(),
@@ -83,6 +86,7 @@ struct File {
     #[serde(deserialize_with = "hotkey")]
     hotkey: Hotkey,
     menu_bar: bool,
+    check_plugin_updates: bool,
     density: Density,
     fallbacks: Vec<String>,
     #[serde(deserialize_with = "plugin_tables")]
@@ -102,6 +106,7 @@ impl Default for File {
         Self {
             hotkey: config.hotkey,
             menu_bar: config.menu_bar,
+            check_plugin_updates: config.check_plugin_updates,
             density: config.density,
             fallbacks: config.fallbacks,
             plugins: (config.plugins, BTreeMap::new()),
@@ -516,6 +521,7 @@ pub fn parse(text: &str, declared: &BTreeMap<String, Vec<Setting>>) -> Result<Co
     let config = Config {
         hotkey: file.hotkey,
         menu_bar: file.menu_bar,
+        check_plugin_updates: file.check_plugin_updates,
         density: file.density,
         fallbacks: file.fallbacks,
         plugins,
@@ -690,6 +696,18 @@ pub fn top_level_settings() -> Vec<Setting> {
                 .into(),
             kind: SettingKind::Bool {
                 default: defaults.menu_bar,
+            },
+            former: Former::default(),
+        },
+        Setting {
+            key: "check_plugin_updates".into(),
+            title: "Check for plugin updates".into(),
+            description: "Whether to look once a day for updates to the plugins installed from the \
+                marketplace, and for any it revoked. The empty panel says when there are some; \
+                nothing is installed until you say so."
+                .into(),
+            kind: SettingKind::Bool {
+                default: defaults.check_plugin_updates,
             },
             former: Former::default(),
         },
@@ -952,6 +970,7 @@ mod tests {
             r#"
             hotkey = "cmd+space"
             menu_bar = true
+            check_plugin_updates = false
             density = "compact"
             fallbacks = ["gh.search", "web-search.duckduckgo"]
             [plugins.jwt]
@@ -973,6 +992,7 @@ mod tests {
         };
         assert_eq!(config.hotkey, parsed("cmd+space"));
         assert!(config.menu_bar);
+        assert!(!config.check_plugin_updates);
         assert_eq!(config.density, Density::Compact);
         assert_eq!(config.fallbacks, ["gh.search", "web-search.duckduckgo"]);
         assert_eq!(
@@ -1301,6 +1321,7 @@ mod tests {
         let expected = serde_json::json!({
             "hotkey": config.hotkey.to_string(),
             "menu_bar": config.menu_bar,
+            "check_plugin_updates": config.check_plugin_updates,
             "density": "comfortable",
             "fallbacks": config.fallbacks,
             "plugins": serde_json::to_value(config.plugins)?,

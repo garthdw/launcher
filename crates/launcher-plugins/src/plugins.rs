@@ -19,15 +19,18 @@ use launcher_ext::{Discovered, ExternalPlugin, SharedEnv, declared};
 mod commands;
 mod help;
 mod settings;
+mod updates;
 
 use commands::Commands;
 pub use help::{Shell, help};
 use launcher_jwt::Jwt;
 use launcher_kagi::Kagi;
+use launcher_marketplace::Notice;
 use launcher_system_settings::SystemSettings;
 pub use settings::{
     FormField, FormSection, SettingsForm, SettingsGroup, SettingsSection, settings_sections,
 };
+use updates::UpdateCheck;
 
 /// The least time between the shell's redraws for plugins' background work, so streamed answers
 /// show smoothly without costing a frame each.
@@ -270,6 +273,7 @@ pub struct Launcher {
     external_started: ExternalStart,
     /// Handed to plugins restarted when the settings change.
     results_changed: ResultsChanged,
+    update_check: UpdateCheck,
 }
 
 impl Launcher {
@@ -306,6 +310,7 @@ impl Launcher {
             fallbacks,
             external_started,
             results_changed,
+            update_check: UpdateCheck::default(),
         }
     }
 
@@ -325,6 +330,7 @@ impl Launcher {
             external_started: ExternalStart::default(),
             problem,
             results_changed,
+            update_check: UpdateCheck::default(),
         }
     }
 
@@ -392,6 +398,15 @@ impl Launcher {
         self.selection.hidden();
         self.plugins.hidden();
         (self.results_changed)();
+    }
+
+    /// What the empty panel says about the plugins installed: that some have updates or were
+    /// revoked. Asking also looks for updates, at most once a day.
+    pub fn plugin_notice(&mut self) -> Option<Notice> {
+        if !self.config.check_plugin_updates {
+            return None;
+        }
+        self.update_check.notice(&self.results_changed)
     }
 
     pub fn config(&self) -> &Config {

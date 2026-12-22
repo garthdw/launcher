@@ -217,6 +217,14 @@ impl Block {
     }
 }
 
+/// Where `Action::OpenSettings` leads.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SettingsPage {
+    General,
+    /// Where plugins are installed and updated.
+    Plugins,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Copy(String),
@@ -228,7 +236,7 @@ pub enum Action {
     /// Opened in the browser, or in the app the address's scheme belongs to.
     OpenUrl(String),
     /// Opens the launcher's settings, however the shell shows them.
-    OpenSettings,
+    OpenSettings(SettingsPage),
     /// Puts text in the query field and keeps the panel open.
     Fill(String),
     /// Runs the producing plugin asynchronously on Enter; the panel stays open until it finishes.
@@ -438,6 +446,13 @@ pub fn cache_directory() -> Option<PathBuf> {
     } else {
         home.join(".cache/launcher")
     })
+}
+
+/// Whether the file at `path` was written less than `age` ago.
+pub fn written_within(path: &Path, age: Duration) -> bool {
+    fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .is_ok_and(|modified| modified.elapsed().is_ok_and(|elapsed| elapsed < age))
 }
 
 /// Writes `text` to `path` through a file beside it, so a process reading it meanwhile sees the
@@ -837,7 +852,7 @@ impl Plugins {
                 Action::Copy(path.to_string_lossy().into_owned()),
             ],
             Action::OpenUrl(url) => vec![Action::Copy(url.clone())],
-            Action::OpenSettings => Vec::new(),
+            Action::OpenSettings(_) => Vec::new(),
         };
         let own = self
             .ask(plugin.0, |found| found.actions(query.trim(), item))

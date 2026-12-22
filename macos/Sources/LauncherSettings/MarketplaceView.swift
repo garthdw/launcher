@@ -3,10 +3,13 @@ import SwiftUI
 
 /// The plugins the marketplace lists, to install, update and remove.
 struct MarketplaceView: View {
+    /// Loads the plugins again when it changes.
+    let visits: Int
     /// Called once a plugin was installed or removed.
     let changed: () -> Void
     @State private var listing: MarketplaceListing?
     @State private var problem: String?
+    @State private var loading = false
     @State private var search = ""
     @State private var order = MarketplaceOrder.downloads
     /// The plugin being downloaded, installed or removed.
@@ -52,6 +55,12 @@ struct MarketplaceView: View {
                     // With its label, a grouped form stretches it over the search field.
                     .labelsHidden()
                     .fixedSize()
+                    Button("Check for Updates", systemImage: "arrow.clockwise") { Task { await load() } }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .keyboardShortcut("r")
+                        .help("Check for updates (⌘R)")
+                        .disabled(loading || busy != nil)
                 }
                 ForEach(plugins, id: \.name, content: row)
                 if plugins.isEmpty {
@@ -65,7 +74,7 @@ struct MarketplaceView: View {
         } footer: {
             Text("Every version is reviewed before it's listed, but a review can miss things.").foregroundStyle(.secondary)
         }
-        .task { await load() }
+        .task(id: visits) { await load() }
         .confirmationDialog(
             question.map { "\($0.action.rawValue) \($0.plugin.title)?" } ?? "",
             isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }),
@@ -81,12 +90,26 @@ struct MarketplaceView: View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(plugin.title)
-                Description(text: plugin.description).font(.caption).foregroundStyle(.secondary)
+                if !plugin.description.isEmpty {
+                    Description(text: plugin.description).font(.caption).foregroundStyle(.secondary)
+                }
+                if let revoked = plugin.revoked {
+                    Label("The version you have was revoked: \(revoked)", systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
                 HStack(spacing: 8) {
                     if let source = URL(string: plugin.source) {
                         Link("Source", destination: source).accessibilityLabel("Source of \(plugin.title)")
                     }
-                    Text(plugin.downloads == 1 ? "1 download" : "\(plugin.downloads) downloads").foregroundStyle(.secondary)
+                    Group {
+                        if plugin.available {
+                            Text(plugin.downloads == 1 ? "1 download" : "\(plugin.downloads) downloads")
+                        } else {
+                            Text("No longer listed")
+                        }
+                    }
+                    .foregroundStyle(.secondary)
                     if let launcher = plugin.laterLauncher {
                         Text(plugin.state == .updateAvailable ? "Update needs Launcher \(launcher)" : "Needs Launcher \(launcher)")
                             .foregroundStyle(.orange)
@@ -166,6 +189,8 @@ struct MarketplaceView: View {
     }
 
     private func load() async {
+        loading = true
+        defer { loading = false }
         switch await offMain({ try MarketplaceListing.fetch() }) {
         case let .success(fetched):
             listing = fetched
