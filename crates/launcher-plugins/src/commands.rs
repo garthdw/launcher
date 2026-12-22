@@ -1,7 +1,7 @@
 //! The launcher's own commands, such as opening its settings window, which are always on.
 
 use launcher_core::fuzzy::Matcher;
-use launcher_core::{Action, Icon, Item, Plugin};
+use launcher_core::{Action, Icon, Item, Plugin, SettingsPage};
 
 pub const NAME: &str = "Launcher";
 
@@ -18,13 +18,13 @@ const COMMANDS: [Command; 2] = [
         title: "Settings",
         subtitle: "Opens the launcher's settings window",
         alias: "Launcher Settings",
-        action: Action::OpenSettings,
+        action: Action::OpenSettings(SettingsPage::General),
     },
     Command {
         title: "Update Plugins",
         subtitle: "Opens the marketplace in the settings window",
         alias: "Browse Plugins",
-        action: Action::BrowsePlugins,
+        action: Action::OpenSettings(SettingsPage::Plugins),
     },
 ];
 
@@ -68,7 +68,7 @@ mod tests {
                 panic!("{query}: expected one row, got {}", items.len());
             };
             assert_eq!(item.title, "Settings");
-            assert_eq!(item.action, Action::OpenSettings);
+            assert_eq!(item.action, Action::OpenSettings(SettingsPage::General));
         }
         let mut matcher = Matcher::new("settings");
         let system_settings = matcher
@@ -90,7 +90,11 @@ mod tests {
         for query in ["update plugins", "browse plug"] {
             let items = Commands.query(query);
             let actions: Vec<_> = items.iter().map(|item| &item.action).collect();
-            assert_eq!(actions, [&Action::BrowsePlugins], "{query}");
+            assert_eq!(
+                actions,
+                [&Action::OpenSettings(SettingsPage::Plugins)],
+                "{query}"
+            );
         }
     }
 }

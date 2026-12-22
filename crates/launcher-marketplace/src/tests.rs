@@ -30,6 +30,14 @@ struct Registry {
 }
 
 impl Marketplace {
+    fn is_check_due(&self) -> bool {
+        self.check_due(self.last_check().as_ref())
+    }
+
+    fn last_notice(&self) -> Option<Notice> {
+        self.notice(self.last_check()?)
+    }
+
     fn install_pin(&self, pin: &Pin) -> Result<Manifest, String> {
         self.install(&self.download(pin)?)
     }
@@ -565,17 +573,12 @@ fn removing_with_fallbacks_leaves_a_config_file_that_loads() -> Tested {
     Ok(())
 }
 
-/// `index_of` with `pins` revoked.
-fn index_revoking(
-    pin: &Pin,
-    plugins: &[serde_json::Value],
-    pins: &[&Pin],
-) -> Result<Vec<u8>, serde_json::Error> {
+/// `index_of` with `pin` revoked.
+fn index_revoking(pin: &Pin, plugins: &[serde_json::Value]) -> Result<Vec<u8>, serde_json::Error> {
     let mut index: serde_json::Value = serde_json::from_slice(&index_of(pin, plugins))?;
-    index["revoked"] = pins
-        .iter()
-        .map(|pin| serde_json::json!({"name": pin.name, "sha256": pin.sha256, "reason": "it sent your files away"}))
-        .collect();
+    index["revoked"] = serde_json::json!([
+        {"name": pin.name, "sha256": pin.sha256, "reason": "it sent your files away"},
+    ]);
     serde_json::to_vec(&index)
 }
 
@@ -583,17 +586,17 @@ fn index_revoking(
 fn updates_are_noticed_until_installed() -> Tested {
     let registry = Registry::start()?;
     let marketplace = &registry.marketplace;
-    assert!(!marketplace.check_due(), "nothing is installed");
+    assert!(!marketplace.is_check_due(), "nothing is installed");
     let first = registry.publish(MANIFEST, "one")?;
     marketplace.install_pin(&first)?;
-    assert!(marketplace.check_due());
-    assert_eq!(marketplace.notice(), None);
+    assert!(marketplace.is_check_due());
+    assert_eq!(marketplace.last_notice(), None);
 
     let second = registry.publish(MANIFEST, "two")?;
     let serve = |change| registry.serve("/index.json", Answer::Body(index_of(&second, &[change])));
     serve(serde_json::json!({"launcher": "1000.0.0"}));
     assert_eq!(marketplace.check_updates()?, []);
-    assert!(!marketplace.check_due(), "it was just checked");
+    assert!(!marketplace.is_check_due(), "it was just checked");
     serve(serde_json::json!({}));
     marketplace.check_updates()?;
     let notice = |text: &str, warns| {
@@ -602,15 +605,15 @@ fn updates_are_noticed_until_installed() -> Tested {
             warns,
         })
     };
-    assert_eq!(marketplace.notice(), notice("1 update", false));
+    assert_eq!(marketplace.last_notice(), notice("1 update", false));
 
     marketplace.install_pin(&second)?;
-    assert_eq!(marketplace.notice(), None, "without another check");
+    assert_eq!(marketplace.last_notice(), None, "without another check");
 
-    let index = index_revoking(&second, &[], &[&second])?;
+    let index = index_revoking(&second, &[])?;
     registry.serve("/index.json", Answer::Body(index));
     marketplace.check_updates()?;
-    assert_eq!(marketplace.notice(), notice("1 plugin revoked", true));
+    assert_eq!(marketplace.last_notice(), notice("1 plugin revoked", true));
     Ok(())
 }
 
@@ -623,12 +626,12 @@ fn a_check_is_due_after_a_day_or_for_another_config_folder() -> Tested {
     let index = index_of(&pin, &[serde_json::json!({})]);
     registry.serve("/index.json", Answer::Body(index));
     marketplace.check_updates()?;
-    assert!(!marketplace.check_due());
+    assert!(!marketplace.is_check_due());
     let kept = fs::File::options()
         .write(true)
         .open(&marketplace.updates_path)?;
     kept.set_modified(std::time::SystemTime::now() - Duration::from_secs(25 * 60 * 60))?;
-    assert!(marketplace.check_due());
+    assert!(marketplace.is_check_due());
 
     marketplace.check_updates()?;
     let elsewhere = tempfile::tempdir()?;
@@ -641,7 +644,7 @@ fn a_check_is_due_after_a_day_or_for_another_config_folder() -> Tested {
         directory: elsewhere.path().to_owned(),
         updates_path: marketplace.updates_path.clone(),
     };
-    assert!(other.check_due());
+    assert!(other.is_check_due());
     Ok(())
 }
 
@@ -652,7 +655,7 @@ fn a_revoked_plugin_is_listed_first_and_never_offered() -> Tested {
     let pin = registry.publish(MANIFEST, "one")?;
     marketplace.install_pin(&pin)?;
     let others = [serde_json::json!({"name": "clip", "title": "Clipboard", "downloads": 9})];
-    let index = index_revoking(&pin, &others, &[&pin])?;
+    let index = index_revoking(&pin, &others)?;
     registry.serve("/index.json", Answer::Body(index));
     let listing = marketplace.listing()?;
     let plugins = listing.plugins("", Order::Downloads);
@@ -665,7 +668,7 @@ fn a_revoked_plugin_is_listed_first_and_never_offered() -> Tested {
     assert_eq!(clip.revoked, None);
 
     // Even an index that still lists it doesn't offer it.
-    let index = index_revoking(&pin, &[serde_json::json!({})], &[&pin])?;
+    let index = index_revoking(&pin, &[serde_json::json!({})])?;
     registry.serve("/index.json", Answer::Body(index));
     assert!(marketplace.download_shown("ping", &pin.sha256).is_err());
     Ok(())

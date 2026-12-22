@@ -214,8 +214,9 @@ pub enum Action {
     OpenUrl {
         url: String,
     },
-    OpenSettings,
-    BrowsePlugins,
+    OpenSettings {
+        page: SettingsPage,
+    },
     Fill {
         text: String,
     },
@@ -224,6 +225,14 @@ pub enum Action {
         title: String,
     },
     Nothing,
+}
+
+/// Where `Action::OpenSettings` leads.
+#[derive(uniffi::Enum)]
+pub enum SettingsPage {
+    General,
+    /// Where plugins are installed and updated.
+    Plugins,
 }
 
 impl From<&launcher_core::Action> for Action {
@@ -238,8 +247,12 @@ impl From<&launcher_core::Action> for Action {
                 path: path.to_string_lossy().into_owned(),
             },
             launcher_core::Action::OpenUrl(url) => Self::OpenUrl { url: url.clone() },
-            launcher_core::Action::OpenSettings => Self::OpenSettings,
-            launcher_core::Action::BrowsePlugins => Self::BrowsePlugins,
+            launcher_core::Action::OpenSettings(page) => Self::OpenSettings {
+                page: match page {
+                    launcher_core::SettingsPage::General => SettingsPage::General,
+                    launcher_core::SettingsPage::Plugins => SettingsPage::Plugins,
+                },
+            },
             launcher_core::Action::Fill(text) => Self::Fill { text: text.clone() },
             launcher_core::Action::Invoke { title, .. } => Self::Invoke {
                 title: title.to_string(),
@@ -767,11 +780,11 @@ impl From<&Listed> for MarketplacePlugin {
         Self {
             state: match &listed.installed {
                 Installed::Missing => MarketplaceState::Available,
-                Installed::Managed(hash) if *hash == entry.pin.sha256 || !listed.available => {
+                Installed::Managed(hash) if *hash == entry.pin.sha256 => {
                     MarketplaceState::Installed
                 }
                 Installed::Managed(_) => MarketplaceState::UpdateAvailable,
-                Installed::Edited => MarketplaceState::Edited,
+                Installed::Edited(_) => MarketplaceState::Edited,
                 Installed::Local => MarketplaceState::Local,
             },
             later_launcher: entry.later_launcher().map(str::to_owned),

@@ -977,7 +977,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             case .nothing:
                 clearAndHide()
                 return
-            case .copy, .paste, .open, .reveal, .openUrl, .openSettings, .browsePlugins:
+            case .copy, .paste, .open, .reveal, .openUrl, .openSettings:
                 clearAndHide()
                 run(action, choice: nil)
                 return
@@ -1014,8 +1014,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         }
         let notice = field.stringValue.isEmpty ? launcher.pluginNotice() : nil
         badge.title = notice.map { "\($0.text) · ⌘U" } ?? ""
-        badge.contentTintColor = notice?.warns == true ? .systemRed : .secondaryLabelColor
-        badge.sizeToFit()
+        if let notice {
+            badge.contentTintColor = notice.warns ? .systemRed : .secondaryLabelColor
+            badge.sizeToFit()
+        }
         rows = []
         list.subviews.forEach { $0.removeFromSuperview() }
         // Eight rows under their header, and room for the next group's header to show there's more.
@@ -1076,7 +1078,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         switch item.action {
         case .copy: keys = "↵ copies"
         case .paste: keys = "↵ pastes"
-        case .open, .openUrl, .openSettings, .browsePlugins: keys = "↵ opens"
+        case .open, .openUrl, .openSettings: keys = "↵ opens"
         case .reveal: keys = "↵ shows in Finder"
         case .fill: keys = "↵ fills"
         case .invoke: keys = "↵ runs"
@@ -1229,7 +1231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             closeDetail()
             launcher.invoke(choice: choice)
             refresh()
-        case .copy, .paste, .open, .reveal, .openUrl, .openSettings, .browsePlugins:
+        case .copy, .paste, .open, .reveal, .openUrl, .openSettings:
             clearAndHide()
             run(action, choice: choice)
         }
@@ -1309,11 +1311,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
                 return
             }
             open(url) { if let choice { self.launcher.ran(choice: choice) } }
-        case .openSettings:
-            showSettingsWindow()
-            if let choice { launcher.ran(choice: choice) }
-        case .browsePlugins:
-            openPluginsPage()
+        case let .openSettings(page):
+            switch page {
+            case .general: showSettingsWindow()
+            case .plugins: openPluginsPage()
+            }
             if let choice { launcher.ran(choice: choice) }
         case .fill, .invoke, .nothing:
             break
@@ -1430,7 +1432,7 @@ extension Action {
         switch self {
         case let .copy(text): "Copy “\(menuPreview(text))”"
         case let .paste(text): "Paste “\(menuPreview(text))”"
-        case .open, .openUrl, .openSettings, .browsePlugins: "Open"
+        case .open, .openUrl, .openSettings: "Open"
         case .reveal: "Show in Finder"
         case .fill: "Fill"
         case let .invoke(title): title
@@ -1512,9 +1514,7 @@ do {
     if let status = helpCommand(arguments) ?? loginCommand(arguments) ?? settingsCommand(arguments) ?? runCommand(arguments: arguments) {
         if arguments.first == "plugin", ["install", "remove", "sync"].contains(arguments.dropFirst().first) {
             // A launcher already running loads the plugins as they are now.
-            DistributedNotificationCenter.default().postNotificationName(
-                reloadSettingsNotification, object: nil, userInfo: nil, deliverImmediately: true
-            )
+            post(reloadSettingsNotification)
         }
         exit(status)
     }

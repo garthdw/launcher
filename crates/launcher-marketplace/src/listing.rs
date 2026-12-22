@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 
 use launcher_ext::Discovered;
 
-use crate::{Download, Entry, Index, Installed, Marketplace, Pin};
+use crate::{Download, Entry, Installed, Marketplace, Pin, is_fallback_of};
 
 /// What to know before installing any plugin.
 pub const WARNING: &str = "It runs without a sandbox, with your permissions and those you gave \
@@ -31,9 +31,7 @@ pub struct Listed {
 impl Listed {
     /// Whether it's one of those the panel's notice counts.
     fn needs_attention(&self) -> bool {
-        let outdated = matches!(&self.installed, Installed::Managed(hash)
-            if *hash != self.entry.pin.sha256 && self.entry.later_launcher().is_none());
-        self.revoked.is_some() || self.available && outdated
+        self.revoked.is_some() || self.entry.updates(&self.installed)
     }
 }
 
@@ -66,43 +64,41 @@ impl Listing {
 impl Marketplace {
     pub fn listing(&self) -> Result<Listing, String> {
         let index = self.index()?;
-        let mut listed = Vec::new();
-        for entry in &index.plugins {
-            listed.push(self.listed(entry.clone(), true, &index)?);
-        }
         let (discovered, _) = launcher_ext::discover(&self.plugins());
-        for pin in self.locked()? {
+        let fallbacks = self.all_fallbacks(&discovered);
+        let unlisted = self.locked()?.into_iter().filter_map(|pin| {
             let folder = self.plugins().join(&pin.name);
-            if index.plugins.iter().all(|entry| entry.pin.name != pin.name)
-                && let Some(plugin) = discovered.iter().find(|plugin| plugin.directory == folder)
-            {
-                listed.push(self.listed(unlisted(pin, plugin), false, &index)?);
-            }
-        }
-        Ok(Listing(listed))
-    }
-
-    fn listed(&self, entry: Entry, available: bool, index: &Index) -> Result<Listed, String> {
-        let name = &entry.pin.name;
-        let installed = self.installed(name)?;
-        let version = match &installed {
-            Installed::Managed(hash) => Some(hash.clone()),
-            Installed::Edited => self
-                .locked()?
-                .into_iter()
-                .find(|pin| pin.name == *name)
-                .map(|pin| pin.sha256),
-            Installed::Missing | Installed::Local => None,
-        };
-        Ok(Listed {
-            fallbacks: self.fallbacks(name),
-            revoked: version
-                .and_then(|version| index.revoked(name, &version))
-                .map(str::to_owned),
-            installed,
-            available,
-            entry,
-        })
+            let plugin = discovered
+                .iter()
+                .find(|plugin| plugin.directory == folder)?;
+            let listed = index.plugins.iter().any(|entry| entry.pin.name == pin.name);
+            (!listed).then(|| (unlisted(pin, plugin), false))
+        });
+        index
+            .plugins
+            .iter()
+            .map(|entry| (entry.clone(), true))
+            .chain(unlisted)
+            .map(|(entry, available)| {
+                let name = &entry.pin.name;
+                let installed = self.installed(name)?;
+                Ok(Listed {
+                    fallbacks: fallbacks
+                        .iter()
+                        .filter(|fallback| is_fallback_of(fallback, name))
+                        .cloned()
+                        .collect(),
+                    revoked: installed
+                        .version()
+                        .and_then(|version| index.revoked(name, version))
+                        .map(str::to_owned),
+                    installed,
+                    available,
+                    entry,
+                })
+            })
+            .collect::<Result<_, _>>()
+            .map(Listing)
     }
 
     /// Downloads the version of `name` whose files hash to `sha256`, which the user was shown, or
@@ -129,7 +125,11 @@ impl Marketplace {
 }
 
 /// An installed plugin the registry dropped, as its own files describe it.
-fn unlisted(pin: Pin, plugin: &Discovered) -> Entry {
+fn unlisted(mut pin: Pin, plugin: &Discovered) -> Entry {
+    // The version installed, even where the lockfile was changed since, so it's no update to itself.
+    if let Some(receipt) = &plugin.receipt {
+        pin.sha256.clone_from(receipt);
+    }
     let manifest = &plugin.manifest;
     Entry {
         title: manifest.title.clone().unwrap_or_else(|| pin.name.clone()),

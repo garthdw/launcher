@@ -21,7 +21,7 @@ use url::Url;
 
 pub use command::{COMMANDS, run_command};
 pub use listing::{Listed, Listing, Order, WARNING};
-pub use updates::{Notice, Update};
+pub use updates::{Checked, Notice};
 
 /// Where the registry's index will be published, by CI from its reviewed `main`.
 const INDEX_URL: &str =
@@ -87,6 +87,12 @@ impl Entry {
         })
     }
 
+    /// Whether it can replace what's `installed` with another version.
+    fn updates(&self, installed: &Installed) -> bool {
+        matches!(installed, Installed::Managed(hash) if *hash != self.pin.sha256)
+            && self.later_launcher().is_none()
+    }
+
     /// Whether its name, title or description contains `text`, in any case.
     pub fn matches(&self, text: &str) -> bool {
         format!("{} {} {}", self.pin.name, self.title, self.description)
@@ -104,9 +110,9 @@ pub struct Download {
 }
 
 #[derive(Deserialize)]
-pub struct Index {
+struct Index {
     version: u32,
-    pub plugins: Vec<Entry>,
+    plugins: Vec<Entry>,
     #[serde(default)]
     revoked: Vec<Revoked>,
 }
@@ -143,8 +149,18 @@ pub enum Installed {
     Local,
     /// From the marketplace, with the hash it was installed at.
     Managed(String),
-    /// From the marketplace, with files changed since.
-    Edited,
+    /// From the marketplace, with files changed since it was installed at this hash.
+    Edited(String),
+}
+
+impl Installed {
+    /// The hash the marketplace installed it at.
+    fn version(&self) -> Option<&str> {
+        match self {
+            Self::Managed(hash) | Self::Edited(hash) => Some(hash),
+            Self::Missing | Self::Local => None,
+        }
+    }
 }
 
 pub struct Marketplace {
@@ -167,7 +183,7 @@ impl Marketplace {
         })
     }
 
-    pub fn index(&self) -> Result<Index, String> {
+    fn index(&self) -> Result<Index, String> {
         let bytes = fetch(&self.index_url, INDEX_LIMIT)?;
         let mut index: Index = serde_json::from_slice(&bytes)
             .map_err(|error| format!("can't read the registry's index: {error}"))?;
@@ -177,12 +193,11 @@ impl Marketplace {
         for entry in &index.plugins {
             entry.pin.check()?;
         }
-        index.plugins.retain(|entry| {
-            index
-                .revoked
-                .iter()
-                .all(|revoked| revoked.name != entry.pin.name || revoked.sha256 != entry.pin.sha256)
-        });
+        let plugins = std::mem::take(&mut index.plugins);
+        index.plugins = plugins
+            .into_iter()
+            .filter(|entry| index.revoked(&entry.pin.name, &entry.pin.sha256).is_none())
+            .collect();
         Ok(index)
     }
 
@@ -219,7 +234,7 @@ impl Marketplace {
         Ok(if tree::hash(&folder).map_err(problem)? == receipt {
             Installed::Managed(receipt)
         } else {
-            Installed::Edited
+            Installed::Edited(receipt)
         })
     }
 
@@ -290,7 +305,7 @@ impl Marketplace {
                 "`{name}` is your own plugin: move {} away first",
                 self.plugins().join(name).display()
             )),
-            Installed::Edited => Err(self.edited(name)),
+            Installed::Edited(_) => Err(self.edited(name)),
             replaceable => Ok(replaceable),
         }
     }
@@ -322,7 +337,7 @@ impl Marketplace {
         let mut pins = self.locked()?;
         match self.installed(name)? {
             Installed::Local => return Err(format!("`{name}` is your own plugin")),
-            Installed::Edited => return Err(self.edited(name)),
+            Installed::Edited(_) => return Err(self.edited(name)),
             Installed::Missing if pins.iter().all(|pin| pin.name != name) => {
                 return Err(format!("`{name}` isn't installed"));
             }
@@ -337,13 +352,17 @@ impl Marketplace {
     /// The fallbacks in `config.toml` that name the plugin's, which are mistakes once it's gone.
     pub fn fallbacks(&self, name: &str) -> Vec<String> {
         let (plugins, _) = launcher_ext::discover(&self.plugins());
+        let mut fallbacks = self.all_fallbacks(&plugins);
+        fallbacks.retain(|fallback| is_fallback_of(fallback, name));
+        fallbacks
+    }
+
+    /// The fallbacks in `config.toml`, with `plugins` installed.
+    fn all_fallbacks(&self, plugins: &[Discovered]) -> Vec<String> {
         // A config file that can't be read says so in the launcher.
-        launcher_config::load_in(&self.directory, &launcher_ext::declared(&plugins))
+        launcher_config::load_in(&self.directory, &launcher_ext::declared(plugins))
             .map(|config| config.fallbacks)
             .unwrap_or_default()
-            .into_iter()
-            .filter(|fallback| is_fallback_of(fallback, name))
-            .collect()
     }
 
     /// Takes the plugin's fallbacks out of `config.toml`.

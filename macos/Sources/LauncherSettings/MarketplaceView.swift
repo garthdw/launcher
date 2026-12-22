@@ -91,8 +91,14 @@ struct MarketplaceView: View {
                     if let source = URL(string: plugin.source) {
                         Link("Source", destination: source).accessibilityLabel("Source of \(plugin.title)")
                     }
-                    Text(!plugin.available ? "No longer listed" : plugin.downloads == 1 ? "1 download" : "\(plugin.downloads) downloads")
-                        .foregroundStyle(.secondary)
+                    Group {
+                        if plugin.available {
+                            Text(plugin.downloads == 1 ? "1 download" : "\(plugin.downloads) downloads")
+                        } else {
+                            Text("No longer listed")
+                        }
+                    }
+                    .foregroundStyle(.secondary)
                     if let launcher = plugin.laterLauncher {
                         Text(plugin.state == .updateAvailable ? "Update needs Launcher \(launcher)" : "Needs Launcher \(launcher)")
                             .foregroundStyle(.orange)

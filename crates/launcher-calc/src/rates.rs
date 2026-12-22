@@ -9,7 +9,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::{self, TimeZone};
-use launcher_core::log;
+use launcher_core::{log, written_within};
 
 use crate::units::{CURRENCIES, Rates, currency_index};
 
@@ -53,12 +53,7 @@ fn read_cache(path: &Path) -> Option<((Rates, Date), bool)> {
         log!("no exchange rates in {}", path.display());
         return None;
     };
-    let fresh = fs::metadata(path)
-        .and_then(|metadata| metadata.modified())
-        .ok()
-        .and_then(|modified| modified.elapsed().ok())
-        .is_some_and(|age| age < RATES_LIFETIME);
-    Some((rates, fresh))
+    Some((rates, written_within(path, RATES_LIFETIME)))
 }
 
 fn fetch() -> Result<(String, (Rates, Date)), Box<dyn Error>> {

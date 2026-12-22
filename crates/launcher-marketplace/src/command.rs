@@ -198,7 +198,7 @@ fn list() -> Result<(), String> {
             Installed::Managed(hash) if hash == pin.sha256 => "installed",
             Installed::Managed(_) => "differs from plugins.lock",
             Installed::Missing => "missing",
-            Installed::Edited => "edited",
+            Installed::Edited(_) => "edited",
             Installed::Local => "replaced by your own",
         };
         println!("{}\t{state}", pin.name);

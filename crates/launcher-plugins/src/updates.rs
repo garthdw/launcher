@@ -23,10 +23,11 @@ impl UpdateCheck {
         let marketplace = Marketplace::open()
             .inspect_err(|problem| log!("can't check for plugin updates: {problem}"))
             .ok()?;
+        let last = marketplace.last_check();
         if self
             .started
             .is_none_or(|started| started.elapsed() >= RETRY)
-            && marketplace.check_due()
+            && marketplace.check_due(last.as_ref())
         {
             self.started = Some(Instant::now());
             let results_changed = results_changed.clone();
@@ -42,7 +43,7 @@ impl UpdateCheck {
                 log!("can't check for plugin updates: {error}");
             }
         }
-        marketplace.notice()
+        marketplace.notice(last?)
     }
 }
 
