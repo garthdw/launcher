@@ -25,7 +25,7 @@ use commands::Commands;
 pub use help::{Shell, help};
 use launcher_jwt::Jwt;
 use launcher_kagi::Kagi;
-use launcher_marketplace::Notice;
+use launcher_marketplace::{Marketplace, Notice};
 use launcher_system_settings::SystemSettings;
 pub use settings::{
     FormField, FormSection, SettingsForm, SettingsGroup, SettingsSection, settings_sections,
@@ -282,7 +282,7 @@ impl Launcher {
     pub fn start(results_changed: ResultsChanged) -> Self {
         log_panics_without_their_messages();
         let results_changed = throttle(results_changed, REDRAW_INTERVAL);
-        let (discovered, discovery_problems, loaded) = load();
+        let (found, loaded) = load(&BTreeMap::new());
         let (config, config_problem) = match loaded {
             Ok(config) => (config, None),
             Err(problem) => (Config::default(), Some(problem)),
@@ -291,14 +291,9 @@ impl Launcher {
         for (index, place) in PLACES.into_iter().enumerate() {
             place.start(&mut plugins, index, &config, &results_changed);
         }
-        let external_started = ExternalStart::new(&discovered, &discovery_problems, &config);
-        let (fallbacks, external_problems) = start_external_plugins(
-            &mut plugins,
-            discovered,
-            discovery_problems,
-            &config,
-            &results_changed,
-        );
+        let external_started = ExternalStart::new(&found, &config);
+        let (fallbacks, external_problems) =
+            start_external_plugins(&mut plugins, found, &config, &results_changed);
         let problem = combine_problems(config_problem.as_deref(), &external_problems);
         Self {
             plugins,
@@ -343,6 +338,9 @@ impl Launcher {
     /// fallbacks follow: shown only once nothing can still answer, so results arriving later
     /// never replace them.
     pub fn query(&mut self, query: &str) -> (Vec<Group>, usize, bool) {
+        if self.update_check.take_finished() {
+            self.follow_turned_off();
+        }
         let mut groups = self.plugins.query(query);
         let loading = self.plugins.loading();
         let answered = groups
@@ -400,13 +398,31 @@ impl Launcher {
         (self.results_changed)();
     }
 
-    /// What the empty panel says about the plugins installed: that some have updates or were
-    /// revoked. Asking also looks for updates, at most once a day.
+    /// What the empty panel says about the plugins installed: that some have updates, or were
+    /// turned off because their version was revoked. Asking also looks for updates, at most every
+    /// three hours.
     pub fn plugin_notice(&mut self) -> Option<Notice> {
-        if !self.config.check_plugin_updates {
-            return None;
+        // The settings window and the `plugin` command turn plugins off and on too.
+        self.follow_turned_off();
+        let marketplace = Marketplace::open()
+            .inspect_err(|problem| log!("can't check for plugin updates: {problem}"))
+            .ok()?;
+        let last = if self.config.check_plugin_updates {
+            self.update_check.last(&marketplace, &self.results_changed)
+        } else {
+            None
+        };
+        marketplace.notice(last, self.external_started.found.turned_off.len())
+    }
+
+    /// Restarts the external plugins when others are turned off than when they were started.
+    fn follow_turned_off(&mut self) {
+        // `load` says why a lockfile can't be read.
+        let Ok(turned_off) = turned_off() else { return };
+        if turned_off != self.external_started.found.turned_off {
+            self.external_started.found.turned_off = turned_off;
+            self.restart_external(self.external_started.found.clone());
         }
-        self.update_check.notice(&self.results_changed)
     }
 
     pub fn config(&self) -> &Config {
@@ -431,29 +447,24 @@ impl Launcher {
     }
 
     fn reload_restarting(&mut self, external: bool) -> bool {
-        let (discovered, discovery_problems, loaded) = load();
+        let (found, loaded) = load(&self.external_started.found.turned_off);
         let config_changed = self.apply(loaded);
-        let started = ExternalStart::new(&discovered, &discovery_problems, &self.config);
+        let started = ExternalStart::new(&found, &self.config);
         if !external && started == self.external_started && !self.plugins.crashed_from(PLACES.len())
         {
             return config_changed;
         }
         self.external_started = started;
-        let external_changed = self.restart_external(discovered, discovery_problems);
+        let external_changed = self.restart_external(found);
         config_changed || external_changed
     }
 
-    fn restart_external(
-        &mut self,
-        discovered: Vec<Discovered>,
-        discovery_problems: Vec<String>,
-    ) -> bool {
+    fn restart_external(&mut self, found: Found) -> bool {
         self.plugins.truncate(PLACES.len());
         let previous_problems = std::mem::take(&mut self.external_problems);
         (self.fallbacks, self.external_problems) = start_external_plugins(
             &mut self.plugins,
-            discovered,
-            discovery_problems,
+            found,
             &self.config,
             &self.results_changed,
         );
@@ -491,49 +502,69 @@ impl Launcher {
     }
 }
 
+/// The external plugins in `~/.config/launcher/plugins/`.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Found {
+    discovered: Vec<Discovered>,
+    /// With those that can't be used, and with `plugins.lock`.
+    problems: Vec<String>,
+    /// Those whose version the marketplace revoked, with the reason.
+    turned_off: BTreeMap<String, String>,
+}
+
 /// What the external plugins are started from, to tell whether a reload needs to restart them.
 #[derive(Debug, Default, PartialEq)]
 struct ExternalStart {
-    discovered: Vec<Discovered>,
-    problems: Vec<String>,
+    found: Found,
     tables: BTreeMap<String, launcher_config::External>,
     fallbacks: Vec<String>,
 }
 
 impl ExternalStart {
-    fn new(discovered: &[Discovered], problems: &[String], config: &Config) -> Self {
+    fn new(found: &Found, config: &Config) -> Self {
         Self {
-            discovered: discovered.to_vec(),
-            problems: problems.to_vec(),
+            found: found.clone(),
             tables: config.plugins.external.clone(),
             fallbacks: config.fallbacks.clone(),
         }
     }
 }
 
-/// The external plugins in `~/.config/launcher/plugins/`, the problems with those that can't be
-/// used, and the config file, checked against the settings the plugins declare.
-fn load() -> (Vec<Discovered>, Vec<String>, Result<Config, String>) {
-    let (discovered, problems) = match config_directory() {
+fn turned_off() -> Result<BTreeMap<String, String>, String> {
+    Marketplace::open()?.turned_off()
+}
+
+/// The external plugins, and the config file, checked against the settings they declare. Those in
+/// `known_off` stay off when `plugins.lock` can't be read.
+fn load(known_off: &BTreeMap<String, String>) -> (Found, Result<Config, String>) {
+    let (discovered, mut problems) = match config_directory() {
         Some(directory) => launcher_ext::discover(&directory.join("plugins")),
         None => (Vec::new(), Vec::new()),
     };
     let loaded = launcher_config::load(&declared(&discovered));
-    (discovered, problems, loaded)
+    let turned_off = turned_off().unwrap_or_else(|problem| {
+        problems.push(problem);
+        known_off.clone()
+    });
+    let found = Found {
+        discovered,
+        problems,
+        turned_off,
+    };
+    (found, loaded)
 }
 
-/// Starts the `discovered` plugins the settings turn on, in the places after the built-in ones.
-/// Returns the fallbacks the settings list, and the problems with the plugins, from `problems`
-/// on, or that list.
+/// Starts the plugins `found` that the settings turn on, in the places after the built-in ones.
+/// Returns the fallbacks the settings list, and the problems with the plugins or that list.
 fn start_external_plugins(
     plugins: &mut Plugins,
-    discovered: Vec<Discovered>,
-    problems: Vec<String>,
+    found: Found,
     config: &Config,
     results_changed: &ResultsChanged,
 ) -> (Vec<Fallback>, Vec<String>) {
     for configured in config.plugins.external.keys() {
-        if !discovered
+        if !found
+            .discovered
             .iter()
             .any(|plugin| plugin.manifest.name == *configured)
         {
@@ -543,7 +574,7 @@ fn start_external_plugins(
     // Each fallback by the name the settings give it; `None` while its plugin is off.
     let mut offered: Vec<(String, Option<Fallback>)> = Vec::new();
     let mut env: Option<SharedEnv> = None;
-    for entry in discovered {
+    for entry in found.discovered {
         let fallback_ids: Vec<String> = entry
             .manifest
             .fallbacks
@@ -551,7 +582,8 @@ fn start_external_plugins(
             .map(|fallback| fallback.id.clone())
             .collect();
         let name = entry.manifest.name.clone();
-        let place = config.plugins.is_external_enabled(&name).then(|| {
+        let on = config.plugins.is_external_enabled(&name) && !found.turned_off.contains_key(&name);
+        let place = on.then(|| {
             let env = env
                 .get_or_insert_with(|| SharedEnv::resolve_in_background(results_changed.clone()))
                 .clone();
@@ -576,7 +608,10 @@ fn start_external_plugins(
         }));
     }
     let (fallbacks, unknown) = resolve_fallbacks(&config.fallbacks, &offered);
-    (fallbacks, problems.into_iter().chain(unknown).collect())
+    (
+        fallbacks,
+        found.problems.into_iter().chain(unknown).collect(),
+    )
 }
 
 /// The fallbacks `listed` in the settings, from those `offered` by name, in the settings' order,

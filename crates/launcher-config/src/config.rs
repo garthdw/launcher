@@ -32,7 +32,7 @@ pub struct Config {
     /// Shows an item in the menu bar to open the launcher or the config file, reload settings,
     /// launch at login and quit. Off by default, since showing it takes about 2 MB.
     pub menu_bar: bool,
-    /// Whether to look for updates to the marketplace's plugins once a day.
+    /// Whether to look for updates to the marketplace's plugins every three hours.
     pub check_plugin_updates: bool,
     /// How much room each of the panel's rows takes.
     pub density: Density,
@@ -702,9 +702,10 @@ pub fn top_level_settings() -> Vec<Setting> {
         Setting {
             key: "check_plugin_updates".into(),
             title: "Check for plugin updates".into(),
-            description: "Whether to look once a day for updates to the plugins installed from the \
-                marketplace, and for any it revoked. The empty panel says when there are some; \
-                nothing is installed until you say so."
+            description: "Whether to look every three hours for updates to the plugins installed from \
+                the marketplace, and to turn off any it revoked. The empty panel says when there \
+                are some; nothing is installed until you say so. While this is off, a revoked \
+                plugin stays on until you open the marketplace."
                 .into(),
             kind: SettingKind::Bool {
                 default: defaults.check_plugin_updates,

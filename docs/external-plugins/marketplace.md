@@ -24,7 +24,7 @@ To change what a plugin does, select it under **Plugins** in the settings window
 
 ## Update plugins
 
-Launcher checks for updates once a day, when you open the panel. If there are any, the empty panel's search bar shows how many, such as `2 updates · ⌘U`.
+Launcher checks for updates when you open the panel, at most every three hours. If there are any, the empty panel's search bar shows how many, such as `2 updates · ⌘U`.
 
 1. Click the message, or press ⌘U. The marketplace lists the plugins to update first.
 2. Click **Update** beside a plugin. If the new version renames or drops a setting, Launcher lists the changes to your settings file.
@@ -32,7 +32,7 @@ Launcher checks for updates once a day, when you open the panel. If there are an
 
 To check now, open the marketplace, or press ⌘R there.
 
-Launcher never updates a plugin by itself. To stop the daily check, set [`check_plugin_updates = false`](../configuration.md#top-level).
+Launcher never updates a plugin by itself. To stop the checks, set [`check_plugin_updates = false`](../configuration.md#top-level).
 
 ## Remove a plugin
 
@@ -47,13 +47,21 @@ The marketplace doesn't update or remove these plugins:
 
 ## Act on a revoked plugin
 
-The marketplace revokes a version that turns out to be harmful. If you have it, the empty panel shows `1 plugin revoked · ⌘U` in red, and the marketplace gives the reason.
+The marketplace revokes a version that turns out to be harmful. If you have it, Launcher turns the plugin off at its next [check](#update-plugins): its rows go, and the empty panel shows `1 plugin turned off · ⌘U` in red. It stays off when you restart Launcher or go offline.
 
-Launcher doesn't turn the plugin off. Click **Remove**, or **Update** if there's a newer version.
+Press ⌘U to read the reason, then choose one:
+
+- **Update**, if there's a newer version. The plugin turns on again.
+- **Remove**.
+- **Enable Anyway**, if you've read the reason and trust this version. Launcher still turns off any other version that the marketplace revokes. In a terminal, run `Launcher plugin enable <name>`.
+
+Turning a plugin off doesn't undo what it already did. If it could read your files or accounts, change any passwords and tokens that it may have seen.
+
+If you set `check_plugin_updates = false`, Launcher turns off revoked plugins only when you open the marketplace or run `Launcher plugin outdated`.
 
 ## Keep the same plugins on every Mac
 
-Launcher records the exact version of each plugin you install in `~/.config/launcher/plugins.lock`. Keep that file and `config.toml` with your dotfiles. Launcher keeps either file a link if you link it from there.
+Launcher records the exact version of each plugin you install in `~/.config/launcher/plugins.lock`, and which revoked ones you enabled. Keep that file and `config.toml` with your dotfiles. Launcher keeps either file a link if you link it from there.
 
 On another Mac, put both files in `~/.config/launcher/`, then run:
 
@@ -61,7 +69,7 @@ On another Mac, put both files in `~/.config/launcher/`, then run:
 Launcher plugin sync
 ```
 
-`plugin sync` installs the versions in the file, and puts back any that differ. It leaves plugins that the file doesn't list, and refuses a version that the marketplace revoked. To check the result, run `Launcher plugin list`, which shows `installed` beside each plugin.
+`plugin sync` installs the versions in the file, and puts back any that differ. It leaves plugins that the file doesn't list, and refuses a version that the marketplace revoked, unless you enabled it anyway. To check the result, run `Launcher plugin list`, which shows `installed` beside each plugin.
 
 ## What a review covers
 

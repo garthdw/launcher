@@ -5,6 +5,7 @@
 mod archive;
 mod command;
 mod listing;
+mod revoked;
 mod tree;
 mod updates;
 
@@ -15,12 +16,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use launcher_config::Migrated;
+use launcher_core::{log, write_whole};
 use launcher_ext::manifest::{MANIFEST_FILE, Manifest};
 use launcher_ext::{Discovered, RECEIPT_FILE};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use url::Url;
 
-pub use command::{COMMANDS, run_command};
+pub use command::{COMMANDS, changes_plugins, run_command};
 pub use listing::{Listed, Listing, Order, WARNING};
 pub use updates::{Checked, Notice};
 
@@ -28,6 +30,7 @@ pub use updates::{Checked, Notice};
 const INDEX_URL: &str =
     "https://raw.githubusercontent.com/garthdw/launcher-plugins/index/index.json";
 const TIMEOUT: Duration = Duration::from_secs(30);
+const INDEX_FILE: &str = "plugin-index.json";
 const INDEX_LIMIT: u64 = 4 * 1024 * 1024;
 const ARCHIVE_LIMIT: u64 = 32 * 1024 * 1024;
 /// GitHub keeps a release's files on another host.
@@ -36,7 +39,7 @@ const THIS_LAUNCHER: &str = env!("CARGO_PKG_VERSION");
 const STAGING_PREFIX: &str = ".installing-";
 
 /// Exactly which files a plugin is, and where they come from.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Pin {
     pub name: String,
     /// The web page of the files at the commit reviewed.
@@ -119,11 +122,17 @@ struct Index {
 }
 
 /// A version the registry no longer stands by, such as one found harmful.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 struct Revoked {
     name: String,
     sha256: String,
     reason: String,
+}
+
+impl Revoked {
+    fn is(&self, name: &str, sha256: &str) -> bool {
+        self.name == name && self.sha256 == sha256
+    }
 }
 
 impl Index {
@@ -131,15 +140,48 @@ impl Index {
     fn revoked(&self, name: &str, sha256: &str) -> Option<&str> {
         self.revoked
             .iter()
-            .find(|revoked| revoked.name == name && revoked.sha256 == sha256)
+            .find(|revoked| revoked.is(name, sha256))
             .map(|revoked| revoked.reason.as_str())
     }
 }
 
-#[derive(Default, Deserialize)]
+/// What `plugins.lock` holds.
+#[derive(Default, Deserialize, Serialize)]
 struct Lock {
-    #[serde(default, rename = "plugin")]
+    #[serde(default, rename = "plugin", skip_serializing_if = "Vec::is_empty")]
     plugins: Vec<Pin>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    revoked: Vec<Revocation>,
+}
+
+/// A revoked version that's installed or pinned here, which is off unless the user enabled it.
+#[derive(Deserialize, PartialEq, Serialize)]
+struct Revocation {
+    #[serde(flatten)]
+    version: Revoked,
+    #[serde(default)]
+    enabled: bool,
+}
+
+impl Lock {
+    fn revocation(&self, name: &str, sha256: &str) -> Option<&Revocation> {
+        self.revoked
+            .iter()
+            .find(|revoked| revoked.version.is(name, sha256))
+    }
+
+    /// Why the version `pin` names mustn't be installed: `index` revokes it, or did when last seen, and the user
+    /// hasn't enabled it.
+    fn refusal<'lock>(&'lock self, pin: &Pin, index: Option<&'lock Index>) -> Option<&'lock str> {
+        let recorded = self.revocation(&pin.name, &pin.sha256);
+        if recorded.is_some_and(|recorded| recorded.enabled) {
+            return None;
+        }
+        match index {
+            Some(index) => index.revoked(&pin.name, &pin.sha256),
+            None => recorded.map(|recorded| recorded.version.reason.as_str()),
+        }
+    }
 }
 
 /// What's in the plugins folder under a plugin's name.
@@ -168,8 +210,22 @@ pub struct Marketplace {
     index_url: String,
     /// Holds `config.toml`, `plugins/` and `plugins.lock`.
     directory: PathBuf,
-    /// What the last check for updates found.
-    updates_path: PathBuf,
+    /// Holds what can be fetched again: the last index, and what the last check for updates found.
+    cache: PathBuf,
+}
+
+/// The last index fetched, which the registry needn't send again while it's the latest.
+#[derive(Deserialize, Serialize)]
+struct CachedIndex {
+    url: String,
+    etag: String,
+    text: String,
+}
+
+struct Fetched {
+    body: Vec<u8>,
+    /// The server's name for this body, if it gave one.
+    etag: Option<String>,
 }
 
 impl Marketplace {
@@ -178,21 +234,24 @@ impl Marketplace {
         Ok(Self {
             index_url: std::env::var("LAUNCHER_REGISTRY").unwrap_or(INDEX_URL.to_owned()),
             directory: launcher_core::config_directory().ok_or("no home folder")?,
-            updates_path: launcher_core::cache_directory()
-                .ok_or("no home folder")?
-                .join(updates::UPDATES_FILE),
+            cache: launcher_core::cache_directory().ok_or("no home folder")?,
         })
     }
 
     fn index(&self) -> Result<Index, String> {
-        let bytes = fetch(&self.index_url, INDEX_LIMIT)?;
-        let mut index: Index = serde_json::from_slice(&bytes)
+        let known = self.cached_index();
+        let known_etag = known.as_ref().and_then(|known| known.etag.clone());
+        let fetched = fetch(&self.index_url, INDEX_LIMIT, known)?;
+        let mut index: Index = serde_json::from_slice(&fetched.body)
             .map_err(|error| format!("can't read the registry's index: {error}"))?;
         if index.version != 1 {
             return Err("the registry needs a newer version of Launcher".into());
         }
         for entry in &index.plugins {
             entry.pin.check()?;
+        }
+        if fetched.etag != known_etag {
+            self.cache_index(fetched);
         }
         let plugins = std::mem::take(&mut index.plugins);
         index.plugins = plugins
@@ -202,12 +261,42 @@ impl Marketplace {
         Ok(index)
     }
 
+    fn cached_index(&self) -> Option<Fetched> {
+        let text = fs::read_to_string(self.cache.join(INDEX_FILE)).ok()?;
+        let cached: CachedIndex = serde_json::from_str(&text).ok()?;
+        (cached.url == self.index_url).then(|| Fetched {
+            body: cached.text.into_bytes(),
+            etag: Some(cached.etag),
+        })
+    }
+
+    fn cache_index(&self, fetched: Fetched) {
+        if let (Some(etag), Ok(text)) = (fetched.etag, String::from_utf8(fetched.body)) {
+            let url = self.index_url.clone();
+            self.write_cache(INDEX_FILE, &CachedIndex { url, etag, text });
+        }
+    }
+
+    fn write_cache(&self, file: &str, contents: &impl Serialize) {
+        let path = self.cache.join(file);
+        let written = serde_json::to_string(contents)
+            .map_err(|error| error.to_string())
+            .and_then(|text| write_whole(&path, &text).map_err(|error| error.to_string()));
+        if let Err(error) = written {
+            log!("can't write {}: {error}", path.display());
+        }
+    }
+
     /// The pins in `plugins.lock`.
     pub fn locked(&self) -> Result<Vec<Pin>, String> {
+        Ok(self.lock()?.plugins)
+    }
+
+    fn lock(&self) -> Result<Lock, String> {
         let path = self.lock_path();
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Lock::default()),
             Err(error) => return Err(format!("can't read {}: {error}", path.display())),
         };
         let lock: Lock = toml::from_str(&text)
@@ -215,7 +304,10 @@ impl Marketplace {
         for pin in &lock.plugins {
             pin.check()?;
         }
-        Ok(lock.plugins)
+        for revoked in &lock.revoked {
+            check_name(&revoked.version.name)?;
+        }
+        Ok(lock)
     }
 
     fn installed_by_name<'name>(
@@ -252,7 +344,7 @@ impl Marketplace {
     pub fn download(&self, pin: &Pin) -> Result<Download, String> {
         pin.check()?;
         self.replaceable(&pin.name)?;
-        let archive = fetch(&pin.archive, ARCHIVE_LIMIT)?;
+        let archive = fetch(&pin.archive, ARCHIVE_LIMIT, None)?.body;
         let unpacked = tempfile::tempdir().map_err(|error| error.to_string())?;
         let (_, migrated) = self.unpack(pin, &archive, &unpacked.path().join("new"))?;
         Ok(Download {
@@ -268,7 +360,7 @@ impl Marketplace {
         let pin = &download.pin;
         let name = &pin.name;
         let _guard = self.lock_folder()?;
-        let mut pins = self.locked()?;
+        let mut lock = self.lock()?;
         let previous = self.replaceable(name)?;
         // Hidden, so a reload meanwhile doesn't load it, and beside where it goes, so a rename
         // puts it there.
@@ -302,9 +394,12 @@ impl Marketplace {
             put_back()?;
             return Err(problem);
         }
-        pins.retain(|locked| locked.name != *name);
-        pins.push(pin.clone());
-        self.write_lock(pins)?;
+        lock.plugins.retain(|locked| locked.name != *name);
+        lock.plugins.push(pin.clone());
+        lock.revoked.retain(|revoked| {
+            revoked.version.name != *name || revoked.version.sha256 == pin.sha256
+        });
+        self.write_lock(lock)?;
         Ok(manifest)
     }
 
@@ -344,19 +439,20 @@ impl Marketplace {
     pub fn remove(&self, name: &str) -> Result<(), String> {
         check_name(name)?;
         let _guard = self.lock_folder()?;
-        let mut pins = self.locked()?;
+        let mut lock = self.lock()?;
         match self.installed(name)? {
             Installed::Local => return Err(format!("`{name}` is your own plugin")),
             Installed::Edited(_) => return Err(self.edited(name)),
-            Installed::Missing if pins.iter().all(|pin| pin.name != name) => {
+            Installed::Missing if lock.plugins.iter().all(|pin| pin.name != name) => {
                 return Err(format!("`{name}` isn't installed"));
             }
             Installed::Missing => {}
             Installed::Managed(_) => fs::remove_dir_all(self.plugins().join(name))
                 .map_err(|error| format!("can't remove `{name}`: {error}"))?,
         }
-        pins.retain(|pin| pin.name != name);
-        self.write_lock(pins)
+        lock.plugins.retain(|pin| pin.name != name);
+        lock.revoked.retain(|revoked| revoked.version.name != name);
+        self.write_lock(lock)
     }
 
     /// The fallbacks in `config.toml` that name the plugin's, which are mistakes once it's gone.
@@ -480,32 +576,29 @@ impl Marketplace {
         lock().map_err(|error: io::Error| format!("can't write to {}: {error}", plugins.display()))
     }
 
-    fn write_lock(&self, mut pins: Vec<Pin>) -> Result<(), String> {
-        pins.sort_by(|one, other| one.name.cmp(&other.name));
-        let mut text = String::from("# Written by Launcher: the marketplace plugins installed.\n");
-        for pin in &pins {
-            // `Pin::check` lets through nothing that TOML needs escaped.
-            text += &format!(
-                "\n[[plugin]]\nname = \"{}\"\nsource = \"{}\"\narchive = \"{}\"\nsha256 = \"{}\"\n",
-                pin.name, pin.source, pin.archive, pin.sha256
-            );
-        }
+    fn write_lock(&self, mut lock: Lock) -> Result<(), String> {
+        lock.plugins.sort_by(|one, other| one.name.cmp(&other.name));
         let path = self.lock_path();
-        launcher_core::write_whole(&path, &text)
+        toml::to_string(&lock)
+            .map_err(|error| error.to_string())
+            .and_then(|tables| {
+                let text = format!(
+                    "# Written by Launcher: the marketplace plugins installed.\n\n{tables}"
+                );
+                write_whole(&path, &text).map_err(|error| error.to_string())
+            })
             .map_err(|error| format!("can't write {}: {error}", path.display()))
     }
 }
 
 impl Pin {
-    /// Refuses what could lead outside the plugins folder or break the lockfile: an index or a
+    /// Refuses what could lead outside the plugins folder or somewhere unsafe: an index or a
     /// lockfile comes from elsewhere.
     fn check(&self) -> Result<(), String> {
         check_name(&self.name)?;
         let address = |text: &str| {
             Url::parse(text).is_ok_and(|url| is_safe(&url))
-                && text
-                    .chars()
-                    .all(|character| character.is_ascii_graphic() && !"\"\\".contains(character))
+                && text.chars().all(|character| character.is_ascii_graphic())
         };
         let wrong = if !address(&self.source) {
             "source"
@@ -559,19 +652,29 @@ fn is_local(url: &Url) -> bool {
     url.scheme() == "http" && url.host_str() == Some("127.0.0.1")
 }
 
-fn fetch(address: &str, limit: u64) -> Result<Vec<u8>, String> {
+/// Fetches what's at `address`, or gives back what's `known` of it when that's still the latest.
+fn fetch(address: &str, limit: u64, known: Option<Fetched>) -> Result<Fetched, String> {
     let problem = |error: &dyn std::fmt::Display| format!("can't fetch {address}: {error}");
     let mut url = Url::parse(address).map_err(|error| problem(&error))?;
     if !is_safe(&url) {
         return Err(problem(&"it isn't an https address"));
     }
     for _ in 0..=REDIRECTS {
-        let response = attohttpc::get(url.as_str())
+        let mut request = attohttpc::get(url.as_str())
             .timeout(TIMEOUT)
             // Followed here, where they can't leave https.
-            .follow_redirects(false)
-            .send()
-            .map_err(|error| problem(&error))?;
+            .follow_redirects(false);
+        if let Some(etag) = known.as_ref().and_then(|known| known.etag.as_deref()) {
+            request = request
+                .try_header("If-None-Match", etag)
+                .map_err(|error| problem(&error))?;
+        }
+        let response = request.send().map_err(|error| problem(&error))?;
+        if response.status() == attohttpc::StatusCode::NOT_MODIFIED
+            && let Some(known) = known
+        {
+            return Ok(known);
+        }
         if response.status().is_redirection() {
             let next = response
                 .headers()
@@ -585,15 +688,19 @@ fn fetch(address: &str, limit: u64) -> Result<Vec<u8>, String> {
         if !response.is_success() {
             return Err(problem(&response.status()));
         }
-        let mut bytes = Vec::new();
+        let etag = response
+            .headers()
+            .get("etag")
+            .and_then(|etag| Some(etag.to_str().ok()?.to_owned()));
+        let mut body = Vec::new();
         response
             .take(limit + 1)
-            .read_to_end(&mut bytes)
+            .read_to_end(&mut body)
             .map_err(|error| problem(&error))?;
-        if bytes.len() as u64 > limit {
+        if body.len() as u64 > limit {
             return Err(problem(&format!("it's over {} MB", limit / 1024 / 1024)));
         }
-        return Ok(bytes);
+        return Ok(Fetched { body, etag });
     }
     Err(problem(&"it redirects too often"))
 }

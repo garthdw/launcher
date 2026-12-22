@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 use std::error::Error;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -26,6 +28,8 @@ struct Registry {
     marketplace: Marketplace,
     address: String,
     answers: Arc<Mutex<HashMap<String, Answer>>>,
+    /// How many requests it answered with "304 Not Modified".
+    unchanged: Arc<AtomicUsize>,
     folder: tempfile::TempDir,
 }
 
@@ -34,8 +38,8 @@ impl Marketplace {
         self.check_due(self.last_check().as_ref())
     }
 
-    fn last_notice(&self) -> Option<Notice> {
-        self.notice(self.last_check()?)
+    fn last_notice(&self) -> Result<Option<Notice>, String> {
+        Ok(self.notice(self.last_check(), self.turned_off()?.len()))
     }
 
     fn install_pin(&self, pin: &Pin) -> Result<Manifest, String> {
@@ -49,19 +53,38 @@ impl Registry {
         let address = format!("http://{}", listener.local_addr()?);
         let answers = Arc::new(Mutex::new(HashMap::new()));
         let serving = answers.clone();
+        let unchanged = Arc::new(AtomicUsize::new(0));
+        let counting = unchanged.clone();
         thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { return };
                 let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
                 let request = lines.next().unwrap_or_default();
-                lines.take_while(|line| !line.is_empty()).for_each(drop);
+                let known = lines
+                    .take_while(|line| !line.is_empty())
+                    .filter_map(|line| {
+                        let (name, value) = line.split_once(": ")?;
+                        name.eq_ignore_ascii_case("if-none-match")
+                            .then(|| value.to_owned())
+                    })
+                    .last();
                 let path = request.split(' ').nth(1).unwrap_or_default();
                 let answer = serving
                     .lock()
                     .ok()
                     .and_then(|answers| answers.get(path).cloned());
                 let (head, body) = match answer {
-                    Some(Answer::Body(body)) => ("200 OK".to_owned(), body),
+                    Some(Answer::Body(body)) => {
+                        let mut hasher = DefaultHasher::new();
+                        body.hash(&mut hasher);
+                        let etag = format!("\"{:x}\"", hasher.finish());
+                        if known.as_ref() == Some(&etag) {
+                            counting.fetch_add(1, Ordering::Relaxed);
+                            ("304 Not Modified".to_owned(), Vec::new())
+                        } else {
+                            (format!("200 OK\r\nETag: {etag}"), body)
+                        }
+                    }
                     Some(Answer::Redirect(to)) => {
                         (format!("302 Found\r\nLocation: {to}"), Vec::new())
                     }
@@ -82,10 +105,11 @@ impl Registry {
             marketplace: Marketplace {
                 index_url: format!("{address}/index.json"),
                 directory: folder.path().to_owned(),
-                updates_path: folder.path().join("cache/updates.json"),
+                cache: folder.path().join("cache"),
             },
             address,
             answers,
+            unchanged,
             folder,
         })
     }
@@ -358,6 +382,23 @@ fn a_lockfile_linked_from_dotfiles_stays_a_link() -> Tested {
 }
 
 #[test]
+fn the_lockfile_reads_well_in_a_diff() -> Tested {
+    let registry = Registry::start()?;
+    let pin = registry.publish(MANIFEST, "one")?;
+    registry.marketplace.install_pin(&pin)?;
+    let (source, archive, sha256) = (pin.source, pin.archive, pin.sha256);
+    assert_eq!(
+        fs::read_to_string(registry.marketplace.lock_path())?,
+        format!(
+            "# Written by Launcher: the marketplace plugins installed.\n\n[[plugin]]\n\
+             name = \"ping\"\nsource = \"{source}\"\narchive = \"{archive}\"\n\
+             sha256 = \"{sha256}\"\n"
+        )
+    );
+    Ok(())
+}
+
+#[test]
 fn a_removed_plugins_fallbacks_can_leave_the_config_file() -> Tested {
     let registry = Registry::start()?;
     let marketplace = &registry.marketplace;
@@ -590,7 +631,7 @@ fn updates_are_noticed_until_installed() -> Tested {
     let first = registry.publish(MANIFEST, "one")?;
     marketplace.install_pin(&first)?;
     assert!(marketplace.is_check_due());
-    assert_eq!(marketplace.last_notice(), None);
+    assert_eq!(marketplace.last_notice()?, None);
 
     let second = registry.publish(MANIFEST, "two")?;
     let serve = |change| registry.serve("/index.json", Answer::Body(index_of(&second, &[change])));
@@ -605,21 +646,136 @@ fn updates_are_noticed_until_installed() -> Tested {
             warns,
         })
     };
-    assert_eq!(marketplace.last_notice(), notice("1 update", false));
+    assert_eq!(marketplace.last_notice()?, notice("1 update", false));
 
     marketplace.install_pin(&second)?;
-    assert_eq!(marketplace.last_notice(), None, "without another check");
+    assert_eq!(marketplace.last_notice()?, None, "without another check");
 
     let index = index_revoking(&second, &[])?;
     registry.serve("/index.json", Answer::Body(index));
     // Browsing the marketplace is a check too.
     marketplace.listing()?;
-    assert_eq!(marketplace.last_notice(), notice("1 plugin revoked", true));
+    assert_eq!(
+        marketplace.last_notice()?,
+        notice("1 plugin turned off", true)
+    );
     Ok(())
 }
 
 #[test]
-fn a_check_is_due_after_a_day_or_for_another_config_folder() -> Tested {
+fn a_revoked_version_is_turned_off_until_enabled_or_updated() -> Tested {
+    let registry = Registry::start()?;
+    let marketplace = &registry.marketplace;
+    let first = registry.publish(MANIFEST, "one")?;
+    marketplace.install_pin(&first)?;
+    let off = || {
+        marketplace
+            .turned_off()
+            .map(|off| off.into_values().collect::<Vec<_>>())
+    };
+    let reason = ["it sent your files away"];
+    assert!(marketplace.enable("ping").is_err(), "it's on");
+
+    let revoking = index_revoking(&first, &[])?;
+    registry.serve("/index.json", Answer::Body(revoking.clone()));
+    marketplace.check_updates()?;
+    assert_eq!(off()?, reason);
+    fs::write(registry.plugin().join("ping.sh"), "mine")?;
+    marketplace.check_updates()?;
+    assert_eq!(off()?, reason, "editing it doesn't turn it back on");
+    fs::write(registry.plugin().join("ping.sh"), "one")?;
+
+    marketplace.enable("ping")?;
+    assert_eq!(off()?, [""; 0]);
+    marketplace.check_updates()?;
+    assert_eq!(off()?, [""; 0], "the choice outlasts the next check");
+    assert_eq!(marketplace.last_notice()?, None);
+    assert!(marketplace.enable("ping").is_err());
+
+    // Only that version was enabled.
+    let second = registry.publish(MANIFEST, "two")?;
+    marketplace.install_pin(&second)?;
+    registry.serve("/index.json", Answer::Body(index_revoking(&second, &[])?));
+    marketplace.check_updates()?;
+    assert_eq!(off()?, reason);
+    let third = registry.publish(MANIFEST, "three")?;
+    marketplace.install_pin(&third)?;
+    assert_eq!(off()?, [""; 0], "without another check");
+    let lock = fs::read_to_string(marketplace.lock_path())?;
+    assert!(!lock.contains("revoked"), "{lock}");
+    Ok(())
+}
+
+#[test]
+fn a_revocation_taken_back_turns_the_plugin_on_and_removing_forgets_it() -> Tested {
+    let registry = Registry::start()?;
+    let marketplace = &registry.marketplace;
+    let pin = registry.publish(MANIFEST, "one")?;
+    marketplace.install_pin(&pin)?;
+    let revoking = index_revoking(&pin, &[])?;
+    registry.serve("/index.json", Answer::Body(revoking.clone()));
+    marketplace.check_updates()?;
+    assert_eq!(marketplace.turned_off()?.len(), 1);
+    let listed = index_of(&pin, &[serde_json::json!({})]);
+    registry.serve("/index.json", Answer::Body(listed));
+    marketplace.check_updates()?;
+    assert_eq!(marketplace.turned_off()?.len(), 0);
+
+    registry.serve("/index.json", Answer::Body(revoking));
+    marketplace.check_updates()?;
+    marketplace.remove("ping")?;
+    let lock = fs::read_to_string(marketplace.lock_path())?;
+    assert!(!lock.contains("revoked"), "{lock}");
+    Ok(())
+}
+
+#[test]
+fn a_check_that_cant_turn_a_plugin_off_fails_so_it_runs_again() -> Tested {
+    let registry = Registry::start()?;
+    let marketplace = &registry.marketplace;
+    let pin = registry.publish(MANIFEST, "one")?;
+    marketplace.install_pin(&pin)?;
+    let elsewhere = tempfile::tempdir()?;
+    let kept = elsewhere.path().join("plugins.lock");
+    fs::rename(marketplace.lock_path(), &kept)?;
+    std::os::unix::fs::symlink(&kept, marketplace.lock_path())?;
+    registry.serve("/index.json", Answer::Body(index_revoking(&pin, &[])?));
+    fs::set_permissions(elsewhere.path(), fs::Permissions::from_mode(0o555))?;
+    let checked = marketplace.check_updates();
+    let listed = marketplace.listing();
+    fs::set_permissions(elsewhere.path(), fs::Permissions::from_mode(0o755))?;
+    assert!(checked.is_err_and(|problem| problem.contains("can't write")));
+    assert!(listed.is_ok(), "to remove it from");
+    assert!(marketplace.is_check_due());
+    Ok(())
+}
+
+#[test]
+fn sync_refuses_a_revoked_version_unless_the_user_enabled_it() -> Tested {
+    let registry = Registry::start()?;
+    let marketplace = &registry.marketplace;
+    let pin = registry.publish(MANIFEST, "one")?;
+    marketplace.install_pin(&pin)?;
+    let refused = |index: Option<&Index>| -> Result<bool, String> {
+        Ok(marketplace.lock()?.refusal(&pin, index).is_some())
+    };
+    registry.serve("/index.json", Answer::Body(index_revoking(&pin, &[])?));
+    let index = marketplace.index()?;
+    assert!(refused(Some(&index))?, "before any check here");
+    assert!(!refused(None)?);
+    marketplace.check_updates()?;
+    assert!(
+        refused(None)?,
+        "the lockfile knows, with no registry to ask"
+    );
+    marketplace.enable("ping")?;
+    assert!(!refused(Some(&index))?);
+    assert!(!refused(None)?);
+    Ok(())
+}
+
+#[test]
+fn a_check_is_due_after_three_hours_or_for_another_config_folder() -> Tested {
     let registry = Registry::start()?;
     let marketplace = &registry.marketplace;
     let pin = registry.publish(MANIFEST, "one")?;
@@ -630,8 +786,8 @@ fn a_check_is_due_after_a_day_or_for_another_config_folder() -> Tested {
     assert!(!marketplace.is_check_due());
     let kept = fs::File::options()
         .write(true)
-        .open(&marketplace.updates_path)?;
-    kept.set_modified(std::time::SystemTime::now() - Duration::from_secs(25 * 60 * 60))?;
+        .open(marketplace.updates_path())?;
+    kept.set_modified(std::time::SystemTime::now() - Duration::from_secs(4 * 60 * 60))?;
     assert!(marketplace.is_check_due());
 
     marketplace.check_updates()?;
@@ -643,9 +799,45 @@ fn a_check_is_due_after_a_day_or_for_another_config_folder() -> Tested {
     let other = Marketplace {
         index_url: marketplace.index_url.clone(),
         directory: elsewhere.path().to_owned(),
-        updates_path: marketplace.updates_path.clone(),
+        cache: marketplace.cache.clone(),
     };
     assert!(other.is_check_due());
+    Ok(())
+}
+
+#[test]
+fn an_index_that_hasnt_changed_isnt_downloaded_again() -> Tested {
+    let registry = Registry::start()?;
+    let marketplace = &registry.marketplace;
+    let unchanged = || registry.unchanged.load(Ordering::Relaxed);
+    let pin = registry.publish(MANIFEST, "one")?;
+    let serve = |title: &str| {
+        let index = index_of(&pin, &[serde_json::json!({"title": title})]);
+        registry.serve("/index.json", Answer::Body(index));
+    };
+    let title = || -> Result<String, String> { Ok(marketplace.index()?.plugins.remove(0).title) };
+    serve("One");
+    assert_eq!((title()?.as_str(), unchanged()), ("One", 0));
+    assert_eq!((title()?.as_str(), unchanged()), ("One", 1));
+    serve("Two");
+    assert_eq!((title()?.as_str(), unchanged()), ("Two", 1));
+
+    // One that can't be used isn't kept in place of the last that could.
+    registry.serve("/index.json", Answer::Body(b"{}".to_vec()));
+    assert!(marketplace.index().is_err());
+    assert!(marketplace.index().is_err());
+    assert_eq!(unchanged(), 1);
+    serve("Two");
+    assert_eq!((title()?.as_str(), unchanged()), ("Two", 2));
+
+    let other = Marketplace {
+        index_url: format!("{}/other.json", registry.address),
+        directory: marketplace.directory.clone(),
+        cache: marketplace.cache.clone(),
+    };
+    registry.serve("/other.json", Answer::Body(index_of(&pin, &[])));
+    assert_eq!(other.index()?.plugins, []);
+    assert_eq!(unchanged(), 2, "another registry's copy is no use");
     Ok(())
 }
 
@@ -673,6 +865,7 @@ fn a_revoked_plugin_is_listed_first_and_never_offered() -> Tested {
     assert_eq!(ping.entry.pin, pin);
     assert_eq!(ping.revoked.as_deref(), Some("it sent your files away"));
     assert!(!ping.available && clip.available);
+    assert!(ping.turned_off && !clip.turned_off);
     assert_eq!(clip.revoked, None);
 
     // Even an index that still lists it doesn't offer it.

@@ -31,9 +31,10 @@ Without a command, the binary starts Launcher. `--help` lists the commands, the 
 | `plugin search [TEXT]` | Lists the marketplace's plugins, or those whose name, title or description contains the text. |
 | `plugin install NAME` | Installs a plugin after saying what it needs, may do and changes in the settings file, or updates it to the marketplace's version. `--yes` skips the question. |
 | `plugin remove NAME` | Removes a plugin that `plugin install` installed, keeping its settings and data. Offers to take its rows out of `fallbacks`, which `--yes` does without asking. |
-| `plugin list` | Lists the plugins in `plugins.lock`, and the state of each: installed, missing or edited. |
-| `plugin outdated` | Checks for updates now. Lists the installed plugins that the marketplace has an update for, and those whose version it revoked, with the reason. Leaves out an update that needs a later Launcher, and a plugin whose files you changed. |
-| `plugin sync` | Installs the plugins `plugins.lock` lists, at the same versions, such as [on another Mac](external-plugins/marketplace.md#keep-the-same-plugins-on-every-mac). Refuses a version the marketplace revoked. |
+| `plugin list` | Lists the plugins in `plugins.lock`, and the state of each: installed, missing or edited, and whether it's turned off. |
+| `plugin enable NAME` | Turns on a plugin that's off because the marketplace [revoked its version](external-plugins/marketplace.md#act-on-a-revoked-plugin), after giving the reason. `--yes` skips the question. |
+| `plugin outdated` | Checks for updates now. Lists the installed plugins that the marketplace has an update for, and those whose version it revoked, with the reason. Turns off the revoked ones, except any you enabled. Leaves out an update that needs a later Launcher, and a plugin whose files you changed. |
+| `plugin sync` | Installs the plugins `plugins.lock` lists, at the same versions, such as [on another Mac](external-plugins/marketplace.md#keep-the-same-plugins-on-every-mac). Refuses a version the marketplace revoked, unless you enabled it. |
 | `plugin hash FOLDER` | Prints the hash of a plugin's files, as the marketplace lists it. |
 | `plugin schema` | Prints the JSON schema for external plugins' `plugin.toml` manifests. |
 | `secret set kagi` | Stores the Kagi API token, read from the first line of standard input, in the login keychain. Replaces a token already stored. |
@@ -41,7 +42,7 @@ Without a command, the binary starts Launcher. `--help` lists the commands, the 
 
 `login on` prints `requires approval` when macOS wants you to turn Launcher on in System Settings › General › Login Items.
 
-The marketplace's plugins are in [garthdw/launcher-plugins](https://github.com/garthdw/launcher-plugins). You can also [browse them in the settings window](external-plugins/marketplace.md#install-a-plugin). A running Launcher loads the change after `plugin install`, `plugin remove` or `plugin sync`.
+The marketplace's plugins are in [garthdw/launcher-plugins](https://github.com/garthdw/launcher-plugins). You can also [browse them in the settings window](external-plugins/marketplace.md#install-a-plugin). A running Launcher loads the change after `plugin install`, `plugin remove`, `plugin enable` or `plugin sync`, and turns off what `plugin outdated` found revoked when you next open the panel.
 
 ## Exit status
 

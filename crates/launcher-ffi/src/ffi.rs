@@ -761,6 +761,8 @@ pub struct MarketplacePlugin {
     pub available: bool,
     /// Why the registry revoked the version installed, if it did.
     pub revoked: Option<String>,
+    /// Whether it's off because of that, until `enable_plugin`.
+    pub turned_off: bool,
 }
 
 #[derive(Debug, PartialEq, uniffi::Enum)]
@@ -791,6 +793,7 @@ impl From<&Listed> for MarketplacePlugin {
             fallbacks: listed.fallbacks.clone(),
             available: listed.available,
             revoked: listed.revoked.clone(),
+            turned_off: listed.turned_off,
             name: entry.pin.name,
             title: entry.title,
             description: entry.description,
@@ -850,6 +853,12 @@ impl MarketplaceListing {
     }
 }
 
+/// Whether `arguments` are a command after which a launcher already running should reload.
+#[uniffi::export]
+pub fn changes_plugins(arguments: &[String]) -> bool {
+    launcher_marketplace::changes_plugins(arguments)
+}
+
 /// What to tell the user before installing any plugin.
 #[uniffi::export]
 pub fn plugin_warning() -> String {
@@ -885,6 +894,12 @@ impl PluginDownload {
 #[uniffi::export]
 pub fn remove_plugin(name: &str) -> Result<(), MarketplaceError> {
     Ok(Marketplace::open()?.remove_with_fallbacks(name)?)
+}
+
+/// Turns on a plugin that's off because its version was revoked.
+#[uniffi::export]
+pub fn enable_plugin(name: &str) -> Result<(), MarketplaceError> {
+    Ok(Marketplace::open()?.enable(name)?)
 }
 
 /// Where `action` puts `window`, all in top-left-origin global coordinates; `None` for `Restore`,
@@ -959,7 +974,7 @@ impl From<&launcher_plugins::Launcher> for Settings {
 #[derive(Debug, PartialEq, uniffi::Record)]
 pub struct PluginNotice {
     pub text: String,
-    /// Whether a plugin was revoked, rather than only out of date.
+    /// Whether a plugin was turned off, rather than only out of date.
     pub warns: bool,
 }
 
@@ -994,7 +1009,7 @@ impl Launcher {
         }
     }
 
-    /// Asked for each time the empty panel is drawn, which also starts the daily look for updates;
+    /// Asked for each time the empty panel is drawn, which also looks for updates when that's due;
     /// `results_changed` is called once that's done.
     pub fn plugin_notice(&self) -> Option<PluginNotice> {
         let notice = self.lock()?.plugin_notice()?;
