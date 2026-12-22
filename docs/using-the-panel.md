@@ -43,7 +43,7 @@ A result that can't be undone, such as clearing the clipboard, asks before it ru
 | ⌘K | Show the picked result's [actions](#actions). | Show the result's actions. |
 | ⌘, | Open the [settings window](configuration.md). | |
 | ⌥⌘, | Open the [settings file](configuration.md) in your editor. | |
-| ⌘U | Open the marketplace, to [update plugins](external-plugins/_index.md#update-plugins). | |
+| ⌘U | Open the marketplace, to [update plugins](external-plugins/marketplace.md#update-plugins). | |
 | ⌘R | Read the settings file again. | |
 | ⌘Q | Quit Launcher. | |
 

@@ -33,7 +33,7 @@ Without a command, the binary starts Launcher. `--help` lists the commands, the 
 | `plugin remove NAME` | Removes a plugin that `plugin install` installed, keeping its settings and data. Offers to take its rows out of `fallbacks`, which `--yes` does without asking. |
 | `plugin list` | Lists the plugins in `plugins.lock`, and the state of each: installed, missing or edited. |
 | `plugin outdated` | Lists the installed plugins that the marketplace has an update for, and those whose version it revoked, with the reason. Leaves out an update that needs a later Launcher, and a plugin whose files you changed. |
-| `plugin sync` | Installs the plugins `plugins.lock` lists, at the same versions, such as on another Mac. Refuses a version the marketplace revoked. |
+| `plugin sync` | Installs the plugins `plugins.lock` lists, at the same versions, such as [on another Mac](external-plugins/marketplace.md#keep-the-same-plugins-on-every-mac). Refuses a version the marketplace revoked. |
 | `plugin hash FOLDER` | Prints the hash of a plugin's files, as the marketplace lists it. |
 | `plugin schema` | Prints the JSON schema for external plugins' `plugin.toml` manifests. |
 | `secret set kagi` | Stores the Kagi API token, read from the first line of standard input, in the login keychain. Replaces a token already stored. |
@@ -41,7 +41,7 @@ Without a command, the binary starts Launcher. `--help` lists the commands, the 
 
 `login on` prints `requires approval` when macOS wants you to turn Launcher on in System Settings › General › Login Items.
 
-The marketplace's plugins are in [garthdw/launcher-plugins](https://github.com/garthdw/launcher-plugins). You can also [browse them in the settings window](external-plugins/_index.md#install-a-plugin). A running Launcher loads the change after `plugin install`, `plugin remove` or `plugin sync`.
+The marketplace's plugins are in [garthdw/launcher-plugins](https://github.com/garthdw/launcher-plugins). You can also [browse them in the settings window](external-plugins/marketplace.md#install-a-plugin). A running Launcher loads the change after `plugin install`, `plugin remove` or `plugin sync`.
 
 ## Exit status
 

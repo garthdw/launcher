@@ -22,6 +22,7 @@ Each term has one meaning in the code and the docs. Use these words, and not the
 | action menu | The menu ⌘K opens of everything a result can do, main action first. | context menu, actions panel |
 | notice | A grey result with no action, which says why there's no answer yet. | error row |
 | plugin | A crate that answers queries, such as the calculator. | extension, provider |
+| marketplace | The reviewed external plugins listed in [garthdw/launcher-plugins](https://github.com/garthdw/launcher-plugins). The registry in the code. | store, catalogue |
 | shell | The native app for one platform, which draws results and runs actions. The macOS shell is Swift. | frontend, UI |
 | core | The shared Rust crates, and `launcher-core` in particular. | backend |
 | hotkey | A key combination that works in any app, such as ⌥Space. | shortcut, keybinding |
