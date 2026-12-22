@@ -17,9 +17,11 @@ use launcher_devtools::DevTools;
 use launcher_ext::{Discovered, ExternalPlugin, SharedEnv};
 
 mod commands;
+mod help;
 mod settings;
 
 use commands::Commands;
+pub use help::{Shell, help};
 use launcher_jwt::Jwt;
 use launcher_kagi::Kagi;
 use launcher_system_settings::SystemSettings;

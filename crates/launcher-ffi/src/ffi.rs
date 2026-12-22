@@ -517,6 +517,36 @@ pub fn run_command(arguments: Vec<String>) -> Option<i32> {
     launcher_plugins::run_command(&arguments)
 }
 
+/// A command the shell runs itself, for `help` to list.
+#[derive(uniffi::Record)]
+pub struct ShellCommand {
+    pub usage: String,
+    pub description: String,
+}
+
+/// What to print when `arguments` ask for help, with the shell's own `commands` among the shared
+/// ones: `None` when they don't. `log` is the file the log goes to without a stderr.
+#[uniffi::export]
+pub fn help(
+    arguments: Vec<String>,
+    version: String,
+    log: String,
+    commands: Vec<ShellCommand>,
+) -> Option<String> {
+    let commands = commands
+        .into_iter()
+        .map(|command| (command.usage, command.description))
+        .collect();
+    launcher_plugins::help(
+        &arguments,
+        launcher_plugins::Shell {
+            version,
+            log,
+            commands,
+        },
+    )
+}
+
 #[derive(Debug, uniffi::Error)]
 pub enum SettingsFileError {
     Unavailable { reason: String },

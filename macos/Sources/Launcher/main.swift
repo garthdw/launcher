@@ -1462,7 +1462,7 @@ func log(_ message: String) {
 do {
     // A block, so `arguments` stays local rather than a global every file could see.
     let arguments = Array(CommandLine.arguments.dropFirst())
-    if let status = loginCommand(arguments) ?? settingsCommand(arguments) ?? runCommand(arguments: arguments) {
+    if let status = helpCommand(arguments) ?? loginCommand(arguments) ?? settingsCommand(arguments) ?? runCommand(arguments: arguments) {
         exit(status)
     }
 }

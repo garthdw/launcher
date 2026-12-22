@@ -13,12 +13,14 @@ The binary inside the app, `Launcher.app/Contents/MacOS/Launcher`, runs these co
 ~/Applications/Launcher.app/Contents/MacOS/Launcher login status
 ```
 
-Without a command, the binary starts Launcher.
+Without a command, the binary starts Launcher. `--help` lists the commands, the environment variables and the folders this copy uses.
 
 ## Commands
 
 | Command | Does |
 |---------|------|
+| `--help`, `-h`, `help` | Prints the version, the commands, the environment variables, and where the settings, plugins, their data, the cache and the log are. |
+| `config --help`, `help config` | Prints the help for one command. |
 | `login on` | Opens this copy of Launcher at login. |
 | `login off` | Stops opening Launcher at login. |
 | `login status` | Prints `enabled`, `not registered`, `requires approval` or `not found`. |
