@@ -1,6 +1,6 @@
 //! Reloading after the settings window writes a setting keeps external plugins running unless
-//! what they're started from changed; ⌘R restarts them. Its own process, since the config
-//! folder comes from the environment.
+//! what they're started from changed, such as the version the marketplace installed; ⌘R
+//! restarts them. Its own process, since the config folder comes from the environment.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -56,7 +56,7 @@ fn starts_after_query(launcher: &mut Launcher, folder: &Path, at_least: usize) -
 }
 
 #[test]
-fn a_reload_after_a_write_keeps_external_plugins_that_didnt_change()
+fn a_reload_after_a_write_restarts_only_external_plugins_that_changed()
 -> Result<(), Box<dyn std::error::Error>> {
     let folder = tempfile::tempdir()?;
     plugin(folder.path())?;
@@ -76,10 +76,21 @@ fn a_reload_after_a_write_keeps_external_plugins_that_didnt_change()
         "only a built-in plugin's table changed"
     );
 
-    launcher.reload();
+    fs::write(
+        folder.path().join("plugins/counting/.launcher-installed"),
+        "another version",
+    )?;
+    launcher.reload_changed();
     assert_eq!(
         starts_after_query(&mut launcher, folder.path(), 2),
         2,
+        "the marketplace updated it, though its manifest is the same"
+    );
+
+    launcher.reload();
+    assert_eq!(
+        starts_after_query(&mut launcher, folder.path(), 3),
+        3,
         "⌘R restarts it, though nothing changed"
     );
     Ok(())

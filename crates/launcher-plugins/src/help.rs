@@ -38,19 +38,11 @@ pub fn help(arguments: &[String], shell: Shell) -> Option<String> {
 
 /// The shell's own commands, then the shared ones.
 fn commands(mut commands: Vec<(String, String)>) -> Vec<(String, String)> {
-    commands.extend(
-        [
-            (
-                "config init",
-                "write the settings file, every setting commented out",
-            ),
-            (
-                "plugin schema",
-                "print the JSON schema for plugin.toml manifests",
-            ),
-        ]
-        .map(owned),
-    );
+    commands.push(owned((
+        "config init",
+        "write the settings file, every setting commented out",
+    )));
+    commands.extend(launcher_marketplace::COMMANDS.map(owned));
     for name in SECRETS {
         commands.push((
             format!("secret set {name}"),
@@ -75,6 +67,10 @@ fn help_in(shell: Shell, config: Option<&Path>, cache: Option<&Path>) -> String 
             "keep settings, plugins and their data here, not in ~/.config/launcher",
         ),
         ("LAUNCHER_OPEN", "open the panel at launch with this query"),
+        (
+            "LAUNCHER_REGISTRY",
+            "find plugins in the index at this address",
+        ),
         (
             "RUST_BACKTRACE",
             "set to 1 to log a backtrace when a plugin crashes",
@@ -148,12 +144,13 @@ mod tests {
         for expected in [
             "Launcher 1.2.3\n",
             "without a command, starts the app",
-            "  login status        say whether it opens at login\n",
-            "  config init         write",
-            "  plugin schema       print",
-            "  secret remove kagi  remove",
+            "  login status                 say whether it opens at login\n",
+            "  config init                  write",
+            "  plugin install NAME [--yes]  install",
+            "  secret remove kagi           remove",
             "LAUNCHER_CONFIG_DIR",
             "LAUNCHER_OPEN",
+            "LAUNCHER_REGISTRY",
             "/moved/config.toml\n",
             "/moved/plugins/<folder>/plugin.toml\n",
             "/moved/data/<name>\n",

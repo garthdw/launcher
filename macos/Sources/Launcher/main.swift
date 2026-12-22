@@ -1479,6 +1479,12 @@ do {
     // A block, so `arguments` stays local rather than a global every file could see.
     let arguments = Array(CommandLine.arguments.dropFirst())
     if let status = helpCommand(arguments) ?? loginCommand(arguments) ?? settingsCommand(arguments) ?? runCommand(arguments: arguments) {
+        if arguments.first == "plugin", ["install", "remove", "sync"].contains(arguments.dropFirst().first) {
+            // A launcher already running loads the plugins as they are now.
+            DistributedNotificationCenter.default().postNotificationName(
+                reloadSettingsNotification, object: nil, userInfo: nil, deliverImmediately: true
+            )
+        }
         exit(status)
     }
 }

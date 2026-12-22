@@ -10,11 +10,11 @@ use std::collections::BTreeMap;
 
 use launcher_core::{
     Action, Fallback, Group, Icon, Item, Plugin, PluginId, Plugins, ResultsChanged, Selection,
-    Setting, cache_directory, config_directory, log, log_panics_without_their_messages, throttle,
+    cache_directory, config_directory, log, log_panics_without_their_messages, throttle,
 };
 use launcher_cron::Cron;
 use launcher_devtools::DevTools;
-use launcher_ext::{Discovered, ExternalPlugin, SharedEnv};
+use launcher_ext::{Discovered, ExternalPlugin, SharedEnv, declared};
 
 mod commands;
 mod help;
@@ -41,7 +41,7 @@ const SECRETS: [&str; 1] = [launcher_kagi::SECRET];
 pub fn run_command(arguments: &[String]) -> Option<i32> {
     launcher_config::run_command(arguments)
         .or_else(|| launcher_secret::run_command(arguments, &SECRETS))
-        .or_else(|| launcher_ext::run_command(arguments))
+        .or_else(|| launcher_marketplace::run_command(arguments))
         .or_else(|| refuse_unknown_command(arguments))
 }
 
@@ -505,19 +505,6 @@ fn load() -> (Vec<Discovered>, Vec<String>, Result<Config, String>) {
     };
     let loaded = launcher_config::load(&declared(&discovered));
     (discovered, problems, loaded)
-}
-
-/// The settings each external plugin's manifest declares, by plugin name.
-pub(crate) fn declared(discovered: &[Discovered]) -> BTreeMap<String, Vec<Setting>> {
-    discovered
-        .iter()
-        .map(|plugin| {
-            (
-                plugin.manifest.name.clone(),
-                plugin.manifest.settings.clone(),
-            )
-        })
-        .collect()
 }
 
 /// Starts the `discovered` plugins the settings turn on, in the places after the built-in ones.

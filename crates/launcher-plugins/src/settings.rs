@@ -5,8 +5,9 @@
 use std::collections::BTreeMap;
 
 use launcher_core::{Icon, Setting, SettingKind, SettingValue};
+use launcher_ext::declared;
 
-use crate::{PLACES, declared, load};
+use crate::{PLACES, load};
 
 /// A table of the config file and the settings it takes.
 #[derive(Clone, Debug, PartialEq)]

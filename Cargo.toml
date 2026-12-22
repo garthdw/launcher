@@ -18,6 +18,7 @@ launcher-devtools = { path = "crates/launcher-devtools" }
 launcher-ext = { path = "crates/launcher-ext" }
 launcher-jwt = { path = "crates/launcher-jwt" }
 launcher-kagi = { path = "crates/launcher-kagi" }
+launcher-marketplace = { path = "crates/launcher-marketplace" }
 launcher-plugins = { path = "crates/launcher-plugins" }
 launcher-secret = { path = "crates/launcher-secret" }
 launcher-system-settings = { path = "crates/launcher-system-settings" }
@@ -25,6 +26,7 @@ launcher-window = { path = "crates/launcher-window" }
 attohttpc = { version = "0.32.0", default-features = false, features = ["tls-rustls-webpki-roots"] }
 base64 = "0.23.1"
 croner = { version = "5.0.2", default-features = false, features = ["std", "jiff"] }
+flate2 = "1.1.11"
 jiff = "1.1.1"
 libc = "0.2.191"
 md-5 = { version = "0.11.0", default-features = false }
@@ -39,6 +41,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 sha1 = { version = "0.11.0", default-features = false }
 sha2 = { version = "0.11.3", default-features = false }
+tar = { version = "0.4.47", default-features = false }
 tempfile = "3.27.0"
 # Reading only: `display` would add the writer.
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }

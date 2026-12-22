@@ -129,6 +129,7 @@ Each [window action](window-management.md) has a hotkey. Set one to `"none"` to 
 |------|-------|
 | `~/.config/launcher/config.toml` | The settings. |
 | `~/.config/launcher/plugins/` | [External plugins](external-plugins/_index.md), one folder per plugin. |
+| `~/.config/launcher/plugins.lock` | The exact version of each plugin installed with [`plugin install`](command-line.md#commands). Keep it with your settings to install the same ones on another Mac. |
 | `~/.config/launcher/data/` | What external plugins keep, one folder per plugin. |
 | `~/.config/launcher/frecency` | How often and how recently you opened each app. |
 | `~/Library/Caches/dev.dewet.launcher` | Exchange rates, which Launcher downloads again if they're gone. |
