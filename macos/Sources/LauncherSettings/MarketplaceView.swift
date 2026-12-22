@@ -28,6 +28,10 @@ struct MarketplaceView: View {
         case update = "Update"
         case remove = "Remove"
         case enable = "Enable Anyway"
+
+        func phrase(_ title: String) -> String {
+            self == .enable ? "Enable \(title) anyway" : "\(rawValue) \(title)"
+        }
     }
 
     var body: some View {
@@ -77,11 +81,12 @@ struct MarketplaceView: View {
         }
         .task(id: visits) { await load() }
         .confirmationDialog(
-            question.map { "\($0.action.rawValue) \($0.plugin.title)?" } ?? "",
+            question.map { "\($0.action.phrase($0.plugin.title))?" } ?? "",
             isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }),
             presenting: question
         ) { question in
-            Button(question.action.rawValue) { run(question) }
+            // Not the default button, so Return alone doesn't run a revoked plugin.
+            Button(question.action.rawValue, role: question.action == .enable ? .destructive : nil) { run(question) }
         } message: { question in
             markdown(consequences(question))
         }
@@ -148,7 +153,7 @@ struct MarketplaceView: View {
 
     private func button(_ action: PluginAction, _ plugin: MarketplacePlugin) -> some View {
         Button("\(action.rawValue)…") { ask(action, plugin) }
-            .accessibilityLabel("\(action.rawValue) \(plugin.title)")
+            .accessibilityLabel(action.phrase(plugin.title))
     }
 
     private func consequences(_ question: Question) -> String {
