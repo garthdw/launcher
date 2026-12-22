@@ -612,7 +612,8 @@ fn updates_are_noticed_until_installed() -> Tested {
 
     let index = index_revoking(&second, &[])?;
     registry.serve("/index.json", Answer::Body(index));
-    marketplace.check_updates()?;
+    // Browsing the marketplace is a check too.
+    marketplace.listing()?;
     assert_eq!(marketplace.last_notice(), notice("1 plugin revoked", true));
     Ok(())
 }

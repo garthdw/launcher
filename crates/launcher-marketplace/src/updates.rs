@@ -1,6 +1,7 @@
 //! Which installed plugins the registry has a newer version of, or has revoked: checked in a
 //! process of its own, and kept in the cache folder for the running launcher to read.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -9,7 +10,7 @@ use launcher_core::{log, write_whole, written_within};
 use launcher_ext::RECEIPT_FILE;
 use serde::{Deserialize, Serialize};
 
-use crate::{Index, Marketplace, Pin};
+use crate::{Index, Installed, Marketplace, Pin, names};
 
 pub(crate) const UPDATES_FILE: &str = "plugin-updates.json";
 const LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
@@ -44,13 +45,39 @@ impl Marketplace {
     /// Asks the registry which plugins to update or remove, and keeps the answer for `notice`.
     pub(crate) fn check_updates(&self) -> Result<Vec<Update>, String> {
         let locked = self.locked()?;
-        let mut updates = Vec::new();
-        if !locked.is_empty() {
-            let index = self.index()?;
-            for pin in &locked {
-                updates.extend(self.update(pin, &index)?);
-            }
+        if locked.is_empty() {
+            return Ok(self.keep(Vec::new()));
         }
+        let index = self.index()?;
+        let installed = self.installed_by_name(names(&locked))?;
+        Ok(self.keep_updates(&locked, &index, &installed))
+    }
+
+    /// Keeps which of `locked` to update or remove, as `index` has it.
+    pub(crate) fn keep_updates(
+        &self,
+        locked: &[Pin],
+        index: &Index,
+        installed: &BTreeMap<&str, Installed>,
+    ) -> Vec<Update> {
+        let updates = locked.iter().filter_map(|pin| {
+            let installed = installed.get(pin.name.as_str())?;
+            let version = installed.version()?;
+            let revoked = index.revoked(&pin.name, version).map(str::to_owned);
+            let newer = index
+                .plugins
+                .iter()
+                .any(|entry| entry.pin.name == pin.name && entry.updates(installed));
+            (newer || revoked.is_some()).then(|| Update {
+                name: pin.name.clone(),
+                sha256: version.to_owned(),
+                revoked,
+            })
+        });
+        self.keep(updates.collect())
+    }
+
+    fn keep(&self, updates: Vec<Update>) -> Vec<Update> {
         let checked = Checked {
             directory: self.directory.clone(),
             updates,
@@ -63,24 +90,7 @@ impl Marketplace {
         if let Err(error) = kept {
             log!("can't write {}: {error}", self.updates_path.display());
         }
-        Ok(checked.updates)
-    }
-
-    fn update(&self, pin: &Pin, index: &Index) -> Result<Option<Update>, String> {
-        let installed = self.installed(&pin.name)?;
-        let Some(version) = installed.version() else {
-            return Ok(None);
-        };
-        let revoked = index.revoked(&pin.name, version).map(str::to_owned);
-        let newer = index
-            .plugins
-            .iter()
-            .any(|entry| entry.pin.name == pin.name && entry.updates(&installed));
-        Ok((newer || revoked.is_some()).then(|| Update {
-            name: pin.name.clone(),
-            sha256: version.to_owned(),
-            revoked,
-        }))
+        checked.updates
     }
 
     /// Whether a plugin is installed and `last` was over a day ago.

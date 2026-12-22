@@ -32,7 +32,7 @@ Without a command, the binary starts Launcher. `--help` lists the commands, the 
 | `plugin install NAME` | Installs a plugin after saying what it needs, may do and changes in the settings file, or updates it to the marketplace's version. `--yes` skips the question. |
 | `plugin remove NAME` | Removes a plugin that `plugin install` installed, keeping its settings and data. Offers to take its rows out of `fallbacks`, which `--yes` does without asking. |
 | `plugin list` | Lists the plugins in `plugins.lock`, and the state of each: installed, missing or edited. |
-| `plugin outdated` | Lists the installed plugins that the marketplace has an update for, and those whose version it revoked, with the reason. Leaves out an update that needs a later Launcher, and a plugin whose files you changed. |
+| `plugin outdated` | Checks for updates now. Lists the installed plugins that the marketplace has an update for, and those whose version it revoked, with the reason. Leaves out an update that needs a later Launcher, and a plugin whose files you changed. |
 | `plugin sync` | Installs the plugins `plugins.lock` lists, at the same versions, such as on another Mac. Refuses a version the marketplace revoked. |
 | `plugin hash FOLDER` | Prints the hash of a plugin's files, as the marketplace lists it. |
 | `plugin schema` | Prints the JSON schema for external plugins' `plugin.toml` manifests. |

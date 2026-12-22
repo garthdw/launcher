@@ -29,7 +29,7 @@ When a new version renames or drops a setting, the update changes your settings 
 
 The marketplace can revoke a version, such as one found to be harmful. If you have it, the panel says `1 plugin revoked`, and the marketplace page says why. Update or remove the plugin: Launcher doesn't turn it off by itself.
 
-To stop the daily check, set [`check_plugin_updates = false`](../configuration.md#top-level).
+To check now, open the marketplace, or press ⌘R there. To stop the daily check, set [`check_plugin_updates = false`](../configuration.md#top-level).
 
 ## Add a plugin yourself
 
