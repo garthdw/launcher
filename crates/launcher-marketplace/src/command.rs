@@ -13,16 +13,35 @@ use launcher_ext::process::{has_all_requires, resolve_login_path};
 
 use crate::{Entry, Installed, Marketplace, tree};
 
-const USAGE: &str = "usage: plugin COMMAND
-  search [TEXT]           lists the registry's plugins
-  install NAME [--yes]    installs a plugin, or updates it to the registry's version
-  remove NAME [--yes]     removes a plugin, keeping its settings and data
-  list                    lists the plugins in plugins.lock
-  outdated                lists the plugins the registry has another version of
-  sync                    installs what plugins.lock lists and isn't there
-  hash FOLDER             prints the hash the registry lists a plugin's files by
-  schema                  prints the JSON schema for plugin.toml manifests
---yes goes ahead without asking.";
+/// The `plugin` commands, each with what it does, for a shell's help.
+pub const COMMANDS: [(&str, &str); 8] = [
+    ("plugin search [TEXT]", "list the registry's plugins"),
+    (
+        "plugin install NAME [--yes]",
+        "install a plugin, or update it; --yes skips the question",
+    ),
+    (
+        "plugin remove NAME [--yes]",
+        "remove a plugin, keeping its settings and data",
+    ),
+    ("plugin list", "list the plugins in plugins.lock"),
+    (
+        "plugin outdated",
+        "list the plugins the registry has another version of",
+    ),
+    (
+        "plugin sync",
+        "install what plugins.lock lists and isn't there",
+    ),
+    (
+        "plugin hash FOLDER",
+        "print the hash the registry lists a plugin's files by",
+    ),
+    (
+        "plugin schema",
+        "print the JSON schema for plugin.toml manifests",
+    ),
+];
 
 /// Runs `plugin` commands before the shell starts its UI: `None` when `arguments` aren't one,
 /// else the exit status.
@@ -49,7 +68,10 @@ pub fn run_command(arguments: &[String]) -> Option<i32> {
             Ok(())
         }
         _ => {
-            eprintln!("{USAGE}");
+            eprintln!("usage:");
+            for (usage, description) in COMMANDS {
+                eprintln!("  {usage:27}  {description}");
+            }
             return Some(64);
         }
     };

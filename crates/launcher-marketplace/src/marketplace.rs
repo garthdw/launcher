@@ -16,7 +16,7 @@ use launcher_ext::{Discovered, RECEIPT_FILE};
 use serde::Deserialize;
 use url::Url;
 
-pub use command::run_command;
+pub use command::{COMMANDS, run_command};
 
 /// Where the registry's index will be published, by CI from its reviewed `main`.
 const INDEX_URL: &str =

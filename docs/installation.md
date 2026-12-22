@@ -17,6 +17,8 @@ brew install garthdw/tap/launcher
 
 Then open Launcher, and press ⌥Space. The panel opens.
 
+Homebrew also links `launcher`, for the [command line](command-line.md).
+
 `brew upgrade` installs new releases. Each release has the same signature, so macOS keeps the Accessibility permission.
 
 ## Install the release
@@ -60,7 +62,7 @@ To update, download the new release and replace the app. Each release has the sa
    just install
    ```
 
-   This builds `Launcher.app`, quits any copy that's running, installs it as `~/Applications/Launcher.app` and opens it.
+   This builds `Launcher.app`, quits any copy that's running, installs it as `~/Applications/Launcher.app` and opens it. It also links `~/.local/bin/launcher` to it, for the [command line](command-line.md), unless that file exists.
 
 3. Press ⌥Space. The panel opens.
 

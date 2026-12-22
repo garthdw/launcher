@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Bundles the app with scripts/bundle, installs it as ~/Applications/Launcher.app and starts it.
 # Any running copy is quit first, the installed one or a dev build, since only one can hold ⌥Space.
+# Links ~/.local/bin/launcher to it, unless something else is there.
 # Set MAC_APP_SIGN (see the README), or macOS asks again for the Accessibility permission after
 # every install.
 set -euo pipefail
@@ -48,6 +49,21 @@ done <<<"$running"
 
 if [[ -e $installed ]]; then mv "$installed" "$staging/previous.app"; fi
 mv "$staging/Launcher.app" "$installed"
+
+binary=$installed/Contents/MacOS/Launcher
+link=~/.local/bin/launcher
+if [[ ! -e $link && ! -L $link ]]; then
+  mkdir -p "$(dirname "$link")"
+  ln -s "$binary" "$link"
+  echo "linked $link to $binary"
+elif [[ $(readlink "$link") != "$binary" ]]; then
+  echo "left $link as it is, since it isn't a link to $binary" >&2
+fi
+case ":$PATH:" in
+  *":$HOME/.local/bin:"*) ;;
+  *) echo "add ~/.local/bin to your PATH to run launcher" >&2 ;;
+esac
+
 # `open` passes on this shell's environment, so start the app with only what a Finder launch
 # gets, keeping variables like LAUNCHER_OPEN out of it.
 env -i HOME="$HOME" USER="$USER" LOGNAME="${LOGNAME:-$USER}" ${TMPDIR:+TMPDIR="$TMPDIR"} \

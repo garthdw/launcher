@@ -15,7 +15,7 @@ just                                         # bundle, stop any running copy, ru
 just run '100 N to lbf'                      # the same, opening the panel with this query
 scripts/bundle                               # macOS: Rust core, Swift bindings, signed target/release/Launcher.app
 swift test --package-path macos              # the Swift shell's tests, after scripts/bundle
-scripts/install                              # bundle, install as ~/Applications/Launcher.app, quit any running copy and open it
+scripts/install                              # bundle, install as ~/Applications/Launcher.app, quit any running copy, link ~/.local/bin/launcher if absent, and open it
 LAUNCHER_OPEN='100 N to lbf' target/release/Launcher.app/Contents/MacOS/Launcher   # open the panel at launch
 target/release/Launcher.app/Contents/MacOS/Launcher config init   # write ~/.config/launcher/config.toml, every setting commented out
 target/release/Launcher.app/Contents/MacOS/Launcher login status   # launch at login: on, off or status; registers this copy of the app
