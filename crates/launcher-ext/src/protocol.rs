@@ -42,12 +42,18 @@ pub struct Context {
     /// Every setting the manifest declares, at the value `config.toml` gives it or its default.
     #[serde(default)]
     pub settings: Map<String, Value>,
+    /// A folder of the plugin's own to keep data in, which exists by the time it's sent.
+    pub data_directory: PathBuf,
 }
 
 impl Context {
     /// The context of a plugin that declares `declared` and has `set` in `config.toml`. A value
     /// that no longer fits a changed declaration gives way to its default.
-    pub fn new(declared: &[Setting], set: &BTreeMap<String, SettingValue>) -> Self {
+    pub fn new(
+        declared: &[Setting],
+        set: &BTreeMap<String, SettingValue>,
+        data_directory: PathBuf,
+    ) -> Self {
         let platform = if cfg!(target_os = "macos") {
             "macos"
         } else {
@@ -72,6 +78,7 @@ impl Context {
         Self {
             platform: platform.into(),
             settings,
+            data_directory,
         }
     }
 }
@@ -443,7 +450,7 @@ mod tests {
             1,
             "pr",
             "fix",
-            Context::new(&[], &BTreeMap::new()),
+            Context::new(&[], &BTreeMap::new(), PathBuf::from("/data/gh")),
         ))?;
         assert!(!line.contains('\n'));
         let decoded: Value = serde_json::from_str(&line)?;
@@ -452,6 +459,7 @@ mod tests {
         assert_eq!(decoded["method"], "query");
         assert_eq!(decoded["contribution"], "pr");
         assert_eq!(decoded["query"], "fix");
+        assert_eq!(decoded["context"]["data_directory"], "/data/gh");
         Ok(())
     }
 
@@ -566,7 +574,13 @@ mod tests {
             ("limit".to_owned(), SettingValue::Integer(99)),
             ("gone".to_owned(), SettingValue::Bool(true)),
         ]);
-        let request = Request::invoke(1, "open", None, None, Context::new(&declared, &set));
+        let request = Request::invoke(
+            1,
+            "open",
+            None,
+            None,
+            Context::new(&declared, &set, PathBuf::new()),
+        );
         let line: Value = serde_json::from_str(&serde_json::to_string(&request)?)?;
         assert_eq!(
             line["context"]["settings"],

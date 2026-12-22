@@ -128,10 +128,11 @@ Each [window action](window-management.md) has a hotkey. Set one to `"none"` to 
 |------|-------|
 | `~/.config/launcher/config.toml` | The settings. |
 | `~/.config/launcher/plugins/` | [External plugins](external-plugins/_index.md), one folder per plugin. |
+| `~/.config/launcher/data/` | What external plugins keep, one folder per plugin. |
 | `~/.config/launcher/frecency` | How often and how recently you opened each app. |
 | `~/Library/Caches/dev.dewet.launcher` | Exchange rates, which Launcher downloads again if they're gone. |
 | The login keychain, service `dev.dewet.launcher` | The Kagi API token. |
 
-To keep the settings and frecency somewhere else, set `LAUNCHER_CONFIG_DIR` to a folder. See the [command line](command-line.md#environment-variables).
+To keep the settings, plugins, their data and frecency somewhere else, set `LAUNCHER_CONFIG_DIR` to a folder. See the [command line](command-line.md#environment-variables).
 
 Launch at login isn't in the file, because macOS keeps it. See [Open at login](installation.md#open-at-login).

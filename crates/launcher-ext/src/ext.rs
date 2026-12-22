@@ -56,6 +56,8 @@ pub fn run_command(arguments: &[String]) -> Option<i32> {
 pub struct Discovered {
     pub manifest: Manifest,
     pub directory: PathBuf,
+    /// Where the plugin keeps its data: `data/<name>`, beside the plugins folder.
+    pub data_directory: PathBuf,
 }
 
 /// Scans `plugins_dir` for `<subdir>/plugin.toml`, returning valid plugins sorted by folder name
@@ -107,6 +109,7 @@ pub fn discover(plugins_dir: &Path) -> (Vec<Discovered>, Vec<String>) {
                     continue;
                 }
                 discovered.push(Discovered {
+                    data_directory: plugins_dir.with_file_name("data").join(&manifest.name),
                     manifest,
                     directory,
                 });
@@ -447,7 +450,11 @@ impl ExternalPlugin {
         env: SharedEnv,
         changed: ResultsChanged,
     ) -> Self {
-        let context = Context::new(&discovered.manifest.settings, set);
+        let context = Context::new(
+            &discovered.manifest.settings,
+            set,
+            discovered.data_directory,
+        );
         Self {
             manifest: Arc::new(discovered.manifest),
             directory: Arc::new(discovered.directory),
@@ -1069,6 +1076,10 @@ fn send(
 ) -> Result<Response, String> {
     let executable = find_executable(&manifest.exec, directory, path_env)
         .ok_or_else(|| format!("Executable `{}` not found", manifest.exec))?;
+    if let Some(Context { data_directory, .. }) = &request.context {
+        fs::create_dir_all(data_directory)
+            .map_err(|error| format!("Can't create {}: {error}", data_directory.display()))?;
+    }
     match manifest.mode {
         Mode::Oneshot => call_oneshot(
             &executable,
@@ -1208,6 +1219,7 @@ mod tests {
         let env = SharedEnv::with_path(std::env::var_os("PATH").unwrap_or_default());
         let plugin = ExternalPlugin::new(
             Discovered {
+                data_directory: dir.join("data").join(&manifest.name),
                 manifest,
                 directory: dir.to_path_buf(),
             },
@@ -1378,6 +1390,31 @@ esac
         rx.recv_timeout(Duration::from_secs(2))?;
         assert_eq!(plugin.take_action(), Some(Action::Copy("invoked!".into())));
         assert_eq!(plugin.take_action(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_plugin_keeps_data_in_the_folder_its_requests_name()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (mut plugin, receiver) = make_plugin(
+            folder.path(),
+            "name = \"notes\"\nexec = \"notes.sh\"\n[[command]]\nid = \"add\"\ntitle = \"Add\"\ninvoke = \"add\"\n",
+            "notes.sh",
+            r#"#!/bin/sh
+read -r line
+data=$(printf '%s' "$line" | sed -n 's/.*"data_directory":"\([^"]*\)".*/\1/p')
+echo note >>"$data/notes" && printf '{"id":1,"action":{"copy":"kept"}}\n'
+"#,
+        )?;
+        let items = plugin.query("add");
+        plugin.invoke("add", &items[0]);
+        receiver.recv_timeout(Duration::from_secs(2))?;
+        assert_eq!(plugin.take_action(), Some(Action::Copy("kept".into())));
+        assert_eq!(
+            fs::read_to_string(folder.path().join("data/notes/notes"))?,
+            "note\n"
+        );
         Ok(())
     }
 

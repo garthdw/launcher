@@ -42,7 +42,7 @@ Without a command, the binary starts Launcher.
 
 | Variable | Does |
 |----------|------|
-| `LAUNCHER_CONFIG_DIR` | Keeps the settings file and frecency in this folder, instead of `~/.config/launcher`. Use it to try settings, or to run Launcher without yours. |
+| `LAUNCHER_CONFIG_DIR` | Keeps the settings file, external plugins, their data and frecency in this folder, instead of `~/.config/launcher`. Use it to try settings, or to run Launcher without yours. |
 | `LAUNCHER_OPEN` | Opens the panel at launch with this query, such as `LAUNCHER_OPEN='100 N to lbf'`. |
 | `RUST_BACKTRACE` | Set to `1` to log a backtrace when a plugin crashes. |
 
