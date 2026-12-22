@@ -587,15 +587,26 @@ fn check_external(
 /// `~/.config/launcher/config.toml`.
 pub fn path() -> Result<PathBuf, String> {
     config_directory()
-        .map(|directory| directory.join("config.toml"))
+        .map(|directory| directory.join(FILE))
         .ok_or_else(|| "no home folder, so no config file".into())
 }
+
+/// The config file's name, in `config_directory`.
+const FILE: &str = "config.toml";
 
 /// The settings in the config file, or the defaults without one, with external plugins' tables
 /// checked against the settings their manifests `declared`. The error says why the file can't be
 /// used, naming it.
 pub fn load(declared: &BTreeMap<String, Vec<Setting>>) -> Result<Config, String> {
     read(&path()?, declared)
+}
+
+/// As `load`, from the config file in `directory`.
+pub fn load_in(
+    directory: &Path,
+    declared: &BTreeMap<String, Vec<Setting>>,
+) -> Result<Config, String> {
+    read(&directory.join(FILE), declared)
 }
 
 fn read(path: &Path, declared: &BTreeMap<String, Vec<Setting>>) -> Result<Config, String> {
@@ -742,14 +753,40 @@ pub fn set(
     default: &SettingValue,
     declared: &BTreeMap<String, Vec<Setting>>,
 ) -> Result<(), String> {
-    let path = path()?;
-    let text = match fs::read_to_string(&path) {
+    set_at(&path()?, table, key, value, default, declared)
+}
+
+/// Sets the fallbacks in `directory`'s config file, as `set` does.
+pub fn set_fallbacks_in(
+    directory: &Path,
+    fallbacks: Vec<String>,
+    declared: &BTreeMap<String, Vec<Setting>>,
+) -> Result<(), String> {
+    set_at(
+        &directory.join(FILE),
+        &[],
+        "fallbacks",
+        &SettingValue::List(fallbacks),
+        &SettingValue::List(Config::default().fallbacks),
+        declared,
+    )
+}
+
+fn set_at(
+    path: &Path,
+    table: &[&str],
+    key: &str,
+    value: &SettingValue,
+    default: &SettingValue,
+    declared: &BTreeMap<String, Vec<Setting>>,
+) -> Result<(), String> {
+    let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => DEFAULT_FILE.to_owned(),
         Err(error) => return Err(format!("can't read {}: {error}", path.display())),
     };
     let edited = checked_edit(&text, table, key, value, default, declared)?;
-    write_whole(&path, &edited).map_err(|error| format!("can't write {}: {error}", path.display()))
+    write_whole(path, &edited).map_err(|error| format!("can't write {}: {error}", path.display()))
 }
 
 /// `text` edited as `set` describes, unless the edit breaks the file, since a mistake rejects the

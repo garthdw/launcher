@@ -15,7 +15,9 @@ use std::thread;
 use std::time::Duration;
 
 use launcher_core::fuzzy::Matcher;
-use launcher_core::{Action, Icon, Item, Plugin, ResultsChanged, Section, SettingValue, log};
+use launcher_core::{
+    Action, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingValue, log,
+};
 use serde_json::Value;
 
 use crate::manifest::{MANIFEST_FILE, Manifest, Mode};
@@ -121,6 +123,19 @@ pub fn discover(plugins_dir: &Path) -> (Vec<Discovered>, Vec<String>) {
     }
 
     (discovered, problems)
+}
+
+/// The settings each external plugin's manifest declares, by plugin name.
+pub fn declared(discovered: &[Discovered]) -> BTreeMap<String, Vec<Setting>> {
+    discovered
+        .iter()
+        .map(|plugin| {
+            (
+                plugin.manifest.name.clone(),
+                plugin.manifest.settings.clone(),
+            )
+        })
+        .collect()
 }
 
 /// Login-shell `PATH` shared across all external plugins, resolved once on a background thread.
