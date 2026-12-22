@@ -1,7 +1,9 @@
 use std::cmp::Reverse;
 use std::ffi::OsString;
 use std::fmt;
+use std::fs;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -436,6 +438,25 @@ pub fn cache_directory() -> Option<PathBuf> {
     } else {
         home.join(".cache/launcher")
     })
+}
+
+/// Writes `text` to `path` through a file beside it, so a process reading it meanwhile sees the
+/// old file or the new one, never half of one. Where `path` is a link, such as into a dotfiles
+/// repository, it stays one and the file it leads to is written.
+pub fn write_whole(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(directory) = path.parent() {
+        fs::create_dir_all(directory)?;
+    }
+    let path = match fs::canonicalize(path) {
+        Ok(target) => target,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => path.to_owned(),
+        Err(error) => return Err(error),
+    };
+    let mut writing = path.as_os_str().to_owned();
+    writing.push(".writing");
+    let writing = PathBuf::from(writing);
+    fs::write(&writing, text)?;
+    fs::rename(&writing, path)
 }
 
 /// Writes a line to the log, which is stderr. Unlike `eprintln!`, a failed write doesn't panic:
@@ -1089,6 +1110,30 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
+
+    #[test]
+    fn writing_replaces_the_whole_file_leaving_nothing_beside_it() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("launcher/config.toml");
+        write_whole(&path, "menu_bar = true\n")?;
+        write_whole(&path, "hotkey = \"cmd+space\"\n")?;
+        assert_eq!(fs::read_to_string(&path)?, "hotkey = \"cmd+space\"\n");
+        assert_eq!(fs::read_dir(folder.path().join("launcher"))?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn writing_through_a_link_keeps_the_link() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let kept = folder.path().join("dotfiles.toml");
+        fs::write(&kept, "old")?;
+        let link = folder.path().join("config.toml");
+        std::os::unix::fs::symlink(&kept, &link)?;
+        write_whole(&link, "new")?;
+        assert!(fs::symlink_metadata(&link)?.is_symlink());
+        assert_eq!(fs::read_to_string(kept)?, "new");
+        Ok(())
+    }
 
     #[test]
     fn a_burst_of_changes_redraws_at_once_and_once_more_when_the_interval_ends() {

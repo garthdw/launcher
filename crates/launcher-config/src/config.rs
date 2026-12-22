@@ -8,7 +8,9 @@ use std::marker::PhantomData;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use launcher_core::{Hotkey, Key, Setting, SettingKind, SettingValue, config_directory, log};
+use launcher_core::{
+    Hotkey, Key, Setting, SettingKind, SettingValue, config_directory, log, write_whole,
+};
 use launcher_window::{Binding, DEFAULT_BINDINGS, WindowAction};
 use serde::Deserialize;
 use serde::de::{self, Deserializer};
@@ -806,19 +808,6 @@ fn checked_edit(
     }
 }
 
-/// Writes `text` to `path` through a file beside it, so the launcher, reading it meanwhile, sees
-/// the old file or the new one, never half of one.
-fn write_whole(path: &Path, text: &str) -> io::Result<()> {
-    if let Some(directory) = path.parent() {
-        fs::create_dir_all(directory)?;
-    }
-    let mut writing = path.as_os_str().to_owned();
-    writing.push(".writing");
-    let writing = PathBuf::from(writing);
-    fs::write(&writing, text)?;
-    fs::rename(&writing, path)
-}
-
 /// The config file, writing what `config init` does first when there's none, so an editor opens
 /// on every setting rather than an empty file.
 pub fn file_to_edit() -> Result<PathBuf, String> {
@@ -1191,17 +1180,6 @@ mod tests {
             message.starts_with(&format!("{}: ", path.display())),
             "{message}"
         );
-        Ok(())
-    }
-
-    #[test]
-    fn writing_replaces_the_whole_file_leaving_nothing_beside_it() -> io::Result<()> {
-        let folder = tempfile::tempdir()?;
-        let path = folder.path().join("launcher/config.toml");
-        write_whole(&path, "menu_bar = true\n")?;
-        write_whole(&path, "hotkey = \"cmd+space\"\n")?;
-        assert_eq!(fs::read_to_string(&path)?, "hotkey = \"cmd+space\"\n");
-        assert_eq!(fs::read_dir(folder.path().join("launcher"))?.count(), 1);
         Ok(())
     }
 

@@ -14,3 +14,6 @@ test-support = []
 
 [dependencies]
 pulldown-cmark.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
