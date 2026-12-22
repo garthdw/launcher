@@ -9,7 +9,8 @@
     "name": {
       "type": "string",
       "minLength": 1,
-      "description": "Unique plugin identifier, which also names its table, [plugins.<name>], in config.toml."
+      "pattern": "^[^./][^/]*$",
+      "description": "Unique plugin identifier, which also names its table, [plugins.<name>], in config.toml, and its data folder. Has no / and doesn't start with a dot."
     },
     "title": {
       "type": "string",

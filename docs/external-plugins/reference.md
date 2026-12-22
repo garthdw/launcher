@@ -21,7 +21,7 @@ Run `Launcher plugin schema` to print the JSON schema for `plugin.toml`.
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `name` | | Unique plugin name, which also names its table in `config.toml`, `[plugins.<name>]`. |
+| `name` | | Unique plugin name, which also names its table in `config.toml`, `[plugins.<name>]`, and its [data folder](#data). No `/`, and no `.` at the start. |
 | `title` | `name` | Group header shown in the panel. |
 | `description` | None | What the plugin does, shown under its settings in the settings window. The window draws inline Markdown such as `` `code` `` and `*emphasis*`, and keeps line breaks, so a TOML multi-line string can list items on lines of their own. A line starting with `- ` is a list item, drawn with a bullet. |
 | `icon` | `"plugin"` | The plugin's [icon](#icons), shown for its rows that name none and beside its name in the settings window. |
@@ -146,8 +146,8 @@ Launcher and the plugin exchange one JSON object per line over stdin and stdout.
 Launcher sends one request per line on stdin:
 
 ```json
-{"v":1,"id":1,"method":"query","contribution":"repos","query":"launcher","context":{"platform":"macos","settings":{"org":"acme"}}}
-{"v":1,"id":2,"method":"invoke","contribution":"run","arg":"now","data":{"key":"value"},"context":{"platform":"macos","settings":{"org":"acme"}}}
+{"v":1,"id":1,"method":"query","contribution":"repos","query":"launcher","context":{"platform":"macos","settings":{"org":"acme"},"data_directory":"/Users/me/.config/launcher/data/repos"}}
+{"v":1,"id":2,"method":"invoke","contribution":"run","arg":"now","data":{"key":"value"},"context":{"platform":"macos","settings":{"org":"acme"},"data_directory":"/Users/me/.config/launcher/data/repos"}}
 {"v":1,"id":2,"method":"cancel"}
 ```
 
@@ -155,7 +155,18 @@ Launcher sends one request per line on stdin:
 - `invoke`: runs a `[[command]]`, a non-dynamic `[[prefix]]`, a `[[fallback]]`, or an item's `{"invoke": "..."}` action or ⌘K entry, with that entry's contribution. Includes `arg` for prefixes and fallbacks, and `data` when the item provided it.
 - `cancel`: sent to a `persistent` plugin when the user types again, hides the panel or the request times out.
 
-A `query` or `invoke` carries `context`: the `platform`, `macos` or `linux`, and `settings`, an object holding every [setting](#settings) the manifest declares, empty when it declares none.
+A `query` or `invoke` carries `context`:
+
+- `platform`: `macos` or `linux`.
+- `settings`: an object holding every [setting](#settings) the manifest declares, empty when it declares none.
+- `data_directory`: the path of the plugin's [data folder](#data).
+
+### Data
+
+Each plugin has a folder to keep data in, such as a cache or history: `~/.config/launcher/data/<name>/`, or `$LAUNCHER_CONFIG_DIR/data/<name>/`. Launcher creates it before the first request, and sends its path in `context.data_directory`.
+
+- Write there, not in the plugin's own folder, which holds only its manifest, code and icons.
+- Launcher never deletes it. If you delete it, Launcher creates it again for the next request.
 
 ### Answers
 

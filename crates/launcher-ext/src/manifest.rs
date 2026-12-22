@@ -319,6 +319,12 @@ fn validate(manifest: &Manifest) -> Result<(), String> {
     if name.is_empty() || name != manifest.name {
         return Err("`name` must be non-empty without surrounding whitespace".into());
     }
+    // It names the plugin's data folder.
+    if name.starts_with('.') || name.contains('/') {
+        return Err(format!(
+            "`name` is \"{name}\": use one without `/` that doesn't start with `.`"
+        ));
+    }
     if RESERVED_NAMES.contains(&name) {
         return Err(format!("`{name}` is reserved for a built-in plugin"));
     }
@@ -648,6 +654,19 @@ mod tests {
             )),
             Err("duplicate setting `a`".into())
         );
+    }
+
+    #[test]
+    fn a_name_that_cant_be_a_folder_is_a_mistake() {
+        for name in ["../notes", "a/b", "..", ".notes"] {
+            let manifest = format!("name = \"{name}\"\nexec = \"x\"\n[[provider]]\nid = \"a\"\n");
+            assert_eq!(
+                parse(&manifest),
+                Err(format!(
+                    "`name` is \"{name}\": use one without `/` that doesn't start with `.`"
+                ))
+            );
+        }
     }
 
     #[test]
