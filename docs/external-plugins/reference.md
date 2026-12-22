@@ -235,7 +235,7 @@ icon = { image = "icon.svg", template = true }
 ```
 
 - An image's path is relative to the plugin's folder. An item's image can also be an absolute path, such as a downloaded picture in a cache. A manifest's must be inside the folder.
-- An image fits a square 28 points wide in a row, so make a PNG at least 56 pixels wide. A template image draws a little smaller, at the size of the symbols.
+- An image fits a square 28 points wide in a row, or 20 in the compact [density](../configuration.md), so make a PNG at least 56 pixels wide. A template image draws a little smaller, at the size of the symbols.
 - Launcher reads an image each time it draws its row. The file can be at most 1 MB.
 - An image that's missing, too large or unreadable shows the `"plugin"` symbol.
 

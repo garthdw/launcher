@@ -12,14 +12,58 @@ let started = CFAbsoluteTimeGetCurrent()
 /// Geometry shared by the list and the detail pane.
 enum Metrics {
     static let width: CGFloat = 640
-    static let headerHeight: CGFloat = 56
     static let panelRadius: CGFloat = 18
     /// How far rows and the detail's highlight sit inside the panel's edges.
     static let inset: CGFloat = 6
     /// Concentric with the panel: its radius less the inset.
     static let selectionRadius = panelRadius - inset
-    /// A row's icon, square.
-    static let icon: CGFloat = 28
+}
+
+/// The sizes the panel's density sets: its header, which holds the search field or a detail's
+/// title, and the results' group headers and rows.
+struct PanelMetrics: Equatable {
+    let header: CGFloat
+    let fieldSize: CGFloat
+    let fieldHeight: CGFloat
+    /// A group's name above its rows, which it sits close to.
+    let groupHeader: CGFloat
+    /// A row, whose icon and text are centred in it.
+    let row: CGFloat
+    /// Square.
+    let icon: CGFloat
+    let titleSize: CGFloat
+    let titleHeight: CGFloat
+    let subtitleSize: CGFloat
+    let subtitleHeight: CGFloat
+
+    static let comfortable = PanelMetrics(
+        header: 56, fieldSize: 20, fieldHeight: 26, groupHeader: 28,
+        row: 44, icon: 28, titleSize: 17, titleHeight: 22, subtitleSize: 13, subtitleHeight: 18
+    )
+    static let compact = PanelMetrics(
+        header: 44, fieldSize: 17, fieldHeight: 22, groupHeader: 24,
+        row: 32, icon: 20, titleSize: 14, titleHeight: 18, subtitleSize: 12, subtitleHeight: 16
+    )
+
+    /// Where something `height` tall goes to be centred in a row.
+    func centredInRow(_ height: CGFloat) -> CGFloat {
+        (row - height) / 2
+    }
+
+    /// Where something `height` tall goes to be centred in the header, from its bottom.
+    func centredInHeader(_ height: CGFloat) -> CGFloat {
+        (header - height) / 2
+    }
+}
+
+// Outside the struct, which keeps its memberwise initialiser.
+extension PanelMetrics {
+    init(_ density: Density) {
+        self = switch density {
+        case .comfortable: .comfortable
+        case .compact: .compact
+        }
+    }
 }
 
 /// Borderless panels refuse key status by default, and the query field needs it.
@@ -185,7 +229,7 @@ final class DetailPane: NSView {
     let bodyHeight: CGFloat
     private let scroll: NSScrollView
 
-    init(item: Item, sections: [Section]) {
+    init(item: Item, sections: [Section], metrics: PanelMetrics) {
         let maxBodyHeight: CGFloat = 420
         self.item = item
         self.sections = sections
@@ -201,14 +245,14 @@ final class DetailPane: NSView {
         scroll = scrollView(holding: document)
         scroll.frame = NSRect(x: 0, y: 0, width: Metrics.width, height: bodyHeight)
         scroll.autoresizingMask = [.width, .height]
-        super.init(frame: NSRect(x: 0, y: 0, width: Metrics.width, height: Metrics.headerHeight + bodyHeight))
+        super.init(frame: NSRect(x: 0, y: 0, width: Metrics.width, height: metrics.header + bodyHeight))
 
         let title = titleLabel(item.title)
         title.lineBreakMode = .byTruncatingTail
-        title.frame = NSRect(x: 18, y: bodyHeight + 17, width: 320, height: 22)
+        title.frame = NSRect(x: 18, y: bodyHeight + metrics.centredInHeader(22), width: 320, height: 22)
         title.autoresizingMask = [.minYMargin]
         let hint = hintLabel("⌘C copies · ⌘K actions · esc goes back")
-        hint.frame = NSRect(x: 342, y: bodyHeight + 19, width: 280, height: 18)
+        hint.frame = NSRect(x: 342, y: bodyHeight + metrics.centredInHeader(18), width: 280, height: 18)
         hint.autoresizingMask = [.minYMargin]
         addSubview(title)
         addSubview(hint)
@@ -562,7 +606,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     lazy var windows = Windows(accessibility: accessibility)
     // Non-activating, so the app the user was in stays frontmost: window snapping acts on it.
     let panel = Panel(
-        contentRect: NSRect(x: 0, y: 0, width: Metrics.width, height: Metrics.headerHeight),
+        contentRect: NSRect(x: 0, y: 0, width: Metrics.width, height: PanelMetrics.comfortable.header),
         styleMask: [.borderless, .nonactivatingPanel],
         backing: .buffered,
         defer: false
@@ -586,6 +630,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     /// The picked item's action waiting for a second ↵, which its row shows.
     var confirming: Confirming?
     var summoned: CFAbsoluteTime?
+    var metrics = PanelMetrics.comfortable
     /// A plugin's results changed while the panel was hidden or showed a detail.
     var resultsStale = false
     /// The registered hotkeys by their Carbon hotkey IDs: the ref to unregister each, and what it
@@ -661,7 +706,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = .systemFont(ofSize: 20)
         field.placeholderString = "Search, calculate, convert…"
         // One line that scrolls sideways: a pasted token would otherwise wrap onto a clipped second line.
         field.usesSingleLineMode = true
@@ -705,6 +749,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     func apply(_ settings: Settings) {
         bindings = settings.bindings
         showStatusItem(settings.menuBar)
+        let metrics = PanelMetrics(settings.density)
+        field.font = .systemFont(ofSize: metrics.fieldSize)
+        if metrics != self.metrics {
+            self.metrics = metrics
+            if panel.isVisible { refresh() }
+        }
         let problems = [settings.problem].compactMap { $0 } + registerHotkeys()
         problems.forEach(log)
         // The alert's modal loop still runs reloads, so a save while it shows lands here.
@@ -948,30 +998,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         }
         rows = []
         list.subviews.forEach { $0.removeFromSuperview() }
-        let rowHeight: CGFloat = 44
-        let headerHeight: CGFloat = 28
         // Eight rows under their header, and room for the next group's header to show there's more.
-        let maxHeight = Metrics.inset * 2 + headerHeight * 2 + 8 * (rowHeight + 2)
+        let maxHeight = Metrics.inset * 2 + metrics.groupHeader * 2 + 8 * (metrics.row + 2)
         let titleX = Metrics.inset + 12
         var y = Metrics.inset
         for group in groups {
             let header = NSTextField(labelWithString: group.name)
             header.font = .systemFont(ofSize: 12, weight: .semibold)
             header.textColor = .secondaryLabelColor
-            header.frame = NSRect(x: titleX, y: y + 9, width: Metrics.width - titleX * 2, height: 16)
+            header.frame = NSRect(x: titleX, y: y + metrics.groupHeader - 19, width: Metrics.width - titleX * 2, height: 16)
             list.addSubview(header)
             // A group's first row reaches up over its header.
             var top = y - Metrics.inset
-            y += headerHeight
+            y += metrics.groupHeader
             for item in group.items {
                 let asking = rows.count == Int(shown.picked) ? confirming?.prompt : nil
                 let row = row(for: item, at: rows.count, asking: asking, frame: NSRect(
-                    x: Metrics.inset, y: y, width: Metrics.width - Metrics.inset * 2, height: rowHeight
+                    x: Metrics.inset, y: y, width: Metrics.width - Metrics.inset * 2, height: metrics.row
                 ))
-                row.reach = NSRect(x: 0, y: top, width: Metrics.width, height: y + rowHeight + Metrics.inset - top)
+                row.reach = NSRect(x: 0, y: top, width: Metrics.width, height: y + metrics.row + Metrics.inset - top)
                 list.addSubview(row)
                 rows.append(row)
-                y += rowHeight + 2
+                y += metrics.row + 2
                 top = y - Metrics.inset
             }
         }
@@ -997,8 +1045,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             picked = Int(launcher.pick(index: UInt32(index)))
             redrawEndedConfirmation()
         }
-        row.icon.image = (asking == nil ? item.icon : .warning).image(side: Metrics.icon)
-        row.icon.frame = NSRect(x: 10, y: 8, width: Metrics.icon, height: Metrics.icon)
+        row.icon.image = (asking == nil ? item.icon : .warning).image(side: metrics.icon)
+        row.icon.frame = NSRect(x: 10, y: metrics.centredInRow(metrics.icon), width: metrics.icon, height: metrics.icon)
+        row.title.font = .systemFont(ofSize: metrics.titleSize, weight: .semibold)
+        row.subtitle.font = .systemFont(ofSize: metrics.subtitleSize)
         let titleX = row.icon.frame.maxX + 8
         row.title.stringValue = asking ?? item.title
         // The shell names its own keys, so plugins' subtitles say only what an item is.
@@ -1023,22 +1073,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             titleX: titleX, end: row.frame.width - 12,
             title: row.title.fittingSize.width, subtitle: row.subtitle.fittingSize.width
         )
-        row.subtitle.frame = NSRect(x: layout.subtitleX, y: 13, width: layout.subtitleWidth, height: 18)
-        row.title.frame = NSRect(x: titleX, y: 11, width: layout.titleWidth, height: 22)
+        row.subtitle.frame = NSRect(
+            x: layout.subtitleX, y: metrics.centredInRow(metrics.subtitleHeight),
+            width: layout.subtitleWidth, height: metrics.subtitleHeight
+        )
+        row.title.frame = NSRect(
+            x: titleX, y: metrics.centredInRow(metrics.titleHeight), width: layout.titleWidth, height: metrics.titleHeight
+        )
         return row
     }
 
     /// Fits the panel to what it shows, keeping its top edge where it is.
     func resize() {
-        let height = Metrics.headerHeight + (detail?.bodyHeight ?? results.frame.height)
+        let height = metrics.header + (detail?.bodyHeight ?? results.frame.height)
         var frame = panel.frame
         frame.origin.y += frame.height - height
         frame.size.height = height
         panel.setFrame(frame, display: true)
-        field.frame = NSRect(x: 18, y: height - Metrics.headerHeight + 16, width: Metrics.width - 36, height: 26)
+        // A point above centre, which lines the text up with the header's middle.
+        field.frame = NSRect(
+            x: 18, y: height - metrics.header + metrics.centredInHeader(metrics.fieldHeight) + 1,
+            width: Metrics.width - 36, height: metrics.fieldHeight
+        )
         field.isHidden = detail != nil
         results.isHidden = detail != nil
-        loadingBar.frame = NSRect(x: 0, y: height - Metrics.headerHeight, width: Metrics.width, height: 2)
+        loadingBar.frame = NSRect(x: 0, y: height - metrics.header, width: Metrics.width, height: 2)
         detail?.frame = NSRect(x: 0, y: 0, width: Metrics.width, height: height)
     }
 
@@ -1075,7 +1134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     }
 
     func detailPane(of index: Int, sections: [Section]) -> DetailPane {
-        let pane = DetailPane(item: items[index], sections: sections)
+        let pane = DetailPane(item: items[index], sections: sections, metrics: metrics)
         pane.text.back = { [unowned self] in
             closeDetail()
             refreshIfStale()

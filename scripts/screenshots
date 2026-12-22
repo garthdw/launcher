@@ -24,6 +24,9 @@ if [ -n "$running" ]; then
 fi
 finish() {
     pkill -x Launcher || true
+    if [ -n "${backdrop:-}" ]; then
+        kill "$backdrop" || true
+    fi
     if [ -n "${reopen:-}" ]; then
         open "$reopen"
     fi
@@ -40,11 +43,19 @@ wait_seconds() {
     osascript -e "delay $1"
 }
 
+# Plain grey behind the panel, so its glass looks the same in every shot, whatever is open.
+"$root/scripts/backdrop" &
+backdrop=$!
+shots=7
+shot=0
+
 # Opens the panel on a query, presses the keys after it, saves the panel as NAME.png and quits.
 # The query starts selected: one → puts the caret at its end, a second opens the detail.
 shoot() {
     name=$1 query=$2
     shift 2
+    shot=$((shot + 1))
+    "$root/scripts/backdrop" status "$shot/$shots $name"
     pkill -x Launcher || true
     while pgrep -x Launcher >/dev/null; do wait_seconds 0.1; done
     log=$work/$name.log

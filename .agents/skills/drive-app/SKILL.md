@@ -40,7 +40,7 @@ Things that look like app bugs but aren't:
 
 ## Check the result
 
-- Screen: `scripts/shot "$file"` saves only the open panel, without the desktop behind its glass; read the PNG. To check how the glass sits on what's behind it, or anything outside the panel, use `screencapture -x "$file"` and crop with `sips`. For screenshots in a pull request, see the `pr` skill.
+- Screen: `scripts/shot "$file"` saves only the open panel, without the desktop behind its glass; read the PNG. The glass still blurs what's behind it, so shots to compare differ with the windows there: run `scripts/backdrop` in the background first, which puts plain grey behind just where the panel opens, and stop it after. To check how the glass sits on what's behind it, or anything outside the panel, use `screencapture -x "$file"` and crop with `sips`. For screenshots in a pull request, see the `pr` skill.
 - Clipboard, after ↵ or ⌘C: set a sentinel first (`printf before | pbcopy`), then `pbpaste`.
 - Log: the background task's output file holds the app's stderr (`log(…)` in `main.swift`).
 - Memory: `vmmap -summary "$(pgrep -x Launcher)" | rg 'Physical footprint'` gives a precise figure (`footprint` rounds to whole MB). Its categories (Malloc Small, IOSurface, IOAccelerator) show whether growth is heap or graphics.
