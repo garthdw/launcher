@@ -17,6 +17,10 @@
       "minLength": 1,
       "description": "Group header shown in the panel; defaults to name."
     },
+    "icon": {
+      "description": "Icon shown for the plugin's rows that name none, and beside its name in the settings window.",
+      "$ref": "#/$defs/icon"
+    },
     "description": {
       "type": "string",
       "description": "What the plugin does."
@@ -323,6 +327,23 @@
         {
           "type": "string",
           "enum": ["calculator", "token", "clock", "search", "warning", "code", "plugin"]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["image"],
+          "properties": {
+            "image": {
+              "type": "string",
+              "pattern": "\\.([pP][nN][gG]|[sS][vV][gG])$",
+              "description": "A PNG or SVG file in the plugin's folder, at most 1 MB."
+            },
+            "template": {
+              "type": "boolean",
+              "default": false,
+              "description": "Use only the image's shape, tinted as the named icons are."
+            }
+          }
         },
         {
           "type": "object",

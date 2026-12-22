@@ -1,7 +1,8 @@
 //! JSON Lines v1 wire types exchanged between Launcher and an external plugin.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
 
 use launcher_core::{Action, Format, Icon, Item, Section, Setting, SettingValue};
 use serde::de::Error as _;
@@ -10,6 +11,8 @@ use serde_json::{Map, Value};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 const DEFAULT_RELEVANCE: u8 = 80;
+/// The shell reads an icon's image each time it draws its row, on the UI thread.
+const MAX_IMAGE_BYTES: u64 = 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Request {
@@ -290,8 +293,29 @@ impl WireAction {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[serde(
+    untagged,
+    expecting = "expected an icon's name, such as \"search\", or a table with `image`, `file` or `colour`"
+)]
 pub enum WireIcon {
+    Image(WireImage),
+    Kind(WireIconKind),
+}
+
+/// An image file drawn as itself, as in `{"image": "icons/repo.svg", "template": true}`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WireImage {
+    /// Relative to the plugin's folder; an item's may also be absolute.
+    image: PathBuf,
+    /// Whether only its shape counts, tinted as the named icons are.
+    #[serde(default)]
+    template: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WireIconKind {
     File(PathBuf),
     Calculator,
     Token,
@@ -305,7 +329,61 @@ pub enum WireIcon {
 }
 
 impl WireIcon {
-    pub fn to_core(&self) -> Icon {
+    /// The icon of the plugin in `directory`, or the plugin icon for an image that can't be used.
+    pub fn to_core(&self, directory: &Path) -> Icon {
+        match self {
+            Self::Image(image) => image.to_core(directory).unwrap_or(Icon::Plugin),
+            Self::Kind(kind) => kind.to_core(),
+        }
+    }
+
+    /// Checks that an image is one the plugin can ship, as a manifest's must be.
+    pub fn check_shipped(&self) -> Result<(), String> {
+        let Self::Image(WireImage { image, .. }) = self else {
+            return Ok(());
+        };
+        if !image
+            .components()
+            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+        {
+            return Err(format!(
+                "icon image `{}` must be inside the plugin's folder",
+                image.display()
+            ));
+        }
+        if !is_png_or_svg(image) {
+            return Err(format!(
+                "icon image `{}` must be a .png or .svg file",
+                image.display()
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl WireImage {
+    fn to_core(&self, directory: &Path) -> Option<Icon> {
+        let path = directory.join(&self.image);
+        let metadata = fs::metadata(&path).ok()?;
+        let usable =
+            is_png_or_svg(&path) && metadata.is_file() && metadata.len() <= MAX_IMAGE_BYTES;
+        let icon = if self.template {
+            Icon::Template
+        } else {
+            Icon::Image
+        };
+        usable.then(|| icon(path.into()))
+    }
+}
+
+fn is_png_or_svg(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("png") || extension.eq_ignore_ascii_case("svg")
+    })
+}
+
+impl WireIconKind {
+    fn to_core(&self) -> Icon {
         match self {
             Self::File(path) => Icon::File(path.clone()),
             Self::Calculator => Icon::Calculator,
@@ -397,11 +475,12 @@ impl Row {
 }
 
 impl WireItem {
-    pub fn into_row(self, default_icon: &Icon, may_paste: bool) -> Row {
+    /// The row of the plugin in `directory`, with `default_icon` if it names none.
+    pub fn into_row(self, default_icon: &Icon, directory: &Path, may_paste: bool) -> Row {
         let icon = self
             .icon
             .as_ref()
-            .map_or_else(|| default_icon.clone(), WireIcon::to_core);
+            .map_or_else(|| default_icon.clone(), |icon| icon.to_core(directory));
         let detail: Vec<Section> = self
             .detail
             .into_iter()
@@ -474,7 +553,9 @@ mod tests {
         assert_eq!(response.id, 7);
         let items = response.items.unwrap_or_default();
         assert_eq!(items.len(), 1);
-        let row = items[0].clone().into_row(&Icon::Plugin, false);
+        let row = items[0]
+            .clone()
+            .into_row(&Icon::Plugin, Path::new(""), false);
         assert_eq!(row.item.relevance, 100);
         assert_eq!(
             row.item.icon,
@@ -496,6 +577,39 @@ mod tests {
     }
 
     #[test]
+    fn an_image_that_cant_be_used_gives_way_to_the_plugin_icon()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let elsewhere = tempfile::tempdir()?;
+        fs::write(folder.path().join("a.svg"), "<svg/>")?;
+        fs::write(folder.path().join("a.txt"), "text")?;
+        fs::create_dir(folder.path().join("folder.png"))?;
+        let avatar = elsewhere.path().join("avatar.png");
+        fs::write(&avatar, "png")?;
+        fs::File::create(folder.path().join("large.png"))?.set_len(MAX_IMAGE_BYTES + 1)?;
+        let icon = |json: Value| {
+            serde_json::from_value::<WireIcon>(json).map(|icon| icon.to_core(folder.path()))
+        };
+        assert_eq!(
+            icon(serde_json::json!({"image": "a.svg", "template": true}))?,
+            Icon::Template(folder.path().join("a.svg").into())
+        );
+        assert_eq!(
+            icon(serde_json::json!({"image": avatar}))?,
+            Icon::Image(avatar.into()),
+            "an item's image may be outside the folder, such as in a cache"
+        );
+        for unusable in ["missing.png", "a.txt", "folder.png", "large.png"] {
+            assert_eq!(
+                icon(serde_json::json!({"image": unusable}))?,
+                Icon::Plugin,
+                "{unusable}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_plugin_without_the_paste_permission_copies_instead() {
         let line = r#"{"id":1,"items":[{"title":"🙂","action":{"paste":"🙂"},"actions":[{"paste":"smile"}]}]}"#;
         let item = parse_response_line(line.as_bytes())
@@ -504,7 +618,10 @@ mod tests {
         let Some(item) = item else {
             panic!("expected an item");
         };
-        let row = |may_paste| item.clone().into_row(&Icon::Plugin, may_paste);
+        let row = |may_paste| {
+            item.clone()
+                .into_row(&Icon::Plugin, Path::new(""), may_paste)
+        };
         assert_eq!(row(true).item.action, Action::Paste("🙂".into()));
         assert_eq!(row(true).actions, [Action::Paste("smile".into())]);
         assert_eq!(row(false).item.action, Action::Copy("🙂".into()));
@@ -517,7 +634,7 @@ mod tests {
         let row = parse_response_line(line.as_bytes())
             .and_then(|response| response.items)
             .and_then(|items| items.into_iter().next())
-            .map(|item| item.into_row(&Icon::Plugin, false));
+            .map(|item| item.into_row(&Icon::Plugin, Path::new(""), false));
         let Some(row) = row else {
             panic!("expected an item");
         };

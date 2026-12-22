@@ -2,9 +2,10 @@
 
 use std::collections::HashSet;
 use std::ops::RangeInclusive;
+use std::path::Path;
 use std::time::Duration;
 
-use launcher_core::{Setting, SettingKind};
+use launcher_core::{Icon, Setting, SettingKind};
 use serde::{Deserialize, Deserializer};
 
 use crate::protocol::{WireConfirm, WireIcon};
@@ -35,6 +36,9 @@ pub struct Manifest {
     /// Optional group header shown in the panel; defaults to `name`.
     pub title: Option<String>,
     pub description: Option<String>,
+    /// Shown for its rows that name no icon of their own, and beside its name in the settings
+    /// window.
+    pub icon: Option<WireIcon>,
     /// Executable name or path, resolved in the plugin folder first and then on the login shell's `PATH`.
     pub exec: String,
     /// Programs that must exist on the login shell's `PATH`, or the plugin stays hidden.
@@ -274,6 +278,13 @@ impl Manifest {
         self.title.as_deref().unwrap_or(&self.name)
     }
 
+    /// The icon of `contribution`, or the plugin's without one, whose images are in `directory`.
+    pub fn icon(&self, contribution: Option<&WireIcon>, directory: &Path) -> Icon {
+        contribution
+            .or(self.icon.as_ref())
+            .map_or(Icon::Plugin, |icon| icon.to_core(directory))
+    }
+
     pub fn timeout(&self, override_ms: Option<u64>) -> Duration {
         Duration::from_millis(override_ms.unwrap_or(self.timeout_ms))
     }
@@ -328,6 +339,13 @@ fn validate(manifest: &Manifest) -> Result<(), String> {
             PAUSE_BOUNDS_MS.start(),
             PAUSE_BOUNDS_MS.end()
         ));
+    }
+    let icons = std::iter::once(&manifest.icon)
+        .chain(manifest.commands.iter().map(|command| &command.icon))
+        .chain(manifest.prefixes.iter().map(|prefix| &prefix.icon))
+        .chain(manifest.fallbacks.iter().map(|fallback| &fallback.icon));
+    for icon in icons.flatten() {
+        icon.check_shipped()?;
     }
     if manifest.commands.is_empty()
         && manifest.prefixes.is_empty()
@@ -649,6 +667,44 @@ mod tests {
                 ))
             );
         }
+    }
+
+    #[test]
+    fn a_manifests_images_are_pngs_or_svgs_in_the_plugins_folder() {
+        let icon = |icon: &str| {
+            parse(&format!(
+                "name = \"x\"\nexec = \"x\"\nicon = {icon}\n[[provider]]\nid = \"a\"\n"
+            ))
+            .map(|manifest| manifest.icon)
+        };
+        assert!(matches!(icon("\"search\""), Ok(Some(_))));
+        assert!(matches!(
+            icon("{ image = \"icons/a.svg\", template = true }"),
+            Ok(Some(_))
+        ));
+        assert!(matches!(icon("{ image = \"./a.PNG\" }"), Ok(Some(_))));
+        for outside in ["/tmp/a.png", "../a.png", "icons/../../a.png"] {
+            assert_eq!(
+                icon(&format!("{{ image = \"{outside}\" }}")),
+                Err(format!(
+                    "icon image `{outside}` must be inside the plugin's folder"
+                ))
+            );
+        }
+        assert_eq!(
+            icon("{ image = \"a.pdf\" }"),
+            Err("icon image `a.pdf` must be a .png or .svg file".into())
+        );
+        assert!(icon("\"serach\"").is_err_and(
+            |error| error.starts_with("line 3:") && error.contains("expected an icon's name")
+        ));
+        assert!(
+            parse(
+                "name = \"x\"\nexec = \"x\"\n[[fallback]]\nid = \"a\"\ntitle = \"A\"\nicon = { image = \"/a.png\" }\n"
+            )
+            .is_err(),
+            "a contribution's icon is checked too"
+        );
     }
 
     #[test]

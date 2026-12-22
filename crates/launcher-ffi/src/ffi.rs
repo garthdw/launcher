@@ -124,12 +124,19 @@ impl From<launcher_core::Block> for Block {
     }
 }
 
-#[derive(uniffi::Enum)]
+#[derive(Debug, PartialEq, uniffi::Enum)]
 pub enum Icon {
     File {
         path: String,
     },
+    Image {
+        path: String,
+    },
+    Template {
+        path: String,
+    },
     Calculator,
+    Conversion,
     Token,
     Clock,
     Search,
@@ -137,6 +144,10 @@ pub enum Icon {
     Code,
     Plugin,
     Launcher,
+    Settings,
+    Apps,
+    SystemSettings,
+    Window,
     Colour {
         red: u8,
         green: u8,
@@ -151,7 +162,14 @@ impl From<launcher_core::Icon> for Icon {
             launcher_core::Icon::File(path) => Self::File {
                 path: path.to_string_lossy().into_owned(),
             },
+            launcher_core::Icon::Image(path) => Self::Image {
+                path: path.to_string_lossy().into_owned(),
+            },
+            launcher_core::Icon::Template(path) => Self::Template {
+                path: path.to_string_lossy().into_owned(),
+            },
             launcher_core::Icon::Calculator => Self::Calculator,
+            launcher_core::Icon::Conversion => Self::Conversion,
             launcher_core::Icon::Token => Self::Token,
             launcher_core::Icon::Clock => Self::Clock,
             launcher_core::Icon::Search => Self::Search,
@@ -159,6 +177,10 @@ impl From<launcher_core::Icon> for Icon {
             launcher_core::Icon::Code => Self::Code,
             launcher_core::Icon::Plugin => Self::Plugin,
             launcher_core::Icon::Launcher => Self::Launcher,
+            launcher_core::Icon::Settings => Self::Settings,
+            launcher_core::Icon::Apps => Self::Apps,
+            launcher_core::Icon::SystemSettings => Self::SystemSettings,
+            launcher_core::Icon::Window => Self::Window,
             launcher_core::Icon::Colour {
                 red,
                 green,
@@ -554,6 +576,7 @@ pub struct SettingsSection {
     /// `["plugins", "kagi"]` for Kagi's.
     pub table: Vec<String>,
     pub title: String,
+    pub icon: Icon,
     pub description: String,
     pub group: SettingsGroup,
     pub fields: Vec<SettingField>,
@@ -595,6 +618,7 @@ impl From<launcher_plugins::SettingsForm> for SettingsForm {
             .map(|section| SettingsSection {
                 table: section.table,
                 title: section.title,
+                icon: section.icon.into(),
                 description: section.description,
                 group: section.group.into(),
                 fields: section
