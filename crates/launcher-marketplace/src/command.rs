@@ -85,10 +85,8 @@ pub fn run_command(arguments: &[String]) -> Option<i32> {
 }
 
 fn search(text: &str) -> Result<(), String> {
-    let text = text.to_lowercase();
     for entry in Marketplace::open()?.index()? {
-        let all = format!("{} {} {}", entry.pin.name, entry.title, entry.description);
-        if all.to_lowercase().contains(&text) {
+        if entry.matches(text) {
             println!("{}\t{}", entry.pin.name, entry.description);
         }
     }

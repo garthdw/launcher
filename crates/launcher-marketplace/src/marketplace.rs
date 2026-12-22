@@ -26,6 +26,7 @@ const INDEX_LIMIT: u64 = 4 * 1024 * 1024;
 const ARCHIVE_LIMIT: u64 = 32 * 1024 * 1024;
 /// GitHub keeps a release's files on another host.
 const REDIRECTS: usize = 3;
+const THIS_LAUNCHER: &str = env!("CARGO_PKG_VERSION");
 const STAGING_PREFIX: &str = ".installing-";
 
 /// Exactly which files a plugin is, and where they come from.
@@ -60,21 +61,29 @@ pub struct Entry {
 impl Entry {
     /// Refuses a plugin that needs a later Launcher than this one.
     pub fn check_launcher(&self) -> Result<(), String> {
-        let Some(oldest) = &self.launcher else {
-            return Ok(());
-        };
+        self.later_launcher().map_or(Ok(()), |oldest| {
+            Err(format!(
+                "`{}` needs Launcher {oldest} or later, and this is {THIS_LAUNCHER}",
+                self.pin.name
+            ))
+        })
+    }
+
+    /// The oldest Launcher it works with, when that's later than this one.
+    pub fn later_launcher(&self) -> Option<&str> {
         let numbers = |version: &str| -> Option<Vec<u32>> {
             version.split('.').map(|part| part.parse().ok()).collect()
         };
-        let this = env!("CARGO_PKG_VERSION");
-        if numbers(oldest).is_some_and(|oldest| Some(oldest) <= numbers(this)) {
-            Ok(())
-        } else {
-            Err(format!(
-                "`{}` needs Launcher {oldest} or later, and this is {this}",
-                self.pin.name
-            ))
-        }
+        self.launcher.as_deref().filter(|oldest| {
+            numbers(oldest).is_none_or(|oldest| Some(oldest) > numbers(THIS_LAUNCHER))
+        })
+    }
+
+    /// Whether its name, title or description contains `text`, in any case.
+    pub fn matches(&self, text: &str) -> bool {
+        format!("{} {} {}", self.pin.name, self.title, self.description)
+            .to_lowercase()
+            .contains(&text.to_lowercase())
     }
 }
 
