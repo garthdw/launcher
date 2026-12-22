@@ -511,7 +511,7 @@ impl From<launcher_config::Density> for Density {
 }
 
 /// Runs the commands every shell shares, such as `config init` and `secret set kagi`, before the
-/// shell starts its UI: `None` when `arguments` aren't one, else the exit status.
+/// shell starts its UI but after its own commands: `None` without a command, else the exit status.
 #[uniffi::export]
 pub fn run_command(arguments: Vec<String>) -> Option<i32> {
     launcher_plugins::run_command(&arguments)

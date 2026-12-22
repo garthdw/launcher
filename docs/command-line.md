@@ -38,7 +38,7 @@ Without a command, the binary starts Launcher. `--help` lists the commands, the 
 |--------|-------|
 | 0 | The command worked. `login status` always exits 0. |
 | 1 | The command failed, and says why on standard error. `login on` and `login off` also exit 1 when the login item didn't end up as asked. |
-| 64 | The command's arguments are wrong. It prints its usage. |
+| 64 | The command is unknown, or its arguments are wrong. It prints why, or its usage. |
 
 ## Environment variables
 
