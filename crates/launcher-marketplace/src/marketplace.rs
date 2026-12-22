@@ -15,9 +15,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use launcher_config::Migrated;
+use launcher_core::{log, write_whole};
 use launcher_ext::manifest::{MANIFEST_FILE, Manifest};
 use launcher_ext::{Discovered, RECEIPT_FILE};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 pub use command::{COMMANDS, run_command};
@@ -28,6 +29,7 @@ pub use updates::{Checked, Notice};
 const INDEX_URL: &str =
     "https://raw.githubusercontent.com/garthdw/launcher-plugins/index/index.json";
 const TIMEOUT: Duration = Duration::from_secs(30);
+const INDEX_FILE: &str = "plugin-index.json";
 const INDEX_LIMIT: u64 = 4 * 1024 * 1024;
 const ARCHIVE_LIMIT: u64 = 32 * 1024 * 1024;
 /// GitHub keeps a release's files on another host.
@@ -168,8 +170,22 @@ pub struct Marketplace {
     index_url: String,
     /// Holds `config.toml`, `plugins/` and `plugins.lock`.
     directory: PathBuf,
-    /// What the last check for updates found.
-    updates_path: PathBuf,
+    /// Holds what can be fetched again: the last index, and what the last check for updates found.
+    cache: PathBuf,
+}
+
+/// The last index fetched, which the registry needn't send again while it's the latest.
+#[derive(Deserialize, Serialize)]
+struct CachedIndex {
+    url: String,
+    etag: String,
+    text: String,
+}
+
+struct Fetched {
+    body: Vec<u8>,
+    /// The server's name for this body, if it gave one.
+    etag: Option<String>,
 }
 
 impl Marketplace {
@@ -178,15 +194,15 @@ impl Marketplace {
         Ok(Self {
             index_url: std::env::var("LAUNCHER_REGISTRY").unwrap_or(INDEX_URL.to_owned()),
             directory: launcher_core::config_directory().ok_or("no home folder")?,
-            updates_path: launcher_core::cache_directory()
-                .ok_or("no home folder")?
-                .join(updates::UPDATES_FILE),
+            cache: launcher_core::cache_directory().ok_or("no home folder")?,
         })
     }
 
     fn index(&self) -> Result<Index, String> {
-        let bytes = fetch(&self.index_url, INDEX_LIMIT)?;
-        let mut index: Index = serde_json::from_slice(&bytes)
+        let known = self.cached_index();
+        let known_etag = known.as_ref().and_then(|known| known.etag.clone());
+        let fetched = fetch(&self.index_url, INDEX_LIMIT, known)?;
+        let mut index: Index = serde_json::from_slice(&fetched.body)
             .map_err(|error| format!("can't read the registry's index: {error}"))?;
         if index.version != 1 {
             return Err("the registry needs a newer version of Launcher".into());
@@ -194,12 +210,41 @@ impl Marketplace {
         for entry in &index.plugins {
             entry.pin.check()?;
         }
+        if fetched.etag != known_etag {
+            self.cache_index(fetched);
+        }
         let plugins = std::mem::take(&mut index.plugins);
         index.plugins = plugins
             .into_iter()
             .filter(|entry| index.revoked(&entry.pin.name, &entry.pin.sha256).is_none())
             .collect();
         Ok(index)
+    }
+
+    fn cached_index(&self) -> Option<Fetched> {
+        let text = fs::read_to_string(self.cache.join(INDEX_FILE)).ok()?;
+        let cached: CachedIndex = serde_json::from_str(&text).ok()?;
+        (cached.url == self.index_url).then(|| Fetched {
+            body: cached.text.into_bytes(),
+            etag: Some(cached.etag),
+        })
+    }
+
+    fn cache_index(&self, fetched: Fetched) {
+        if let (Some(etag), Ok(text)) = (fetched.etag, String::from_utf8(fetched.body)) {
+            let url = self.index_url.clone();
+            self.write_cache(INDEX_FILE, &CachedIndex { url, etag, text });
+        }
+    }
+
+    fn write_cache(&self, file: &str, contents: &impl Serialize) {
+        let path = self.cache.join(file);
+        let written = serde_json::to_string(contents)
+            .map_err(|error| error.to_string())
+            .and_then(|text| write_whole(&path, &text).map_err(|error| error.to_string()));
+        if let Err(error) = written {
+            log!("can't write {}: {error}", path.display());
+        }
     }
 
     /// The pins in `plugins.lock`.
@@ -252,7 +297,7 @@ impl Marketplace {
     pub fn download(&self, pin: &Pin) -> Result<Download, String> {
         pin.check()?;
         self.replaceable(&pin.name)?;
-        let archive = fetch(&pin.archive, ARCHIVE_LIMIT)?;
+        let archive = fetch(&pin.archive, ARCHIVE_LIMIT, None)?.body;
         let unpacked = tempfile::tempdir().map_err(|error| error.to_string())?;
         let (_, migrated) = self.unpack(pin, &archive, &unpacked.path().join("new"))?;
         Ok(Download {
@@ -491,7 +536,7 @@ impl Marketplace {
             );
         }
         let path = self.lock_path();
-        launcher_core::write_whole(&path, &text)
+        write_whole(&path, &text)
             .map_err(|error| format!("can't write {}: {error}", path.display()))
     }
 }
@@ -559,19 +604,29 @@ fn is_local(url: &Url) -> bool {
     url.scheme() == "http" && url.host_str() == Some("127.0.0.1")
 }
 
-fn fetch(address: &str, limit: u64) -> Result<Vec<u8>, String> {
+/// Fetches what's at `address`, or gives back what's `known` of it when that's still the latest.
+fn fetch(address: &str, limit: u64, known: Option<Fetched>) -> Result<Fetched, String> {
     let problem = |error: &dyn std::fmt::Display| format!("can't fetch {address}: {error}");
     let mut url = Url::parse(address).map_err(|error| problem(&error))?;
     if !is_safe(&url) {
         return Err(problem(&"it isn't an https address"));
     }
     for _ in 0..=REDIRECTS {
-        let response = attohttpc::get(url.as_str())
+        let mut request = attohttpc::get(url.as_str())
             .timeout(TIMEOUT)
             // Followed here, where they can't leave https.
-            .follow_redirects(false)
-            .send()
-            .map_err(|error| problem(&error))?;
+            .follow_redirects(false);
+        if let Some(etag) = known.as_ref().and_then(|known| known.etag.as_deref()) {
+            request = request
+                .try_header("If-None-Match", etag)
+                .map_err(|error| problem(&error))?;
+        }
+        let response = request.send().map_err(|error| problem(&error))?;
+        if response.status() == attohttpc::StatusCode::NOT_MODIFIED
+            && let Some(known) = known
+        {
+            return Ok(known);
+        }
         if response.status().is_redirection() {
             let next = response
                 .headers()
@@ -585,15 +640,19 @@ fn fetch(address: &str, limit: u64) -> Result<Vec<u8>, String> {
         if !response.is_success() {
             return Err(problem(&response.status()));
         }
-        let mut bytes = Vec::new();
+        let etag = response
+            .headers()
+            .get("etag")
+            .and_then(|etag| Some(etag.to_str().ok()?.to_owned()));
+        let mut body = Vec::new();
         response
             .take(limit + 1)
-            .read_to_end(&mut bytes)
+            .read_to_end(&mut body)
             .map_err(|error| problem(&error))?;
-        if bytes.len() as u64 > limit {
+        if body.len() as u64 > limit {
             return Err(problem(&format!("it's over {} MB", limit / 1024 / 1024)));
         }
-        return Ok(bytes);
+        return Ok(Fetched { body, etag });
     }
     Err(problem(&"it redirects too often"))
 }

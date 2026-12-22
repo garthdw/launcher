@@ -401,7 +401,7 @@ impl Launcher {
     }
 
     /// What the empty panel says about the plugins installed: that some have updates or were
-    /// revoked. Asking also looks for updates, at most once a day.
+    /// revoked. Asking also looks for updates, at most every three hours.
     pub fn plugin_notice(&mut self) -> Option<Notice> {
         if !self.config.check_plugin_updates {
             return None;

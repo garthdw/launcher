@@ -1,5 +1,5 @@
-//! Looks for plugin updates once a day, in a process of its own so that fetching the registry's
-//! index leaves nothing in the launcher's memory.
+//! Looks for plugin updates every three hours, in a process of its own so that fetching the
+//! registry's index leaves nothing in the launcher's memory.
 
 use std::process::{Command, Stdio};
 use std::thread;

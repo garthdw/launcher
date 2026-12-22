@@ -6,14 +6,14 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use launcher_core::{log, write_whole, written_within};
+use launcher_core::written_within;
 use launcher_ext::RECEIPT_FILE;
 use serde::{Deserialize, Serialize};
 
 use crate::{Index, Installed, Marketplace, Pin, names};
 
-pub(crate) const UPDATES_FILE: &str = "plugin-updates.json";
-const LIFETIME: Duration = Duration::from_secs(24 * 60 * 60);
+const UPDATES_FILE: &str = "plugin-updates.json";
+const LIFETIME: Duration = Duration::from_secs(3 * 60 * 60);
 
 /// A plugin to update or remove.
 #[derive(Debug, Deserialize, PartialEq, Serialize)]
@@ -82,20 +82,17 @@ impl Marketplace {
             directory: self.directory.clone(),
             updates,
         };
-        let kept = serde_json::to_string(&checked)
-            .map_err(|error| error.to_string())
-            .and_then(|text| {
-                write_whole(&self.updates_path, &text).map_err(|error| error.to_string())
-            });
-        if let Err(error) = kept {
-            log!("can't write {}: {error}", self.updates_path.display());
-        }
+        self.write_cache(UPDATES_FILE, &checked);
         checked.updates
     }
 
-    /// Whether a plugin is installed and `last` was over a day ago.
+    pub(crate) fn updates_path(&self) -> PathBuf {
+        self.cache.join(UPDATES_FILE)
+    }
+
+    /// Whether a plugin is installed and `last` was over three hours ago.
     pub fn check_due(&self, last: Option<&Checked>) -> bool {
-        let fresh = last.is_some() && written_within(&self.updates_path, LIFETIME);
+        let fresh = last.is_some() && written_within(&self.updates_path(), LIFETIME);
         // `plugin list` says why a lockfile can't be read.
         !fresh && self.locked().is_ok_and(|locked| !locked.is_empty())
     }
@@ -126,7 +123,7 @@ impl Marketplace {
 
     /// `None` when there's no check of this config folder to read, so the next one is due.
     pub fn last_check(&self) -> Option<Checked> {
-        let text = fs::read_to_string(&self.updates_path).ok()?;
+        let text = fs::read_to_string(self.updates_path()).ok()?;
         serde_json::from_str(&text)
             .ok()
             .filter(|checked: &Checked| checked.directory == self.directory)

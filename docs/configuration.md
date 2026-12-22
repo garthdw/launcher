@@ -44,7 +44,7 @@ The file starts with a `#:schema` line. Editors that read it, such as those usin
 |---------|---------|------|
 | `hotkey` | `"alt+space"` | Opens the panel. |
 | `menu_bar` | `false` | Shows a menu bar item to open the panel, the settings window or the settings file, reload the settings, switch launch at login and quit. It takes about 2 MB, so it's off by default. |
-| `check_plugin_updates` | `true` | Looks once a day for [updates to the plugins](external-plugins/marketplace.md#update-plugins) you installed from the marketplace. `false` also stops warnings about revoked plugins. |
+| `check_plugin_updates` | `true` | Looks every three hours for [updates to the plugins](external-plugins/marketplace.md#update-plugins) you installed from the marketplace. `false` also stops warnings about revoked plugins. |
 | `density` | `"comfortable"` | How much room each of the panel's rows takes. `"compact"` fits more results in shorter rows with smaller icons and text. |
 | `fallbacks` | `[]` | Rows offered when nothing answers a query, such as a web search for it, in this order. Name an external plugin's [fallback](external-plugins/reference.md#fallbacks) by the plugin's `name` and the fallback's `id`, joined by `.`, such as `"web-search.duckduckgo"`. Empty turns them off. |
 

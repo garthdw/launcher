@@ -48,7 +48,7 @@ Plugins have no version numbers: each reviewed set of files is a version.
 3. If the new version uses something that older Launchers don't have, set the oldest Launcher it works with in `launcher.toml`. People with an older Launcher keep the version they have.
 4. Open a pull request. A reviewer reads the new version, as they did the first.
 
-Launcher tells people about the update within a day of the merge, and installs it only when they ask.
+Launcher tells people about the update within hours of the merge, and installs it only when they ask.
 
 ## Change a setting
 

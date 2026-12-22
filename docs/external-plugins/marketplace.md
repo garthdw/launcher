@@ -24,7 +24,7 @@ To change what a plugin does, select it under **Plugins** in the settings window
 
 ## Update plugins
 
-Launcher checks for updates once a day, when you open the panel. If there are any, the empty panel's search bar shows how many, such as `2 updates · ⌘U`.
+Launcher checks for updates when you open the panel, at most every three hours. If there are any, the empty panel's search bar shows how many, such as `2 updates · ⌘U`.
 
 1. Click the message, or press ⌘U. The marketplace lists the plugins to update first.
 2. Click **Update** beside a plugin. If the new version renames or drops a setting, Launcher lists the changes to your settings file.
@@ -32,7 +32,7 @@ Launcher checks for updates once a day, when you open the panel. If there are an
 
 To check now, open the marketplace, or press ⌘R there.
 
-Launcher never updates a plugin by itself. To stop the daily check, set [`check_plugin_updates = false`](../configuration.md#top-level).
+Launcher never updates a plugin by itself. To stop the checks, set [`check_plugin_updates = false`](../configuration.md#top-level).
 
 ## Remove a plugin
 

@@ -994,7 +994,7 @@ impl Launcher {
         }
     }
 
-    /// Asked for each time the empty panel is drawn, which also starts the daily look for updates;
+    /// Asked for each time the empty panel is drawn, which also looks for updates when that's due;
     /// `results_changed` is called once that's done.
     pub fn plugin_notice(&self) -> Option<PluginNotice> {
         let notice = self.lock()?.plugin_notice()?;

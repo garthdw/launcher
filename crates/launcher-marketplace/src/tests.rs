@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 use std::error::Error;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -26,6 +28,8 @@ struct Registry {
     marketplace: Marketplace,
     address: String,
     answers: Arc<Mutex<HashMap<String, Answer>>>,
+    /// How many requests it answered with "304 Not Modified".
+    unchanged: Arc<AtomicUsize>,
     folder: tempfile::TempDir,
 }
 
@@ -49,19 +53,38 @@ impl Registry {
         let address = format!("http://{}", listener.local_addr()?);
         let answers = Arc::new(Mutex::new(HashMap::new()));
         let serving = answers.clone();
+        let unchanged = Arc::new(AtomicUsize::new(0));
+        let counting = unchanged.clone();
         thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { return };
                 let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
                 let request = lines.next().unwrap_or_default();
-                lines.take_while(|line| !line.is_empty()).for_each(drop);
+                let known = lines
+                    .take_while(|line| !line.is_empty())
+                    .filter_map(|line| {
+                        let (name, value) = line.split_once(": ")?;
+                        name.eq_ignore_ascii_case("if-none-match")
+                            .then(|| value.to_owned())
+                    })
+                    .last();
                 let path = request.split(' ').nth(1).unwrap_or_default();
                 let answer = serving
                     .lock()
                     .ok()
                     .and_then(|answers| answers.get(path).cloned());
                 let (head, body) = match answer {
-                    Some(Answer::Body(body)) => ("200 OK".to_owned(), body),
+                    Some(Answer::Body(body)) => {
+                        let mut hasher = DefaultHasher::new();
+                        body.hash(&mut hasher);
+                        let etag = format!("\"{:x}\"", hasher.finish());
+                        if known.as_ref() == Some(&etag) {
+                            counting.fetch_add(1, Ordering::Relaxed);
+                            ("304 Not Modified".to_owned(), Vec::new())
+                        } else {
+                            (format!("200 OK\r\nETag: {etag}"), body)
+                        }
+                    }
                     Some(Answer::Redirect(to)) => {
                         (format!("302 Found\r\nLocation: {to}"), Vec::new())
                     }
@@ -82,10 +105,11 @@ impl Registry {
             marketplace: Marketplace {
                 index_url: format!("{address}/index.json"),
                 directory: folder.path().to_owned(),
-                updates_path: folder.path().join("cache/updates.json"),
+                cache: folder.path().join("cache"),
             },
             address,
             answers,
+            unchanged,
             folder,
         })
     }
@@ -619,7 +643,7 @@ fn updates_are_noticed_until_installed() -> Tested {
 }
 
 #[test]
-fn a_check_is_due_after_a_day_or_for_another_config_folder() -> Tested {
+fn a_check_is_due_after_three_hours_or_for_another_config_folder() -> Tested {
     let registry = Registry::start()?;
     let marketplace = &registry.marketplace;
     let pin = registry.publish(MANIFEST, "one")?;
@@ -630,8 +654,8 @@ fn a_check_is_due_after_a_day_or_for_another_config_folder() -> Tested {
     assert!(!marketplace.is_check_due());
     let kept = fs::File::options()
         .write(true)
-        .open(&marketplace.updates_path)?;
-    kept.set_modified(std::time::SystemTime::now() - Duration::from_secs(25 * 60 * 60))?;
+        .open(marketplace.updates_path())?;
+    kept.set_modified(std::time::SystemTime::now() - Duration::from_secs(4 * 60 * 60))?;
     assert!(marketplace.is_check_due());
 
     marketplace.check_updates()?;
@@ -643,9 +667,45 @@ fn a_check_is_due_after_a_day_or_for_another_config_folder() -> Tested {
     let other = Marketplace {
         index_url: marketplace.index_url.clone(),
         directory: elsewhere.path().to_owned(),
-        updates_path: marketplace.updates_path.clone(),
+        cache: marketplace.cache.clone(),
     };
     assert!(other.is_check_due());
+    Ok(())
+}
+
+#[test]
+fn an_index_that_hasnt_changed_isnt_downloaded_again() -> Tested {
+    let registry = Registry::start()?;
+    let marketplace = &registry.marketplace;
+    let unchanged = || registry.unchanged.load(Ordering::Relaxed);
+    let pin = registry.publish(MANIFEST, "one")?;
+    let serve = |title: &str| {
+        let index = index_of(&pin, &[serde_json::json!({"title": title})]);
+        registry.serve("/index.json", Answer::Body(index));
+    };
+    let title = || -> Result<String, String> { Ok(marketplace.index()?.plugins.remove(0).title) };
+    serve("One");
+    assert_eq!((title()?.as_str(), unchanged()), ("One", 0));
+    assert_eq!((title()?.as_str(), unchanged()), ("One", 1));
+    serve("Two");
+    assert_eq!((title()?.as_str(), unchanged()), ("Two", 1));
+
+    // One that can't be used isn't kept in place of the last that could.
+    registry.serve("/index.json", Answer::Body(b"{}".to_vec()));
+    assert!(marketplace.index().is_err());
+    assert!(marketplace.index().is_err());
+    assert_eq!(unchanged(), 1);
+    serve("Two");
+    assert_eq!((title()?.as_str(), unchanged()), ("Two", 2));
+
+    let other = Marketplace {
+        index_url: format!("{}/other.json", registry.address),
+        directory: marketplace.directory.clone(),
+        cache: marketplace.cache.clone(),
+    };
+    registry.serve("/other.json", Answer::Body(index_of(&pin, &[])));
+    assert_eq!(other.index()?.plugins, []);
+    assert_eq!(unchanged(), 2, "another registry's copy is no use");
     Ok(())
 }
 
