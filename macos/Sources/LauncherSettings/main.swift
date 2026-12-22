@@ -25,7 +25,15 @@ final class SettingsModel {
             refused[table + [key]] = "\(error)"
         }
     }
+
+    func pluginsChanged() {
+        form = settingsForm()
+        post(reloadSettingsNotification)
+    }
 }
+
+/// The sidebar's tag for the marketplace, which no table of the config file has.
+private let browse = ["", "browse"]
 
 struct SettingsView: View {
     @State private var model = SettingsModel()
@@ -36,7 +44,10 @@ struct SettingsView: View {
             List(selection: $selected) {
                 rows(.launcher)
                 Section("Built-in") { rows(.builtIn) }
-                Section("Plugins") { rows(.external) }
+                Section("Plugins") {
+                    Label("Browse", systemImage: "puzzlepiece.extension").tag(browse)
+                    rows(.external)
+                }
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200)
         } detail: {
@@ -48,6 +59,9 @@ struct SettingsView: View {
                 }
                 if let unopened = model.unopened {
                     Label(unopened, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                }
+                if selected == browse {
+                    MarketplaceView(changed: model.pluginsChanged)
                 }
                 if let section = model.form.sections.first(where: { $0.table == selected }) {
                     Section {

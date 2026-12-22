@@ -13,6 +13,7 @@ crate-type = ["staticlib", "lib"]
 [dependencies]
 launcher-config.workspace = true
 launcher-core.workspace = true
+launcher-marketplace.workspace = true
 launcher-plugins.workspace = true
 launcher-window.workspace = true
 uniffi.workspace = true

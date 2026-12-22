@@ -375,3 +375,100 @@ fn an_index_of_a_later_launcher_loads_and_says_what_needs_it() -> Tested {
     assert!(registry.marketplace.index().is_err());
     Ok(())
 }
+
+/// An index of plugins that differ from `pin` as each of `changes` says, in JSON.
+fn index_of(pin: &Pin, changes: &[serde_json::Value]) -> Vec<u8> {
+    let plugins: Vec<_> = changes
+        .iter()
+        .map(|change| {
+            let mut plugin = serde_json::json!({
+                "name": pin.name, "source": pin.source, "archive": pin.archive,
+                "sha256": pin.sha256, "title": "Ping",
+            });
+            if let (Some(plugin), Some(change)) = (plugin.as_object_mut(), change.as_object()) {
+                plugin.extend(change.clone());
+            }
+            plugin
+        })
+        .collect();
+    serde_json::json!({"version": 1, "plugins": plugins})
+        .to_string()
+        .into_bytes()
+}
+
+#[test]
+fn the_listing_filters_and_sorts() -> Tested {
+    let registry = Registry::start()?;
+    let pin = registry.publish(MANIFEST, "one")?;
+    registry.marketplace.install(&pin)?;
+    let index = index_of(
+        &pin,
+        &[
+            serde_json::json!({"downloads": 3}),
+            serde_json::json!({"name": "notes", "title": "notes", "downloads": 3}),
+            serde_json::json!({"name": "clip", "title": "Clipboard", "description": "Notes what you copy"}),
+        ],
+    );
+    registry.serve("/index.json", Answer::Body(index));
+    let listing = registry.marketplace.listing()?;
+    let names = |text: &str, order: Order| -> Vec<String> {
+        listing
+            .plugins(text, order)
+            .iter()
+            .map(|listed| listed.entry.pin.name.clone())
+            .collect()
+    };
+    assert_eq!(names("", Order::Downloads), ["notes", "ping", "clip"]);
+    assert_eq!(names("", Order::Title), ["clip", "notes", "ping"]);
+    assert_eq!(names(" NOTES ", Order::Title), ["clip", "notes"]);
+    assert_eq!(names("nothing", Order::Title), [""; 0]);
+    let installed: Vec<_> = listing
+        .plugins("", Order::Title)
+        .iter()
+        .map(|listed| listed.installed.clone())
+        .collect();
+    let managed = Installed::Managed(pin.sha256);
+    assert_eq!(installed, [Installed::Missing, Installed::Missing, managed]);
+    Ok(())
+}
+
+#[test]
+fn only_the_version_shown_installs() -> Tested {
+    let registry = Registry::start()?;
+    let marketplace = &registry.marketplace;
+    let shown = registry.publish(MANIFEST, "one")?;
+    let changed = registry.publish(MANIFEST, "two")?;
+    let serve = |change| registry.serve("/index.json", Answer::Body(index_of(&changed, &[change])));
+    serve(serde_json::json!({}));
+    let refused = marketplace.install_shown("ping", &shown.sha256);
+    assert!(refused.is_err_and(|problem| problem.contains("has changed")));
+    serve(serde_json::json!({"launcher": "1000.0.0"}));
+    let refused = marketplace.install_shown("ping", &changed.sha256);
+    assert!(refused.is_err_and(|problem| problem.contains("needs Launcher 1000.0.0")));
+    assert!(!registry.plugin().exists());
+    serve(serde_json::json!({}));
+    marketplace.install_shown("ping", &changed.sha256)?;
+    assert_eq!(registry.script()?, "two");
+    Ok(())
+}
+
+#[test]
+fn removing_with_fallbacks_leaves_a_config_file_that_loads() -> Tested {
+    let registry = Registry::start()?;
+    let marketplace = &registry.marketplace;
+    let manifest = format!("{MANIFEST}[[fallback]]\nid = \"web\"\ntitle = \"Web\"\n");
+    let pin = registry.publish(&manifest, "one")?;
+    marketplace.install(&pin)?;
+    let config = registry.folder.path().join("config.toml");
+    fs::write(&config, "fallbacks = [\"ping.web\", \"kagi\"]\n")?;
+    registry.serve(
+        "/index.json",
+        Answer::Body(index_of(&pin, &[serde_json::json!({})])),
+    );
+    let listing = marketplace.listing()?;
+    assert_eq!(listing.plugins("", Order::Title)[0].fallbacks, ["ping.web"]);
+    marketplace.remove_with_fallbacks("ping")?;
+    assert!(!registry.plugin().exists());
+    assert_eq!(fs::read_to_string(config)?, "fallbacks = [\"kagi\"]\n");
+    Ok(())
+}

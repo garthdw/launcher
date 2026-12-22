@@ -11,7 +11,7 @@ use std::slice;
 
 use launcher_ext::process::{has_all_requires, resolve_login_path};
 
-use crate::{Entry, Installed, Marketplace, tree};
+use crate::{Entry, Installed, Marketplace, WARNING, tree};
 
 /// The `plugin` commands, each with what it does, for a shell's help.
 pub const COMMANDS: [(&str, &str); 8] = [
@@ -85,10 +85,8 @@ pub fn run_command(arguments: &[String]) -> Option<i32> {
 }
 
 fn search(text: &str) -> Result<(), String> {
-    let text = text.to_lowercase();
     for entry in Marketplace::open()?.index()? {
-        let all = format!("{} {} {}", entry.pin.name, entry.title, entry.description);
-        if all.to_lowercase().contains(&text) {
+        if entry.matches(text) {
             println!("{}\t{}", entry.pin.name, entry.description);
         }
     }
@@ -134,7 +132,7 @@ fn summary(entry: &Entry) -> String {
     };
     format!(
         "{}: {}\n  source       {}\n  requires     {}\n  permissions  {}\n\
-         It runs with your permissions, without a sandbox.\nInstall it?",
+         {WARNING}\nInstall it?",
         entry.title,
         entry.description,
         entry.pin.source,
