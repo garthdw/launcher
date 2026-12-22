@@ -17,9 +17,11 @@ use launcher_devtools::DevTools;
 use launcher_ext::{Discovered, ExternalPlugin, SharedEnv};
 
 mod commands;
+mod help;
 mod settings;
 
 use commands::Commands;
+pub use help::{Shell, help};
 use launcher_jwt::Jwt;
 use launcher_kagi::Kagi;
 use launcher_system_settings::SystemSettings;
@@ -35,11 +37,27 @@ const REDRAW_INTERVAL: Duration = Duration::from_millis(50);
 const SECRETS: [&str; 1] = [launcher_kagi::SECRET];
 
 /// Runs the commands every shell shares, such as `config init` and `secret set kagi`, before the
-/// shell starts its UI: `None` when `arguments` aren't one, else the exit status.
+/// shell starts its UI but after its own commands: `None` without a command, else the exit status.
 pub fn run_command(arguments: &[String]) -> Option<i32> {
     launcher_config::run_command(arguments)
         .or_else(|| launcher_secret::run_command(arguments, &SECRETS))
         .or_else(|| launcher_ext::run_command(arguments))
+        .or_else(|| refuse_unknown_command(arguments))
+}
+
+/// A mistyped command would otherwise start a second copy of the app. An argument with a single
+/// dash still starts it, since macOS and Xcode pass some, such as `-AppleLanguages`.
+#[expect(
+    clippy::disallowed_macros,
+    reason = "a command's messages go to its terminal, not the log"
+)]
+fn refuse_unknown_command(arguments: &[String]) -> Option<i32> {
+    let command = arguments.first()?;
+    if command.starts_with('-') && !command.starts_with("--") {
+        return None;
+    }
+    eprintln!("unknown command `{command}`; `Launcher --help` lists the commands");
+    Some(64)
 }
 
 /// The plugins, in the order their results show when equally relevant; each has a place in
@@ -595,6 +613,22 @@ mod tests {
     use launcher_core::Item;
 
     use super::*;
+
+    #[test]
+    fn an_unknown_command_is_an_error_and_macos_arguments_start_the_app() {
+        let run = |arguments: &[&str]| {
+            run_command(
+                &arguments
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(run(&["--hlep"]), Some(64));
+        assert_eq!(run(&["confg", "init"]), Some(64));
+        assert_eq!(run(&[]), None);
+        assert_eq!(run(&["-AppleLanguages", "(en)"]), None);
+    }
 
     struct Echo;
 

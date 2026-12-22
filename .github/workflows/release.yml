@@ -75,6 +75,7 @@ jobs:
             depends_on macos: :tahoe
 
             app "Launcher.app"
+            binary "#{appdir}/Launcher.app/Contents/MacOS/Launcher", target: "launcher"
 
             postflight_steps do
               run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{appdir}}/Launcher.app"]

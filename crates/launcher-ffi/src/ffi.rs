@@ -511,10 +511,40 @@ impl From<launcher_config::Density> for Density {
 }
 
 /// Runs the commands every shell shares, such as `config init` and `secret set kagi`, before the
-/// shell starts its UI: `None` when `arguments` aren't one, else the exit status.
+/// shell starts its UI but after its own commands: `None` without a command, else the exit status.
 #[uniffi::export]
 pub fn run_command(arguments: Vec<String>) -> Option<i32> {
     launcher_plugins::run_command(&arguments)
+}
+
+/// A command the shell runs itself, for `help` to list.
+#[derive(uniffi::Record)]
+pub struct ShellCommand {
+    pub usage: String,
+    pub description: String,
+}
+
+/// What to print when `arguments` ask for help, with the shell's own `commands` among the shared
+/// ones: `None` when they don't. `log` is the file the log goes to without a stderr.
+#[uniffi::export]
+pub fn help(
+    arguments: Vec<String>,
+    version: String,
+    log: String,
+    commands: Vec<ShellCommand>,
+) -> Option<String> {
+    let commands = commands
+        .into_iter()
+        .map(|command| (command.usage, command.description))
+        .collect();
+    launcher_plugins::help(
+        &arguments,
+        launcher_plugins::Shell {
+            version,
+            log,
+            commands,
+        },
+    )
 }
 
 #[derive(Debug, uniffi::Error)]

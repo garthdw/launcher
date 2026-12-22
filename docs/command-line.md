@@ -13,12 +13,16 @@ The binary inside the app, `Launcher.app/Contents/MacOS/Launcher`, runs these co
 ~/Applications/Launcher.app/Contents/MacOS/Launcher login status
 ```
 
-Without a command, the binary starts Launcher.
+Homebrew links the binary as `launcher`, and `scripts/install` links it as `~/.local/bin/launcher` unless that file exists, so with either you can type `launcher login status`.
+
+Without a command, the binary starts Launcher. `--help` lists the commands, the environment variables and the folders this copy uses.
 
 ## Commands
 
 | Command | Does |
 |---------|------|
+| `--help`, `-h`, `help` | Prints the version, the commands, the environment variables, and where the settings, plugins, their data, the cache and the log are. |
+| `config --help`, `help config` | Prints the help for one command. |
 | `login on` | Opens this copy of Launcher at login. |
 | `login off` | Stops opening Launcher at login. |
 | `login status` | Prints `enabled`, `not registered`, `requires approval` or `not found`. |
@@ -36,7 +40,7 @@ Without a command, the binary starts Launcher.
 |--------|-------|
 | 0 | The command worked. `login status` always exits 0. |
 | 1 | The command failed, and says why on standard error. `login on` and `login off` also exit 1 when the login item didn't end up as asked. |
-| 64 | The command's arguments are wrong. It prints its usage. |
+| 64 | The command is unknown, or its arguments are wrong. It prints why, or its usage. |
 
 ## Environment variables
 

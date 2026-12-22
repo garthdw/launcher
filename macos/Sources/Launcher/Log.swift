@@ -1,5 +1,8 @@
 import AppKit
 
+/// Where the log goes when stderr is `/dev/null`.
+let logPath = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/launcher.log").path
+
 /// Sends the log to `~/Library/Logs/launcher.log` when stderr is `/dev/null`, as it is for an app
 /// opened by Finder, `open` or at login, then notes the launch there. Moving file descriptor 2
 /// catches the Rust core's `log!` as well as `log`. A terminal, pipe or file on stderr is
@@ -9,15 +12,13 @@ func startLog() {
     // without this, logging to a pipe whose reader has gone (`just run | tee`) kills the app.
     signal(SIGPIPE, SIG_IGN)
     if stderrIsDiscarded() {
-        let path = FileManager.default.homeDirectoryForCurrentUser
-            .appending(path: "Library/Logs/launcher.log").path
         // One older file keeps the log bounded without a logging framework.
         var rotateFailure: String?
-        if let size = try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int,
-           size > 1_000_000, rename(path, path + ".1") != 0 {
-            rotateFailure = "can't rotate \(path): \(String(cString: strerror(errno)))"
+        if let size = try? FileManager.default.attributesOfItem(atPath: logPath)[.size] as? Int,
+           size > 1_000_000, rename(logPath, logPath + ".1") != 0 {
+            rotateFailure = "can't rotate \(logPath): \(String(cString: strerror(errno)))"
         }
-        let file = open(path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
+        let file = open(logPath, O_WRONLY | O_APPEND | O_CREAT, 0o644)
         // On failure there's nowhere to say so: stderr still goes nowhere.
         guard file >= 0 else { return }
         // With stderr closed, `open` returns descriptor 2 itself.

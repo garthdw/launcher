@@ -1457,12 +1457,28 @@ func log(_ message: String) {
     try? FileHandle.standardError.write(contentsOf: Data((message + "\n").utf8))
 }
 
+/// Starts the app again from its real path when it was run through a symlink, such as the `launcher`
+/// Homebrew links, since `Bundle.main` finds the bundle only from the path that was run.
+func followLinkToBundle() {
+    var size: UInt32 = 0
+    _NSGetExecutablePath(nil, &size)
+    var path = [CChar](repeating: 0, count: Int(size))
+    var status = stat()
+    guard _NSGetExecutablePath(&path, &size) == 0, lstat(path, &status) == 0, status.st_mode & S_IFMT == S_IFLNK,
+          let target = realpath(path, nil) else { return }
+    defer { free(target) }
+    execv(target, CommandLine.unsafeArgv)
+    log("can't run \(String(cString: target)): \(String(cString: strerror(errno)))")
+}
+
+followLinkToBundle()
+
 // `Launcher config init`, `Launcher secret set kagi` and `Launcher login on`, from the app's own binary, so there's no separate
 // tool to build and sign.
 do {
     // A block, so `arguments` stays local rather than a global every file could see.
     let arguments = Array(CommandLine.arguments.dropFirst())
-    if let status = loginCommand(arguments) ?? settingsCommand(arguments) ?? runCommand(arguments: arguments) {
+    if let status = helpCommand(arguments) ?? loginCommand(arguments) ?? settingsCommand(arguments) ?? runCommand(arguments: arguments) {
         exit(status)
     }
 }

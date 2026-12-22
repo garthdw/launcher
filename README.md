@@ -48,7 +48,7 @@ scripts/install   # or `just install`
 ```
 
 This builds the app, installs it as `~/Applications/Launcher.app`, quits any running copy (only
-one can hold ⌥Space) and starts the installed one. Started from Finder, `open` or at login, the app
+one can hold ⌥Space), links `~/.local/bin/launcher` to it and starts it. Started from Finder, `open` or at login, the app
 logs to `~/Library/Logs/launcher.log`, rotating it to `launcher.log.1` at launch once it passes
 1 MB; started from a terminal, it logs there instead.
 
