@@ -44,7 +44,7 @@ The file starts with a `#:schema` line. Editors that read it, such as those usin
 |---------|---------|------|
 | `hotkey` | `"alt+space"` | Opens the panel. |
 | `menu_bar` | `false` | Shows a menu bar item to open the panel, the settings window or the settings file, reload the settings, switch launch at login and quit. It takes about 2 MB, so it's off by default. |
-| `check_plugin_updates` | `true` | Looks once a day for [updates to the plugins](external-plugins/_index.md#update-plugins) you installed from the marketplace. `false` also stops warnings about revoked plugins. |
+| `check_plugin_updates` | `true` | Looks once a day for [updates to the plugins](external-plugins/marketplace.md#update-plugins) you installed from the marketplace. `false` also stops warnings about revoked plugins. |
 | `density` | `"comfortable"` | How much room each of the panel's rows takes. `"compact"` fits more results in shorter rows with smaller icons and text. |
 | `fallbacks` | `[]` | Rows offered when nothing answers a query, such as a web search for it, in this order. Name an external plugin's [fallback](external-plugins/reference.md#fallbacks) by the plugin's `name` and the fallback's `id`, joined by `.`, such as `"web-search.duckduckgo"`. Empty turns them off. |
 
@@ -130,7 +130,7 @@ Each [window action](window-management.md) has a hotkey. Set one to `"none"` to 
 |------|-------|
 | `~/.config/launcher/config.toml` | The settings. |
 | `~/.config/launcher/plugins/` | [External plugins](external-plugins/_index.md), one folder per plugin. |
-| `~/.config/launcher/plugins.lock` | The exact version of each plugin installed with [`plugin install`](command-line.md#commands). Keep it with your settings to install the same ones on another Mac. |
+| `~/.config/launcher/plugins.lock` | The exact version of each plugin installed from the marketplace. Keep it with your settings to [install the same ones on another Mac](external-plugins/marketplace.md#keep-the-same-plugins-on-every-mac). |
 | `~/.config/launcher/data/` | What external plugins keep, one folder per plugin. |
 | `~/.config/launcher/frecency` | How often and how recently you opened each app. |
 | `~/Library/Caches/dev.dewet.launcher` | Exchange rates and the last check for plugin updates, which Launcher downloads again if they're gone. |

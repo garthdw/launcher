@@ -45,7 +45,7 @@ flowchart TB
 | `launcher-cron`, `launcher-jwt`, `launcher-kagi` | Cron schedules, JSON Web Tokens and Kagi search. |
 | `launcher-devtools` | Developer tools: base64, URL encoding, JSON, hashes, UUIDs and colours. |
 | `launcher-ext` | External plugins under `~/.config/launcher/plugins/`: manifest parsing, login-shell `PATH` resolution and JSON Lines process host. |
-| `launcher-marketplace` | Installs external plugins from the registry, checked against the hash of the version reviewed, and the `plugin` command. |
+| `launcher-marketplace` | Installs external plugins from the marketplace, checked against the hash of the version reviewed, and the `plugin` command. |
 | `launcher-secret` | Secrets in the platform's secret store, and the `secret` command. |
 | `launcher-window` | Window layouts and display moves as geometry, and their default hotkeys. |
 | `launcher-ffi` | The UniFFI boundary that the Swift shell calls. It mirrors the core's types, so the core needs no FFI code. |
