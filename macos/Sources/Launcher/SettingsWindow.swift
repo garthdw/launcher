@@ -13,6 +13,8 @@ func openSettings() -> Bool {
 /// Opens the settings window at the marketplace's plugins.
 @MainActor
 func openPluginsPage() {
+    // A copy already open doesn't get the arguments; a new one, told as well, would load twice.
+    let open = !NSRunningApplication.runningApplications(withBundleIdentifier: settingsBundleIdentifier).isEmpty
     let configuration = NSWorkspace.OpenConfiguration()
     configuration.arguments = [browsePluginsArgument]
     NSWorkspace.shared.openApplication(at: settingsApp, configuration: configuration) { _, error in
@@ -21,8 +23,7 @@ func openPluginsPage() {
             if let failure {
                 log("can't open the settings window: \(failure)")
                 showAlert("Can't open the plugins", failure)
-            } else {
-                // A window already open doesn't get the arguments.
+            } else if open {
                 post(browsePluginsNotification)
             }
         }

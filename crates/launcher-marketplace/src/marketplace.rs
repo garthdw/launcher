@@ -8,6 +8,7 @@ mod listing;
 mod tree;
 mod updates;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -215,6 +216,15 @@ impl Marketplace {
             pin.check()?;
         }
         Ok(lock.plugins)
+    }
+
+    fn installed_by_name<'name>(
+        &self,
+        names: impl Iterator<Item = &'name str>,
+    ) -> Result<BTreeMap<&'name str, Installed>, String> {
+        names
+            .map(|name| Ok((name, self.installed(name)?)))
+            .collect()
     }
 
     pub fn installed(&self, name: &str) -> Result<Installed, String> {
@@ -510,6 +520,10 @@ impl Pin {
         };
         Err(format!("plugin `{}` has a wrong `{wrong}`", self.name))
     }
+}
+
+fn names(pins: &[Pin]) -> impl Iterator<Item = &str> {
+    pins.iter().map(|pin| pin.name.as_str())
 }
 
 /// Whether `fallback`, as `config.toml` names it, is the plugin's.

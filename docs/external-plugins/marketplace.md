@@ -30,6 +30,8 @@ Launcher checks for updates once a day, when you open the panel. If there are an
 2. Click **Update** beside a plugin. If the new version renames or drops a setting, Launcher lists the changes to your settings file.
 3. Confirm. Launcher keeps your values under the new names, and comments out settings that no longer exist.
 
+To check now, open the marketplace, or press ⌘R there.
+
 Launcher never updates a plugin by itself. To stop the daily check, set [`check_plugin_updates = false`](../configuration.md#top-level).
 
 ## Remove a plugin

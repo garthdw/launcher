@@ -38,6 +38,8 @@ private let browse = ["", "browse"]
 struct SettingsView: View {
     @State private var model = SettingsModel()
     @State private var selected: [String]? = CommandLine.arguments.contains(browsePluginsArgument) ? browse : []
+    /// How often the launcher asked for the marketplace, which loads it again each time.
+    @State private var visits = 0
 
     var body: some View {
         NavigationSplitView {
@@ -61,7 +63,7 @@ struct SettingsView: View {
                     Label(unopened, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                 }
                 if selected == browse {
-                    MarketplaceView(changed: model.pluginsChanged)
+                    MarketplaceView(visits: visits, changed: model.pluginsChanged)
                 }
                 if let section = model.form.sections.first(where: { $0.table == selected }) {
                     Section {
@@ -85,6 +87,7 @@ struct SettingsView: View {
         .frame(minWidth: 640, minHeight: 440)
         .onReceive(DistributedNotificationCenter.default().publisher(for: browsePluginsNotification)) { _ in
             selected = browse
+            visits += 1
         }
     }
 

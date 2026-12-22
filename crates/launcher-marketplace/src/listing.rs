@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 
 use launcher_ext::Discovered;
 
-use crate::{Download, Entry, Installed, Marketplace, Pin, is_fallback_of};
+use crate::{Download, Entry, Installed, Marketplace, Pin, is_fallback_of, names};
 
 /// What to know before installing any plugin.
 pub const WARNING: &str = "It runs without a sandbox, with your permissions and those you gave \
@@ -56,27 +56,35 @@ impl Listing {
 }
 
 impl Marketplace {
+    /// The registry's plugins and those installed, which also counts as a check for updates.
     pub fn listing(&self) -> Result<Listing, String> {
         let index = self.index()?;
+        let locked = self.locked()?;
+        let available = index.plugins.iter().map(|entry| entry.pin.name.as_str());
+        let installed = self.installed_by_name(available.chain(names(&locked)))?;
+        self.keep_updates(&locked, &index, &installed);
         let (discovered, _) = launcher_ext::discover(&self.plugins());
         let fallbacks = self.all_fallbacks(&discovered);
-        let unlisted = self.locked()?.into_iter().filter_map(|pin| {
+        let unlisted = locked.iter().filter_map(|pin| {
             let folder = self.plugins().join(&pin.name);
             let plugin = discovered
                 .iter()
                 .find(|plugin| plugin.directory == folder)?;
             let listed = index.plugins.iter().any(|entry| entry.pin.name == pin.name);
-            (!listed).then(|| (unlisted(pin, plugin), false))
+            (!listed).then(|| (unlisted(pin.clone(), plugin), false))
         });
-        index
+        let plugins = index
             .plugins
             .iter()
             .map(|entry| (entry.clone(), true))
             .chain(unlisted)
             .map(|(entry, available)| {
                 let name = &entry.pin.name;
-                let installed = self.installed(name)?;
-                Ok(Listed {
+                let installed = installed
+                    .get(name.as_str())
+                    .cloned()
+                    .unwrap_or(Installed::Missing);
+                Listed {
                     fallbacks: fallbacks
                         .iter()
                         .filter(|fallback| is_fallback_of(fallback, name))
@@ -89,10 +97,9 @@ impl Marketplace {
                     installed,
                     available,
                     entry,
-                })
-            })
-            .collect::<Result<_, _>>()
-            .map(Listing)
+                }
+            });
+        Ok(Listing(plugins.collect()))
     }
 
     /// Downloads the version of `name` whose files hash to `sha256`, which the user was shown, or
