@@ -60,6 +60,8 @@ pub enum Icon {
     /// The shape of the image in a PNG or SVG file, tinted as the shell tints the kinds below.
     Template(Box<Path>),
     Calculator,
+    /// A value given in another unit, currency or form.
+    Conversion,
     Token,
     Clock,
     Search,

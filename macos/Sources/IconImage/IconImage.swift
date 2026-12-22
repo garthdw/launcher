@@ -11,6 +11,7 @@ extension Icon {
         case let .image(path): picture(path, template: false, side: side) ?? Icon.plugin.image(side: side)
         case let .template(path): picture(path, template: true, side: side) ?? Icon.plugin.image(side: side)
         case .calculator: symbol("plus.forwardslash.minus", side: side)
+        case .conversion: symbol("arrow.left.arrow.right", side: side)
         case .token: symbol("key.horizontal", side: side)
         case .clock: symbol("clock", side: side)
         case .search: symbol("magnifyingglass", side: side)

@@ -558,6 +558,11 @@ enum Value {
 const MOST_COMBINATIONS: usize = 64;
 
 impl<'query> Reading<'query> {
+    /// Whether the answer was converted, as a bare foreign amount such as `$50` is too.
+    pub(crate) fn is_conversion(&self) -> bool {
+        self.target.is_some()
+    }
+
     /// The answer, and the reading it comes from. When a conversion's two sides measure different
     /// things, names with other meanings try them, the likeliest first, and the first combination
     /// that converts wins: in `10 hp to ps`, `ps` is metric horsepower.

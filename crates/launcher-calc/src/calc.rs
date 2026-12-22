@@ -258,7 +258,7 @@ impl Plugin for Calc {
     fn query(&mut self, query: &str) -> Vec<Item> {
         // Held for the query; the thread keeping rates current writes them once a day.
         let exchange_rates = lock(&self.rates);
-        let (_, answer, relevance) = match calculate(&exchange_rates, self.currency, query) {
+        let (reading, answer, relevance) = match calculate(&exchange_rates, self.currency, query) {
             Ok(calculated) => calculated,
             Err(notice) => return notice.into_iter().collect(),
         };
@@ -273,11 +273,16 @@ impl Plugin for Calc {
                 .unwrap_or_default(),
             _ => String::new(),
         };
+        let icon = match &answer {
+            Answer::Date(_) | Answer::Time(_) => Icon::Clock,
+            _ if reading.is_conversion() => Icon::Conversion,
+            Answer::Quantity(_) | Answer::Text(_) => Icon::Calculator,
+        };
         let (title, copied) = shown(&answer);
         vec![Item {
             title,
             subtitle,
-            icon: Icon::Calculator,
+            icon,
             action: Action::Copy(copied),
             has_detail: true,
             relevance,
@@ -601,6 +606,48 @@ mod tests {
             .into_iter()
             .map(|item| (item.title, item.subtitle))
             .collect()
+    }
+
+    #[test]
+    fn the_icon_says_what_kind_of_answer_it_is() {
+        let icon = |query: &str| {
+            with_rates()
+                .query(query)
+                .into_iter()
+                .next()
+                .map(|item| item.icon)
+        };
+        for (expected, queries) in [
+            (Icon::Calculator, ["2 x 3", "5 ft + 11 in", "pi"].as_slice()),
+            (
+                Icon::Conversion,
+                &[
+                    "100 N to lbf",
+                    "250 usd in eur",
+                    "255 to hex",
+                    "now to unix",
+                ],
+            ),
+            (Icon::Clock, &["now + 90 days", "now + 2 h"]),
+        ] {
+            for query in queries {
+                assert_eq!(icon(query).as_ref(), Some(&expected), "{query}");
+            }
+        }
+        let mut calc = Calc {
+            currency: Some("EUR"),
+            ..with_rates()
+        };
+        let icons: Vec<Icon> = calc
+            .query("$50")
+            .into_iter()
+            .map(|item| item.icon)
+            .collect();
+        assert_eq!(
+            icons,
+            [Icon::Conversion],
+            "a bare foreign amount is converted without a target typed"
+        );
     }
 
     #[test]
