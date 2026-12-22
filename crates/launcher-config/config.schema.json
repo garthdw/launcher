@@ -19,7 +19,7 @@
     },
     "check_plugin_updates": {
       "title": "Check for plugin updates",
-      "description": "Whether to look every three hours for updates to the plugins installed from the marketplace, and for any it revoked. The empty panel says when there are some; nothing is installed until you say so.",
+      "description": "Whether to look every three hours for updates to the plugins installed from the marketplace, and to turn off any it revoked. The empty panel says when there are some; nothing is installed until you say so. While this is off, a revoked plugin stays on until you open the marketplace.",
       "type": "boolean",
       "default": true
     },

@@ -11,10 +11,10 @@ use std::slice;
 
 use launcher_ext::process::{has_all_requires, resolve_login_path};
 
-use crate::{Download, Entry, Index, Installed, Marketplace, Pin, WARNING, tree};
+use crate::{Download, Entry, Installed, Marketplace, Pin, WARNING, tree};
 
 /// The `plugin` commands, each with what it does, for a shell's help.
-pub const COMMANDS: [(&str, &str); 8] = [
+pub const COMMANDS: [(&str, &str); 9] = [
     ("plugin search [TEXT]", "list the registry's plugins"),
     (
         "plugin install NAME [--yes]",
@@ -25,6 +25,10 @@ pub const COMMANDS: [(&str, &str); 8] = [
         "remove a plugin, keeping its settings and data",
     ),
     ("plugin list", "list the plugins in plugins.lock"),
+    (
+        "plugin enable NAME [--yes]",
+        "turn on a plugin that's off because its version was revoked",
+    ),
     (
         "plugin outdated",
         "list the plugins to update, and those revoked",
@@ -43,6 +47,13 @@ pub const COMMANDS: [(&str, &str); 8] = [
     ),
 ];
 
+/// Whether `arguments` are a command that changes which plugins a launcher already running should
+/// have, so the shell tells it to reload.
+pub fn changes_plugins(arguments: &[String]) -> bool {
+    matches!(arguments, [plugin, command, ..]
+        if plugin == "plugin" && ["install", "remove", "enable", "sync"].contains(&command.as_str()))
+}
+
 /// Runs `plugin` commands before the shell starts its UI: `None` when `arguments` aren't one,
 /// else the exit status.
 pub fn run_command(arguments: &[String]) -> Option<i32> {
@@ -58,6 +69,8 @@ pub fn run_command(arguments: &[String]) -> Option<i32> {
         ["remove", name] => remove(name, false),
         ["remove", name, "--yes"] => remove(name, true),
         ["list"] => list(),
+        ["enable", name] => enable(name, false),
+        ["enable", name, "--yes"] => enable(name, true),
         ["outdated"] => outdated(),
         ["sync"] => sync(),
         ["hash", folder] => tree::hash(Path::new(folder))
@@ -191,8 +204,24 @@ fn remove(name: &str, yes: bool) -> Result<(), String> {
     Ok(())
 }
 
+fn enable(name: &str, yes: bool) -> Result<(), String> {
+    let marketplace = Marketplace::open()?;
+    if let Some(reason) = marketplace.turned_off()?.get(name)
+        && !yes
+        && !ask(&format!(
+            "This version of {name} was revoked: {reason}\n{WARNING}\nEnable it anyway?"
+        ))?
+    {
+        return Err("not enabled".into());
+    }
+    marketplace.enable(name)?;
+    println!("enabled {name}");
+    Ok(())
+}
+
 fn list() -> Result<(), String> {
     let marketplace = Marketplace::open()?;
+    let turned_off = marketplace.turned_off()?;
     for pin in marketplace.locked()? {
         let state = match marketplace.installed(&pin.name)? {
             Installed::Managed(hash) if hash == pin.sha256 => "installed",
@@ -201,7 +230,10 @@ fn list() -> Result<(), String> {
             Installed::Edited(_) => "edited",
             Installed::Local => "replaced by your own",
         };
-        println!("{}\t{state}", pin.name);
+        match turned_off.get(&pin.name) {
+            Some(reason) => println!("{}\t{state}, turned off: {reason}", pin.name),
+            None => println!("{}\t{state}", pin.name),
+        }
     }
     Ok(())
 }
@@ -218,8 +250,9 @@ fn outdated() -> Result<(), String> {
 
 fn sync() -> Result<(), String> {
     let marketplace = Marketplace::open()?;
+    let lock = marketplace.lock()?;
     let mut missing = Vec::new();
-    for pin in marketplace.locked()? {
+    for pin in &lock.plugins {
         if marketplace.installed(&pin.name)? != Installed::Managed(pin.sha256.clone()) {
             missing.push(pin);
         }
@@ -234,7 +267,8 @@ fn sync() -> Result<(), String> {
         .ok();
     let mut problems = Vec::new();
     for pin in missing {
-        match sync_pin(&marketplace, &pin, index.as_ref()) {
+        let refusal = lock.refusal(pin, index.as_ref());
+        match sync_pin(&marketplace, pin, refusal) {
             Ok(changes) => print!("installed {}\n{changes}", pin.name),
             Err(problem) => problems.push(problem),
         }
@@ -246,9 +280,10 @@ fn sync() -> Result<(), String> {
     }
 }
 
-/// Installs the version `pin` names, unless `index` revokes it; returns what that changed.
-fn sync_pin(marketplace: &Marketplace, pin: &Pin, index: Option<&Index>) -> Result<String, String> {
-    if let Some(reason) = index.and_then(|index| index.revoked(&pin.name, &pin.sha256)) {
+/// Installs the version `pin` names, unless it was revoked for the reason `refusal`; returns what
+/// that changed.
+fn sync_pin(marketplace: &Marketplace, pin: &Pin, refusal: Option<&str>) -> Result<String, String> {
+    if let Some(reason) = refusal {
         return Err(format!(
             "`{}` was revoked: {reason}. `plugin install {0}` gets another version, if there is \
              one, and `plugin remove {0}` forgets it",

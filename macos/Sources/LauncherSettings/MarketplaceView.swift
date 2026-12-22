@@ -1,25 +1,25 @@
 import LauncherFFI
 import SwiftUI
 
-/// The plugins the marketplace lists, to install, update and remove.
+/// The plugins the marketplace lists, to install, update and remove, and to enable once revoked.
 struct MarketplaceView: View {
     /// Loads the plugins again when it changes.
     let visits: Int
-    /// Called once a plugin was installed or removed.
+    /// Called once a plugin was installed, removed or enabled.
     let changed: () -> Void
     @State private var listing: MarketplaceListing?
     @State private var problem: String?
     @State private var loading = false
     @State private var search = ""
     @State private var order = MarketplaceOrder.downloads
-    /// The plugin being downloaded, installed or removed.
+    /// The plugin being downloaded, installed, removed or enabled.
     @State private var busy: String?
     @State private var question: Question?
 
     private struct Question {
         let plugin: MarketplacePlugin
         let action: PluginAction
-        /// What to install; `nil` to remove the plugin.
+        /// What to install or update to.
         let download: PluginDownload?
     }
 
@@ -27,6 +27,7 @@ struct MarketplaceView: View {
         case install = "Install"
         case update = "Update"
         case remove = "Remove"
+        case enable = "Enable Anyway"
     }
 
     var body: some View {
@@ -94,7 +95,7 @@ struct MarketplaceView: View {
                     Description(text: plugin.description).font(.caption).foregroundStyle(.secondary)
                 }
                 if let revoked = plugin.revoked {
-                    Label("The version you have was revoked: \(revoked)", systemImage: "exclamationmark.triangle")
+                    Label("\(plugin.turnedOff ? "Turned off, because this" : "This") version was revoked: \(revoked)", systemImage: "exclamationmark.triangle")
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
@@ -127,6 +128,9 @@ struct MarketplaceView: View {
     }
 
     @ViewBuilder private func controls(_ plugin: MarketplacePlugin) -> some View {
+        if plugin.turnedOff {
+            button(.enable, plugin)
+        }
         switch plugin.state {
         case .available:
             button(.install, plugin).disabled(plugin.laterLauncher != nil)
@@ -152,11 +156,14 @@ struct MarketplaceView: View {
         func line(_ label: String, _ items: [String]) -> [String] {
             items.isEmpty ? [] : ["\(label): \(items.joined(separator: ", "))"]
         }
-        let lines = if let download = question.download {
+        let lines = switch question.action {
+        case .install, .update:
             line("Needs", plugin.requires) + line("Permissions", plugin.permissions) + [pluginWarning()]
-                + changes(download)
-        } else {
+                + (question.download.map(changes) ?? [])
+        case .remove:
             ["Its settings and data stay."] + line("Also removed from fallbacks", plugin.fallbacks)
+        case .enable:
+            line("This version was revoked", plugin.revoked.map { [$0] } ?? []) + [pluginWarning()]
         }
         return lines.joined(separator: "\n")
     }
@@ -168,7 +175,7 @@ struct MarketplaceView: View {
 
     /// Asks before `action`, once the version to install is there to say what it changes.
     private func ask(_ action: PluginAction, _ plugin: MarketplacePlugin) {
-        guard action != .remove else {
+        guard action == .install || action == .update else {
             question = Question(plugin: plugin, action: action, download: nil)
             return
         }
@@ -201,11 +208,15 @@ struct MarketplaceView: View {
     }
 
     private func run(_ question: Question) {
-        let (name, download) = (question.plugin.name, question.download)
+        let (name, action, download) = (question.plugin.name, question.action, question.download)
         busy = name
         Task {
             let done = await offMain {
-                if let download { try download.install() } else { try removePlugin(name: name) }
+                switch action {
+                case .install, .update: try download?.install()
+                case .remove: try removePlugin(name: name)
+                case .enable: try enablePlugin(name: name)
+                }
             }
             await load()
             // After loading, which clears the problem of an earlier load.

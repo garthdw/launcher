@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 
+use launcher_core::log;
 use launcher_ext::Discovered;
 
 use crate::{Download, Entry, Installed, Marketplace, Pin, is_fallback_of, names};
@@ -26,6 +27,8 @@ pub struct Listed {
     pub available: bool,
     /// Why the registry revoked the version installed, if it did.
     pub revoked: Option<String>,
+    /// Whether it's off because of that.
+    pub turned_off: bool,
 }
 
 /// The registry's plugins as they were when it was fetched.
@@ -56,13 +59,18 @@ impl Listing {
 }
 
 impl Marketplace {
-    /// The registry's plugins and those installed, which also counts as a check for updates.
+    /// The registry's plugins and those installed, which also counts as a check for updates, and
+    /// turns off those revoked.
     pub fn listing(&self) -> Result<Listing, String> {
         let index = self.index()?;
-        let locked = self.locked()?;
+        let lock = self.lock()?;
+        let locked = &lock.plugins;
         let available = index.plugins.iter().map(|entry| entry.pin.name.as_str());
-        let installed = self.installed_by_name(available.chain(names(&locked)))?;
-        self.keep_updates(&locked, &index, &installed);
+        let installed = self.installed_by_name(available.chain(names(locked)))?;
+        if let Err(problem) = self.follow(&index, &lock, &installed) {
+            log!("can't turn off revoked plugins: {problem}");
+        }
+        let turned_off = self.turned_off()?;
         let (discovered, _) = launcher_ext::discover(&self.plugins());
         let fallbacks = self.all_fallbacks(&discovered);
         let unlisted = locked.iter().filter_map(|pin| {
@@ -85,6 +93,7 @@ impl Marketplace {
                     .cloned()
                     .unwrap_or(Installed::Missing);
                 Listed {
+                    turned_off: turned_off.contains_key(name),
                     fallbacks: fallbacks
                         .iter()
                         .filter(|fallback| is_fallback_of(fallback, name))

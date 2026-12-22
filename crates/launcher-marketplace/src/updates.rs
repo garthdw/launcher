@@ -7,10 +7,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use launcher_core::written_within;
-use launcher_ext::RECEIPT_FILE;
 use serde::{Deserialize, Serialize};
 
-use crate::{Index, Installed, Marketplace, Pin, names};
+use crate::{Index, Installed, Lock, Marketplace, names};
 
 const UPDATES_FILE: &str = "plugin-updates.json";
 const LIFETIME: Duration = Duration::from_secs(3 * 60 * 60);
@@ -21,6 +20,8 @@ pub(crate) struct Update {
     pub name: String,
     /// The version installed, so this no longer counts once another is.
     sha256: String,
+    /// Whether there's a newer version that works with this Launcher.
+    newer: bool,
     /// Why the registry revoked that version, if it did.
     pub revoked: Option<String>,
 }
@@ -37,30 +38,33 @@ pub struct Checked {
 #[derive(Debug, PartialEq)]
 pub struct Notice {
     pub text: String,
-    /// Whether a plugin was revoked, rather than only out of date.
+    /// Whether a plugin was turned off, rather than only out of date.
     pub warns: bool,
 }
 
 impl Marketplace {
-    /// Asks the registry which plugins to update or remove, and keeps the answer for `notice`.
+    /// Asks the registry which plugins to update or remove, turns off those it revoked, and keeps
+    /// the answer for `notice`.
     pub(crate) fn check_updates(&self) -> Result<Vec<Update>, String> {
-        let locked = self.locked()?;
-        if locked.is_empty() {
+        let lock = self.lock()?;
+        if lock.plugins.is_empty() {
             return Ok(self.keep(Vec::new()));
         }
         let index = self.index()?;
-        let installed = self.installed_by_name(names(&locked))?;
-        Ok(self.keep_updates(&locked, &index, &installed))
+        let installed = self.installed_by_name(names(&lock.plugins))?;
+        self.follow(&index, &lock, &installed)
     }
 
-    /// Keeps which of `locked` to update or remove, as `index` has it.
-    pub(crate) fn keep_updates(
+    /// Turns off what `index` revokes, and keeps which plugins to update or remove.
+    pub(crate) fn follow(
         &self,
-        locked: &[Pin],
         index: &Index,
+        lock: &Lock,
         installed: &BTreeMap<&str, Installed>,
-    ) -> Vec<Update> {
-        let updates = locked.iter().filter_map(|pin| {
+    ) -> Result<Vec<Update>, String> {
+        // Before keeping the answer, so a check that couldn't is tried again.
+        self.record_revoked(index, lock)?;
+        let updates = lock.plugins.iter().filter_map(|pin| {
             let installed = installed.get(pin.name.as_str())?;
             let version = installed.version()?;
             let revoked = index.revoked(&pin.name, version).map(str::to_owned);
@@ -71,10 +75,11 @@ impl Marketplace {
             (newer || revoked.is_some()).then(|| Update {
                 name: pin.name.clone(),
                 sha256: version.to_owned(),
+                newer,
                 revoked,
             })
         });
-        self.keep(updates.collect())
+        Ok(self.keep(updates.collect()))
     }
 
     fn keep(&self, updates: Vec<Update>) -> Vec<Update> {
@@ -97,27 +102,23 @@ impl Marketplace {
         !fresh && self.locked().is_ok_and(|locked| !locked.is_empty())
     }
 
-    /// What `last` found that still holds.
-    pub fn notice(&self, last: Checked) -> Option<Notice> {
-        let mut updates = last.updates;
-        updates.retain(|update| {
-            fs::read_to_string(self.plugins().join(&update.name).join(RECEIPT_FILE))
-                .is_ok_and(|receipt| receipt == update.sha256)
-        });
-        let revoked = updates
+    /// That plugins are `turned_off`, or else have updates that `last` found and aren't installed.
+    pub fn notice(&self, last: Option<Checked>, turned_off: usize) -> Option<Notice> {
+        let updates = last
             .iter()
-            .filter(|update| update.revoked.is_some())
+            .flat_map(|last| &last.updates)
+            .filter(|update| update.newer && self.is_installed_at(&update.name, &update.sha256))
             .count();
-        let text = match (revoked, updates.len()) {
+        let text = match (turned_off, updates) {
             (0, 0) => return None,
             (0, 1) => "1 update".into(),
             (0, count) => format!("{count} updates"),
-            (1, _) => "1 plugin revoked".into(),
-            (count, _) => format!("{count} plugins revoked"),
+            (1, _) => "1 plugin turned off".into(),
+            (count, _) => format!("{count} plugins turned off"),
         };
         Some(Notice {
             text,
-            warns: revoked > 0,
+            warns: turned_off > 0,
         })
     }
 

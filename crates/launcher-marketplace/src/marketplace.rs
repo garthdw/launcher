@@ -5,6 +5,7 @@
 mod archive;
 mod command;
 mod listing;
+mod revoked;
 mod tree;
 mod updates;
 
@@ -21,7 +22,7 @@ use launcher_ext::{Discovered, RECEIPT_FILE};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-pub use command::{COMMANDS, run_command};
+pub use command::{COMMANDS, changes_plugins, run_command};
 pub use listing::{Listed, Listing, Order, WARNING};
 pub use updates::{Checked, Notice};
 
@@ -121,11 +122,17 @@ struct Index {
 }
 
 /// A version the registry no longer stands by, such as one found harmful.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 struct Revoked {
     name: String,
     sha256: String,
     reason: String,
+}
+
+impl Revoked {
+    fn is(&self, name: &str, sha256: &str) -> bool {
+        self.name == name && self.sha256 == sha256
+    }
 }
 
 impl Index {
@@ -133,7 +140,7 @@ impl Index {
     fn revoked(&self, name: &str, sha256: &str) -> Option<&str> {
         self.revoked
             .iter()
-            .find(|revoked| revoked.name == name && revoked.sha256 == sha256)
+            .find(|revoked| revoked.is(name, sha256))
             .map(|revoked| revoked.reason.as_str())
     }
 }
@@ -143,6 +150,38 @@ impl Index {
 struct Lock {
     #[serde(default, rename = "plugin", skip_serializing_if = "Vec::is_empty")]
     plugins: Vec<Pin>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    revoked: Vec<Revocation>,
+}
+
+/// A revoked version that's installed or pinned here, which is off unless the user enabled it.
+#[derive(Deserialize, PartialEq, Serialize)]
+struct Revocation {
+    #[serde(flatten)]
+    version: Revoked,
+    #[serde(default)]
+    enabled: bool,
+}
+
+impl Lock {
+    fn revocation(&self, name: &str, sha256: &str) -> Option<&Revocation> {
+        self.revoked
+            .iter()
+            .find(|revoked| revoked.version.is(name, sha256))
+    }
+
+    /// Why the version `pin` names mustn't be installed: `index` revokes it, or did when last seen, and the user
+    /// hasn't enabled it.
+    fn refusal<'lock>(&'lock self, pin: &Pin, index: Option<&'lock Index>) -> Option<&'lock str> {
+        let recorded = self.revocation(&pin.name, &pin.sha256);
+        if recorded.is_some_and(|recorded| recorded.enabled) {
+            return None;
+        }
+        match index {
+            Some(index) => index.revoked(&pin.name, &pin.sha256),
+            None => recorded.map(|recorded| recorded.version.reason.as_str()),
+        }
+    }
 }
 
 /// What's in the plugins folder under a plugin's name.
@@ -265,6 +304,9 @@ impl Marketplace {
         for pin in &lock.plugins {
             pin.check()?;
         }
+        for revoked in &lock.revoked {
+            check_name(&revoked.version.name)?;
+        }
         Ok(lock)
     }
 
@@ -354,6 +396,9 @@ impl Marketplace {
         }
         lock.plugins.retain(|locked| locked.name != *name);
         lock.plugins.push(pin.clone());
+        lock.revoked.retain(|revoked| {
+            revoked.version.name != *name || revoked.version.sha256 == pin.sha256
+        });
         self.write_lock(lock)?;
         Ok(manifest)
     }
@@ -406,6 +451,7 @@ impl Marketplace {
                 .map_err(|error| format!("can't remove `{name}`: {error}"))?,
         }
         lock.plugins.retain(|pin| pin.name != name);
+        lock.revoked.retain(|revoked| revoked.version.name != name);
         self.write_lock(lock)
     }
 
@@ -552,9 +598,7 @@ impl Pin {
         check_name(&self.name)?;
         let address = |text: &str| {
             Url::parse(text).is_ok_and(|url| is_safe(&url))
-                && text
-                    .chars()
-                    .all(|character| character.is_ascii_graphic() && !"\"\\".contains(character))
+                && text.chars().all(|character| character.is_ascii_graphic())
         };
         let wrong = if !address(&self.source) {
             "source"

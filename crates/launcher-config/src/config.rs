@@ -703,8 +703,9 @@ pub fn top_level_settings() -> Vec<Setting> {
             key: "check_plugin_updates".into(),
             title: "Check for plugin updates".into(),
             description: "Whether to look every three hours for updates to the plugins installed from \
-                the marketplace, and for any it revoked. The empty panel says when there are some; \
-                nothing is installed until you say so."
+                the marketplace, and to turn off any it revoked. The empty panel says when there \
+                are some; nothing is installed until you say so. While this is off, a revoked \
+                plugin stays on until you open the marketplace."
                 .into(),
             kind: SettingKind::Bool {
                 default: defaults.check_plugin_updates,

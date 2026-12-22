@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use launcher_core::{Former, Icon, Setting, SettingKind, SettingValue};
 use launcher_ext::declared;
 
-use crate::{PLACES, load};
+use crate::{Found, PLACES, load};
 
 /// A table of the config file and the settings it takes.
 #[derive(Clone, Debug, PartialEq)]
@@ -117,7 +117,14 @@ impl SettingsForm {
     /// The settings in the config file, and those of the external plugins in
     /// `~/.config/launcher/plugins/`.
     pub fn read() -> Self {
-        let (discovered, mut problems, loaded) = load();
+        let (
+            Found {
+                discovered,
+                mut problems,
+                turned_off,
+            },
+            loaded,
+        ) = load(&BTreeMap::new());
         if let Err(problem) = loaded {
             problems.insert(0, problem);
         }
@@ -126,13 +133,19 @@ impl SettingsForm {
         let external = discovered.into_iter().map(|plugin| {
             let mut manifest = plugin.manifest;
             let settings = std::mem::take(&mut manifest.settings);
+            let mut description = manifest.description.clone().unwrap_or_default();
+            if let Some(reason) = turned_off.get(&manifest.name) {
+                description = format!(
+                    "Turned off, because the marketplace revoked this version: {reason}\n\n{description}"
+                );
+            }
             SettingsSection {
                 group: SettingsGroup::External,
                 ..SettingsSection::plugin(
                     &manifest.name,
                     manifest.display_name(),
                     manifest.icon(None, &plugin.directory),
-                    manifest.description.as_deref().unwrap_or_default(),
+                    &description,
                     settings,
                 )
             }
