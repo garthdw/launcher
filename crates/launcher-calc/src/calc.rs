@@ -10,7 +10,8 @@ use std::time::Duration;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use launcher_core::{
-    Action, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, log, short_duration,
+    Action, Former, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, log,
+    short_duration,
 };
 
 use expression::{Answer, Environment, Reading};
@@ -252,6 +253,7 @@ impl Plugin for Calc {
                 default: "auto".into(),
                 choices,
             },
+            former: Former::default(),
         }]
     }
 

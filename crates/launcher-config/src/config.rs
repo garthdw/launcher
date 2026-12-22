@@ -9,7 +9,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use launcher_core::{
-    Hotkey, Key, Setting, SettingKind, SettingValue, config_directory, log, write_whole,
+    Former, Hotkey, Key, Setting, SettingKind, SettingValue, config_directory, log, write_whole,
 };
 use launcher_window::{Binding, DEFAULT_BINDINGS, WindowAction};
 use serde::Deserialize;
@@ -21,6 +21,7 @@ use toml::Spanned;
 pub const DEFAULT_FILE: &str = include_str!("default.toml");
 
 mod edit;
+mod migrate;
 
 pub use edit::{Written, edit};
 
@@ -676,6 +677,7 @@ pub fn top_level_settings() -> Vec<Setting> {
                 default: defaults.hotkey,
                 optional: false,
             },
+            former: Former::default(),
         },
         Setting {
             key: "menu_bar".into(),
@@ -689,6 +691,7 @@ pub fn top_level_settings() -> Vec<Setting> {
             kind: SettingKind::Bool {
                 default: defaults.menu_bar,
             },
+            former: Former::default(),
         },
         Setting {
             key: "density".into(),
@@ -700,6 +703,7 @@ pub fn top_level_settings() -> Vec<Setting> {
                 default: "comfortable".into(),
                 choices: Density::NAMES.map(String::from).to_vec(),
             },
+            former: Former::default(),
         },
         Setting {
             key: "fallbacks".into(),
@@ -711,6 +715,7 @@ pub fn top_level_settings() -> Vec<Setting> {
             kind: SettingKind::List {
                 default: defaults.fallbacks,
             },
+            former: Former::default(),
         },
     ]
 }
@@ -725,6 +730,7 @@ pub fn window_settings() -> Vec<Setting> {
             of them, leaving them to other apps."
             .into(),
         kind: SettingKind::Bool { default: true },
+        former: Former::default(),
     };
     let actions = DEFAULT_BINDINGS.iter().map(|binding| Setting {
         key: binding.action.name().into(),
@@ -734,6 +740,7 @@ pub fn window_settings() -> Vec<Setting> {
             default: binding.hotkey,
             optional: true,
         },
+        former: Former::default(),
     });
     std::iter::once(enabled).chain(actions).collect()
 }
@@ -772,6 +779,57 @@ pub fn set_fallbacks_in(
         &SettingValue::List(Config::default().fallbacks),
         declared,
     )
+}
+
+/// The config file as a plugin's new version takes it.
+pub struct Migrated {
+    text: String,
+    /// What's different, in Markdown.
+    pub changes: Vec<String>,
+}
+
+impl Migrated {
+    /// Refuses a file that would be a mistake with the settings plugins `declared`.
+    pub fn check(&self, declared: &BTreeMap<String, Vec<Setting>>) -> Result<(), String> {
+        parse(&self.text, declared).map(drop)
+    }
+
+    pub fn write_in(&self, directory: &Path) -> Result<(), String> {
+        let path = directory.join(FILE);
+        write_whole(&path, &self.text)
+            .map_err(|error| format!("can't write {}: {error}", path.display()))
+    }
+}
+
+/// The config file in `directory` with external plugin `name`'s table brought up to date with
+/// `settings`, and without the fallbacks that aren't `kept`. `None` when nothing changes.
+pub fn migrate_plugin_in(
+    directory: &Path,
+    name: &str,
+    settings: &[Setting],
+    kept: impl Fn(&str) -> bool,
+) -> Result<Option<Migrated>, String> {
+    let path = directory.join(FILE);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("can't read {}: {error}", path.display())),
+    };
+    let (mut text, mut changes) = migrate::migrate(&text, &["plugins", name], settings)?;
+    let written = Written::parse(text.clone()).get(&[], "fallbacks");
+    if let Some(SettingValue::List(fallbacks)) = written {
+        let (kept, gone): (Vec<_>, Vec<_>) =
+            fallbacks.into_iter().partition(|fallback| kept(fallback));
+        if !gone.is_empty() {
+            let default = SettingValue::List(Config::default().fallbacks);
+            text = edit(&text, &[], "fallbacks", &SettingValue::List(kept), &default)?;
+            changes.extend(
+                gone.iter()
+                    .map(|fallback| format!("`{fallback}` is gone, so it leaves `fallbacks`")),
+            );
+        }
+    }
+    Ok((!changes.is_empty()).then_some(Migrated { text, changes }))
 }
 
 fn set_at(
@@ -1054,6 +1112,7 @@ mod tests {
             title: key.into(),
             description: String::new(),
             kind,
+            former: Former::default(),
         };
         BTreeMap::from([(
             "gh".to_owned(),

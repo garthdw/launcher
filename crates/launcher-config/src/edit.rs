@@ -117,7 +117,7 @@ fn headers(table: &Table, path: &mut Vec<String>) -> Vec<(usize, Vec<String>)> {
 /// The lines of the table at `path`, from under its header to the next header; empty at the end
 /// of the file when there's no such table. The top level's start below a `#:schema` line, which
 /// editors read only as the first. `None` when the table is there without a header of its own.
-fn region(text: &str, document: &Document<&str>, path: &[&str]) -> Option<Range<usize>> {
+pub(crate) fn region(text: &str, document: &Document<&str>, path: &[&str]) -> Option<Range<usize>> {
     let headers = headers(document.as_table(), &mut Vec::new());
     let next_header = |after: usize| {
         headers
@@ -146,7 +146,7 @@ fn region(text: &str, document: &Document<&str>, path: &[&str]) -> Option<Range<
 }
 
 /// The table at `path` in `root`, if there is one.
-fn table<'a>(root: &'a Table, path: &[&str]) -> Option<&'a Table> {
+pub(crate) fn table<'a>(root: &'a Table, path: &[&str]) -> Option<&'a Table> {
     path.iter()
         .try_fold(root, |table, part| table.get(part)?.as_table())
 }
@@ -168,17 +168,17 @@ fn commented(text: &str, region: Range<usize>, key: &str) -> Option<Range<usize>
     None
 }
 
-fn line_start(text: &str, at: usize) -> usize {
+pub(crate) fn line_start(text: &str, at: usize) -> usize {
     text[..at].rfind('\n').map_or(0, |newline| newline + 1)
 }
 
 /// The whitespace a line starts with.
-fn indent(text: &str, line_start: usize) -> &str {
+pub(crate) fn indent(text: &str, line_start: usize) -> &str {
     let line = &text[line_start..];
     &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]
 }
 
-fn toml_value(value: &SettingValue) -> Value {
+pub(crate) fn toml_value(value: &SettingValue) -> Value {
     match value {
         SettingValue::Bool(value) => Value::from(*value),
         SettingValue::String(value) => Value::from(value.as_str()),
@@ -207,7 +207,7 @@ fn reads_back(
 }
 
 /// What a value in the file sets, when it's of a kind a setting takes.
-fn setting_value(value: &Value) -> Option<SettingValue> {
+pub(crate) fn setting_value(value: &Value) -> Option<SettingValue> {
     match value {
         Value::Boolean(value) => Some(SettingValue::Bool(*value.value())),
         Value::String(value) => Some(SettingValue::String(value.value().clone())),

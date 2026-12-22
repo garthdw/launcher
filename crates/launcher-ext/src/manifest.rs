@@ -1,11 +1,11 @@
 //! Parsing and validation of `plugin.toml` manifests for external plugins.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::RangeInclusive;
 use std::path::Path;
 use std::time::Duration;
 
-use launcher_core::{Icon, Setting, SettingKind};
+use launcher_core::{Former, Icon, Setting, SettingKind};
 use serde::{Deserialize, Deserializer};
 
 use crate::protocol::{WireConfirm, WireIcon};
@@ -160,6 +160,10 @@ struct SettingTable {
     choices: Option<Vec<String>>,
     min: Option<i64>,
     max: Option<i64>,
+    #[serde(default)]
+    renamed_from: Vec<String>,
+    #[serde(default)]
+    renamed_choices: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -218,6 +222,14 @@ impl SettingTable {
                 "setting `{key}` has `min` or `max`, which only an integer takes"
             ));
         }
+        let choices = self.choices.as_deref().unwrap_or_default();
+        for (old, new) in &self.renamed_choices {
+            if choices.contains(old) || !choices.contains(new) {
+                return Err(format!(
+                    "setting `{key}` has `renamed_choices` from \"{old}\" to \"{new}\": use a choice it had, and one of its `choices`"
+                ));
+            }
+        }
         let wrong_default =
             |takes: &str| format!("setting `{key}` needs a `default` that's {takes}");
         let kind = match (self.kind, self.default) {
@@ -252,6 +264,10 @@ impl SettingTable {
             title: self.title,
             description: self.description,
             kind,
+            former: Former {
+                keys: self.renamed_from,
+                choices: self.renamed_choices,
+            },
         };
         setting
             .check(setting.default())
@@ -413,6 +429,18 @@ fn validate(manifest: &Manifest) -> Result<(), String> {
     for setting in &manifest.settings {
         if !setting_keys.insert(&setting.key) {
             return Err(format!("duplicate setting `{}`", setting.key));
+        }
+    }
+    for former in manifest
+        .settings
+        .iter()
+        .flat_map(|setting| &setting.former.keys)
+    {
+        // Its value could be meant for either.
+        if former == "enabled" || !setting_keys.insert(former) {
+            return Err(format!(
+                "`renamed_from` lists `{former}`, which names another setting"
+            ));
         }
     }
 
@@ -736,5 +764,38 @@ mod tests {
         assert!(
             parse("name = \"x\"\nexec = \"x\"\n[[provider]]\nid = \"a\"\nmin_chars = 0\n").is_err()
         );
+    }
+
+    #[test]
+    fn a_renamed_setting_names_what_it_was_and_nothing_else() {
+        let parsed = |settings: &str| {
+            parse(&format!(
+                "name = \"x\"\nexec = \"x\"\n[[provider]]\nid = \"a\"\n{settings}"
+            ))
+        };
+        let site = "[[setting]]\nkey = \"site\"\ntitle = \"Site\"\ntype = \"choice\"\ndefault = \"gh\"\nchoices = [\"gh\"]\n";
+        let other =
+            "[[setting]]\nkey = \"other\"\ntitle = \"Other\"\ntype = \"bool\"\ndefault = true\n";
+        let former = parsed(&format!(
+            "{site}renamed_from = [\"host\"]\nrenamed_choices = {{ github = \"gh\" }}\n"
+        ))
+        .map(|manifest| manifest.settings[0].former.clone());
+        assert_eq!(
+            former,
+            Ok(Former {
+                keys: vec!["host".into()],
+                choices: [("github".into(), "gh".into())].into(),
+            })
+        );
+        for wrong in [
+            format!("{site}renamed_from = [\"other\"]\n{other}"),
+            format!("{site}renamed_from = [\"old\"]\n{other}renamed_from = [\"old\"]\n"),
+            format!("{site}renamed_from = [\"enabled\"]\n"),
+            format!("{site}renamed_choices = {{ github = \"gone\" }}\n"),
+            format!("{site}renamed_choices = {{ gh = \"gh\" }}\n"),
+            format!("{other}renamed_choices = {{ a = \"b\" }}\n"),
+        ] {
+            assert!(parsed(&wrong).is_err(), "{wrong}");
+        }
     }
 }

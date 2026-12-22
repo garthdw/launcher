@@ -130,12 +130,31 @@ org = "acme"
 | `default` | The value until the user sets one, of the setting's type. |
 | `choices` | A `choice`'s values, as strings. |
 | `min`, `max` | Optional bounds of an `integer`. |
+| `renamed_from` | Optional: the keys that earlier versions of the plugin used for this setting. See [Changing settings](#changing-settings). |
+| `renamed_choices` | Optional: a `choice`'s earlier values, each with the one that replaces it, such as `{ github = "gh" }`. |
 
 - Every request carries each setting in `context.settings`, at the value the user set or its default. See [Requests](#requests).
 - Launcher checks the plugin's table when it reads `config.toml`, at start and on ⌘R. A key the manifest doesn't declare is a mistake, as is a value of the wrong type, out of range or not among the choices. Like any other, it rejects the file with an alert naming the line.
 - A change takes effect on the next request after ⌘R, or once the settings window writes it, for `persistent` plugins too.
 
 The [repositories example](https://github.com/garthdw/launcher/tree/main/examples/plugins/repos) opens a repository in the organisation and on the site its settings name.
+
+#### Changing settings
+
+When you rename a setting or a choice, say what it was:
+
+```toml
+[[setting]]
+key = "owner"
+renamed_from = ["org"]
+title = "Owner"
+type = "string"
+default = "rust-lang"
+```
+
+When someone updates the plugin from the marketplace, Launcher changes `org` to `owner` in their `config.toml`, and keeps the value and any comments. It comments out a setting the new version dropped, or a value it no longer takes. Fallbacks the new version dropped leave `fallbacks`. The confirmation lists each change first, and no plugin code runs.
+
+Keep old names in `renamed_from`, since someone can update from any earlier version. Launcher refuses an update that needs changes to a table written inline, such as `repos = { org = "acme" }`.
 
 ## Protocol
 

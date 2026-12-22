@@ -295,6 +295,17 @@
           "max": {
             "type": "integer",
             "description": "An integer's greatest value."
+          },
+          "renamed_from": {
+            "type": "array",
+            "items": { "type": "string" },
+            "uniqueItems": true,
+            "description": "The keys earlier versions of the plugin used for the setting. Updating the plugin changes them in config.toml."
+          },
+          "renamed_choices": {
+            "type": "object",
+            "additionalProperties": { "type": "string" },
+            "description": "Choices earlier versions had, each with the one that replaces it. Updating the plugin changes them in config.toml."
           }
         },
         "allOf": [
@@ -314,7 +325,7 @@
           {
             "if": { "properties": { "type": { "const": "choice" } } },
             "then": { "required": ["choices"], "properties": { "default": { "type": "string" } } },
-            "else": { "not": { "required": ["choices"] } }
+            "else": { "not": { "anyOf": [{ "required": ["choices"] }, { "required": ["renamed_choices"] }] } }
           }
         ]
       }

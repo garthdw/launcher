@@ -13,7 +13,7 @@ pub mod fuzzy;
 pub mod markdown;
 mod setting;
 
-pub use setting::{Setting, SettingKind, SettingValue};
+pub use setting::{Former, Setting, SettingKind, SettingValue};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {

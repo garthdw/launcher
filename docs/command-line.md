@@ -29,7 +29,7 @@ Without a command, the binary starts Launcher. `--help` lists the commands, the 
 | `config init` | Writes the settings file, with every setting commented out at its default. Refuses to replace a file that exists. |
 | `settings` | Opens the settings window, or brings it to the front when it's open. |
 | `plugin search [TEXT]` | Lists the marketplace's plugins, or those whose name, title or description contains the text. |
-| `plugin install NAME` | Installs a plugin after saying what it needs and may do, or updates it to the marketplace's version. `--yes` skips the question. |
+| `plugin install NAME` | Installs a plugin after saying what it needs, may do and changes in the settings file, or updates it to the marketplace's version. `--yes` skips the question. |
 | `plugin remove NAME` | Removes a plugin that `plugin install` installed, keeping its settings and data. Offers to take its rows out of `fallbacks`, which `--yes` does without asking. |
 | `plugin list` | Lists the plugins in `plugins.lock`, and the state of each: installed, missing or edited. |
 | `plugin outdated` | Lists the installed plugins that the marketplace has another version of. |

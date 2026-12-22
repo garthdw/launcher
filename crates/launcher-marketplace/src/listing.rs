@@ -2,7 +2,7 @@
 
 use std::cmp::Reverse;
 
-use crate::{Entry, Installed, Marketplace};
+use crate::{Download, Entry, Installed, Marketplace};
 
 /// What to know before installing any plugin.
 pub const WARNING: &str = "It runs without a sandbox, with your permissions and those you gave \
@@ -60,16 +60,16 @@ impl Marketplace {
             .map(Listing)
     }
 
-    /// Installs the version of `name` whose files hash to `sha256`, which the user was shown, or
+    /// Downloads the version of `name` whose files hash to `sha256`, which the user was shown, or
     /// refuses once the registry lists another or none.
-    pub fn install_shown(&self, name: &str, sha256: &str) -> Result<(), String> {
+    pub fn download_shown(&self, name: &str, sha256: &str) -> Result<Download, String> {
         let entry = self
             .index()?
             .into_iter()
             .find(|entry| entry.pin.name == name && entry.pin.sha256 == sha256)
             .ok_or_else(|| format!("the registry's `{name}` has changed: look at it again"))?;
         entry.check_launcher()?;
-        self.install(&entry.pin).map(drop)
+        self.download(&entry.pin)
     }
 
     /// Removes a plugin, and its fallbacks from `config.toml`.

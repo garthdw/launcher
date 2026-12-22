@@ -29,6 +29,12 @@ struct Registry {
     folder: tempfile::TempDir,
 }
 
+impl Marketplace {
+    fn install_pin(&self, pin: &Pin) -> Result<Manifest, String> {
+        self.install(&self.download(pin)?)
+    }
+}
+
 impl Registry {
     fn start() -> Result<Self, Box<dyn Error>> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -132,7 +138,7 @@ fn installs_updates_and_removes() -> Tested {
     let registry = Registry::start()?;
     let marketplace = &registry.marketplace;
     let first = registry.publish(MANIFEST, "one")?;
-    marketplace.install(&first)?;
+    marketplace.install_pin(&first)?;
     assert_eq!(registry.script()?, "one");
     assert_eq!(
         marketplace.installed("ping")?,
@@ -143,7 +149,7 @@ fn installs_updates_and_removes() -> Tested {
     // Left by an install that was cut short.
     fs::create_dir(registry.folder.path().join("plugins/.installing-old"))?;
     let second = registry.publish(MANIFEST, "two")?;
-    marketplace.install(&second)?;
+    marketplace.install_pin(&second)?;
     assert_eq!(registry.script()?, "two");
     assert_eq!(marketplace.locked()?, [second]);
     let mut left: Vec<_> = fs::read_dir(registry.folder.path().join("plugins"))?
@@ -163,10 +169,10 @@ fn installs_updates_and_removes() -> Tested {
 fn files_other_than_those_reviewed_leave_the_installed_version() -> Tested {
     let registry = Registry::start()?;
     let first = registry.publish(MANIFEST, "one")?;
-    registry.marketplace.install(&first)?;
+    registry.marketplace.install_pin(&first)?;
     let reviewed = registry.publish(MANIFEST, "two")?;
     registry.publish(MANIFEST, "tampered")?;
-    let refused = registry.marketplace.install(&reviewed);
+    let refused = registry.marketplace.install_pin(&reviewed);
     assert!(refused.is_err_and(|problem| problem.contains("isn't the version that was reviewed")));
     assert_eq!(registry.script()?, "one");
     assert_eq!(registry.marketplace.locked()?, [first]);
@@ -179,18 +185,18 @@ fn a_users_own_or_edited_plugin_is_never_replaced() -> Tested {
     let marketplace = &registry.marketplace;
     let pin = registry.publish(MANIFEST, "one")?;
     fs::create_dir_all(registry.plugin())?;
-    assert!(marketplace.install(&pin).is_err());
+    assert!(marketplace.install_pin(&pin).is_err());
     assert!(marketplace.remove("ping").is_err());
     fs::remove_dir(registry.plugin())?;
 
-    marketplace.install(&pin)?;
+    marketplace.install_pin(&pin)?;
     fs::write(registry.plugin().join(".DS_Store"), "Finder's")?;
     assert_eq!(
         marketplace.installed("ping")?,
         Installed::Managed(pin.sha256.clone())
     );
     fs::write(registry.plugin().join("ping.sh"), "mine")?;
-    assert!(marketplace.install(&pin).is_err());
+    assert!(marketplace.install_pin(&pin).is_err());
     assert!(marketplace.remove("ping").is_err());
     assert_eq!(registry.script()?, "mine");
     Ok(())
@@ -204,28 +210,111 @@ fn a_name_another_folder_uses_is_refused() -> Tested {
     fs::write(own.join("plugin.toml"), MANIFEST)?;
     let refused = registry
         .marketplace
-        .install(&registry.publish(MANIFEST, "one")?);
+        .install_pin(&registry.publish(MANIFEST, "one")?);
     assert!(refused.is_err_and(|problem| problem.contains("is already called `ping`")));
     assert!(!registry.plugin().exists());
     Ok(())
 }
 
+/// A version of `ping` with settings and a fallback, as `[[setting]]` and `[[fallback]]` bodies.
+fn with_settings(settings: &[&str], fallback: Option<&str>) -> String {
+    let settings: String = settings
+        .iter()
+        .map(|setting| format!("[[setting]]\ntitle = \"It\"\n{setting}\n"))
+        .collect();
+    let fallback = fallback.map_or_else(String::new, |id| {
+        format!("[[fallback]]\nid = \"{id}\"\ntitle = \"It\"\n")
+    });
+    format!("{MANIFEST}{settings}{fallback}")
+}
+
+const COUNT: &str = "key = \"count\"\ntype = \"integer\"\ndefault = 5";
+const TIMES: &str = "key = \"times\"\ntype = \"integer\"\ndefault = 5\nrenamed_from = [\"count\"]";
+const HOST: &str = "key = \"host\"\ntype = \"string\"\ndefault = \"\"";
+
 #[test]
-fn an_update_that_would_break_the_config_file_is_refused() -> Tested {
+fn an_update_brings_the_config_file_with_it() -> Tested {
     let registry = Registry::start()?;
-    let setting =
-        "[[setting]]\nkey = \"count\"\ntitle = \"Count\"\ntype = \"integer\"\ndefault = 5\n";
-    let first = registry.publish(&format!("{MANIFEST}{setting}"), "one")?;
-    registry.marketplace.install(&first)?;
-    fs::write(
-        registry.folder.path().join("config.toml"),
-        "[plugins.ping]\ncount = 3\n",
-    )?;
-    let refused = registry
-        .marketplace
-        .install(&registry.publish(MANIFEST, "two")?);
-    assert!(refused.is_err_and(|problem| problem.contains("doesn't take your settings")));
+    let marketplace = &registry.marketplace;
+    let old = registry.publish(&with_settings(&[COUNT, HOST], Some("web")), "one")?;
+    marketplace.install_pin(&old)?;
+    let config = registry.folder.path().join("config.toml");
+    let before = "fallbacks = [\"ping.web\", \"kagi\"]\n\n# mine\n[plugins.ping]\ncount = 3 # enough\nhost = \"a\"\n";
+    fs::write(&config, before)?;
+
+    let new = registry.publish(&with_settings(&[TIMES], None), "two")?;
+    let download = marketplace.download(&new)?;
+    assert_eq!(
+        download.changes,
+        [
+            "`count` is now `times`",
+            "`host` is gone, so it's commented out",
+            "`ping.web` is gone, so it leaves `fallbacks`",
+        ]
+    );
+    assert_eq!(fs::read_to_string(&config)?, before, "not confirmed yet");
     assert_eq!(registry.script()?, "one");
+
+    marketplace.install(&download)?;
+    assert_eq!(registry.script()?, "two");
+    assert_eq!(
+        fs::read_to_string(&config)?,
+        "fallbacks = [\"kagi\"]\n\n# mine\n[plugins.ping]\ntimes = 3 # enough\n#host = \"a\"\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_update_that_fails_leaves_the_plugin_and_config_file_as_they_were() -> Tested {
+    let registry = Registry::start()?;
+    let marketplace = &registry.marketplace;
+    let old = registry.publish(&with_settings(&[COUNT], None), "one")?;
+    marketplace.install_pin(&old)?;
+    let config = registry.folder.path().join("config.toml");
+    let new = registry.publish(&with_settings(&[TIMES], None), "two")?;
+
+    // Its settings share a line, which can't be commented out.
+    let inline = "[plugins]\nping = { count = 3 }\n";
+    fs::write(&config, inline)?;
+    let refused = marketplace.install_pin(&new);
+    assert!(refused.is_err_and(|problem| problem.contains("doesn't take your settings")));
+    assert_eq!(fs::read_to_string(&config)?, inline);
+    assert_eq!(registry.script()?, "one");
+
+    // A link to nowhere to write.
+    let elsewhere = tempfile::tempdir()?;
+    let kept = elsewhere.path().join("config.toml");
+    let before = "[plugins.ping]\ncount = 3\n";
+    fs::write(&kept, before)?;
+    fs::remove_file(&config)?;
+    std::os::unix::fs::symlink(&kept, &config)?;
+    let download = marketplace.download(&new)?;
+    fs::set_permissions(elsewhere.path(), fs::Permissions::from_mode(0o555))?;
+    let refused = marketplace.install(&download);
+    fs::set_permissions(elsewhere.path(), fs::Permissions::from_mode(0o755))?;
+    assert!(refused.is_err_and(|problem| problem.contains("can't write")));
+    assert_eq!(fs::read_to_string(&kept)?, before);
+    assert_eq!(registry.script()?, "one");
+    assert_eq!(
+        marketplace.installed("ping")?,
+        Installed::Managed(old.sha256.clone())
+    );
+    assert_eq!(marketplace.locked()?, [old]);
+    Ok(())
+}
+
+#[test]
+fn a_config_file_already_broken_is_left_to_the_user() -> Tested {
+    let registry = Registry::start()?;
+    let old = registry.publish(&with_settings(&[COUNT], None), "one")?;
+    registry.marketplace.install_pin(&old)?;
+    let config = registry.folder.path().join("config.toml");
+    let broken = "nonsense = 1\n[plugins.ping]\ncount = 3\n";
+    fs::write(&config, broken)?;
+    let new = registry.publish(&with_settings(&[TIMES], None), "two")?;
+    registry.marketplace.install_pin(&new)?;
+    assert_eq!(fs::read_to_string(&config)?, broken);
+    assert_eq!(registry.script()?, "two");
     Ok(())
 }
 
@@ -236,7 +325,7 @@ fn a_broken_lockfile_stops_an_install_before_it_changes_anything() -> Tested {
     fs::write(&lock, "[[plugin")?;
     let refused = registry
         .marketplace
-        .install(&registry.publish(MANIFEST, "one")?);
+        .install_pin(&registry.publish(MANIFEST, "one")?);
     assert!(refused.is_err());
     assert!(!registry.plugin().exists());
     assert_eq!(fs::read_to_string(lock)?, "[[plugin");
@@ -253,7 +342,7 @@ fn a_lockfile_linked_from_dotfiles_stays_a_link() -> Tested {
     std::os::unix::fs::symlink(&kept, &lock)?;
     registry
         .marketplace
-        .install(&registry.publish(MANIFEST, "one")?)?;
+        .install_pin(&registry.publish(MANIFEST, "one")?)?;
     assert!(fs::symlink_metadata(&lock)?.is_symlink());
     assert!(fs::read_to_string(kept)?.contains("name = \"ping\""));
     Ok(())
@@ -287,13 +376,13 @@ fn a_redirect_is_followed_but_never_off_https() -> Tested {
     };
     let to = |address: &str| registry.serve("/moved", Answer::Redirect(address.into()));
     to("http://example.com/ping.tar.gz");
-    let refused = registry.marketplace.install(&moved);
+    let refused = registry.marketplace.install_pin(&moved);
     assert!(refused.is_err_and(|problem| problem.contains("no https address")));
     to("/moved");
-    let refused = registry.marketplace.install(&moved);
+    let refused = registry.marketplace.install_pin(&moved);
     assert!(refused.is_err_and(|problem| problem.contains("redirects too often")));
     to("/ping.tar.gz");
-    registry.marketplace.install(&moved)?;
+    registry.marketplace.install_pin(&moved)?;
     assert_eq!(registry.script()?, "one");
     Ok(())
 }
@@ -400,7 +489,7 @@ fn index_of(pin: &Pin, changes: &[serde_json::Value]) -> Vec<u8> {
 fn the_listing_filters_and_sorts() -> Tested {
     let registry = Registry::start()?;
     let pin = registry.publish(MANIFEST, "one")?;
-    registry.marketplace.install(&pin)?;
+    registry.marketplace.install_pin(&pin)?;
     let index = index_of(
         &pin,
         &[
@@ -440,14 +529,16 @@ fn only_the_version_shown_installs() -> Tested {
     let changed = registry.publish(MANIFEST, "two")?;
     let serve = |change| registry.serve("/index.json", Answer::Body(index_of(&changed, &[change])));
     serve(serde_json::json!({}));
-    let refused = marketplace.install_shown("ping", &shown.sha256);
+    let refused = marketplace.download_shown("ping", &shown.sha256).map(drop);
     assert!(refused.is_err_and(|problem| problem.contains("has changed")));
     serve(serde_json::json!({"launcher": "1000.0.0"}));
-    let refused = marketplace.install_shown("ping", &changed.sha256);
+    let refused = marketplace
+        .download_shown("ping", &changed.sha256)
+        .map(drop);
     assert!(refused.is_err_and(|problem| problem.contains("needs Launcher 1000.0.0")));
     assert!(!registry.plugin().exists());
     serve(serde_json::json!({}));
-    marketplace.install_shown("ping", &changed.sha256)?;
+    marketplace.install(&marketplace.download_shown("ping", &changed.sha256)?)?;
     assert_eq!(registry.script()?, "two");
     Ok(())
 }
@@ -458,7 +549,7 @@ fn removing_with_fallbacks_leaves_a_config_file_that_loads() -> Tested {
     let marketplace = &registry.marketplace;
     let manifest = format!("{MANIFEST}[[fallback]]\nid = \"web\"\ntitle = \"Web\"\n");
     let pin = registry.publish(&manifest, "one")?;
-    marketplace.install(&pin)?;
+    marketplace.install_pin(&pin)?;
     let config = registry.folder.path().join("config.toml");
     fs::write(&config, "fallbacks = [\"ping.web\", \"kagi\"]\n")?;
     registry.serve(
