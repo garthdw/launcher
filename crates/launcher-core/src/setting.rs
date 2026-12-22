@@ -3,6 +3,7 @@
 //! `[[setting]]` tables. The launcher's own, such as its hotkeys, are described the same way, so
 //! one description gives the settings window its form and the file its defaults.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::Hotkey;
@@ -14,6 +15,15 @@ pub struct Setting {
     pub title: String,
     pub description: String,
     pub kind: SettingKind,
+    pub former: Former,
+}
+
+/// What earlier versions called a setting, for bringing a config file written for one up to date.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Former {
+    pub keys: Vec<String>,
+    /// Each choice as it was, with what it's called now.
+    pub choices: BTreeMap<String, String>,
 }
 
 /// What a setting takes, with its default.
@@ -190,6 +200,7 @@ mod tests {
             title: "It".into(),
             description: String::new(),
             kind,
+            former: Former::default(),
         }
     }
 

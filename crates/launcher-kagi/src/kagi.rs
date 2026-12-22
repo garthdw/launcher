@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use launcher_core::markdown::escape;
 use launcher_core::{
-    Action, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, log,
+    Action, Former, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, log,
 };
 use serde::Deserialize;
 use url::Url;
@@ -266,6 +266,7 @@ impl Plugin for Kagi {
                 kind: SettingKind::String {
                     default: "k".into(),
                 },
+                former: Former::default(),
             },
             Setting {
                 key: "pause_ms".into(),
@@ -278,6 +279,7 @@ impl Plugin for Kagi {
                     min: Some((*PAUSES_MS.start()).into()),
                     max: Some((*PAUSES_MS.end()).into()),
                 },
+                former: Former::default(),
             },
         ]
     }

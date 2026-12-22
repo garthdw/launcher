@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use launcher_core::{Icon, Setting, SettingKind, SettingValue};
+use launcher_core::{Former, Icon, Setting, SettingKind, SettingValue};
 use launcher_ext::declared;
 
 use crate::{PLACES, load};
@@ -45,6 +45,7 @@ impl SettingsSection {
             title: "On".into(),
             description: "Whether the plugin answers queries.".into(),
             kind: SettingKind::Bool { default: true },
+            former: Former::default(),
         };
         Self {
             table: vec!["plugins".into(), key.into()],

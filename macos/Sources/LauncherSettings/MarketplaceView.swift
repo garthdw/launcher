@@ -9,13 +9,15 @@ struct MarketplaceView: View {
     @State private var problem: String?
     @State private var search = ""
     @State private var order = MarketplaceOrder.downloads
-    /// The plugin being installed or removed.
+    /// The plugin being downloaded, installed or removed.
     @State private var busy: String?
     @State private var question: Question?
 
     private struct Question {
         let plugin: MarketplacePlugin
         let action: PluginAction
+        /// What to install; `nil` to remove the plugin.
+        let download: PluginDownload?
     }
 
     private enum PluginAction: String {
@@ -71,7 +73,7 @@ struct MarketplaceView: View {
         ) { question in
             Button(question.action.rawValue) { run(question) }
         } message: { question in
-            Text(consequences(question))
+            markdown(consequences(question))
         }
     }
 
@@ -118,7 +120,7 @@ struct MarketplaceView: View {
     }
 
     private func button(_ action: PluginAction, _ plugin: MarketplacePlugin) -> some View {
-        Button("\(action.rawValue)…") { question = Question(plugin: plugin, action: action) }
+        Button("\(action.rawValue)…") { ask(action, plugin) }
             .accessibilityLabel("\(action.rawValue) \(plugin.title)")
     }
 
@@ -127,13 +129,40 @@ struct MarketplaceView: View {
         func line(_ label: String, _ items: [String]) -> [String] {
             items.isEmpty ? [] : ["\(label): \(items.joined(separator: ", "))"]
         }
-        let lines = switch question.action {
-        case .install, .update:
+        let lines = if let download = question.download {
             line("Needs", plugin.requires) + line("Permissions", plugin.permissions) + [pluginWarning()]
-        case .remove:
+                + changes(download)
+        } else {
             ["Its settings and data stay."] + line("Also removed from fallbacks", plugin.fallbacks)
         }
         return lines.joined(separator: "\n")
+    }
+
+    private func changes(_ download: PluginDownload) -> [String] {
+        let changes = download.changes()
+        return changes.isEmpty ? [] : ["", "In config.toml:"] + changes.map { "• \($0)" }
+    }
+
+    /// Asks before `action`, once the version to install is there to say what it changes.
+    private func ask(_ action: PluginAction, _ plugin: MarketplacePlugin) {
+        guard action != .remove else {
+            question = Question(plugin: plugin, action: action, download: nil)
+            return
+        }
+        busy = plugin.name
+        let (name, sha256) = (plugin.name, plugin.sha256)
+        Task {
+            switch await offMain({ try PluginDownload.fetch(name: name, sha256: sha256) }) {
+            case let .success(download):
+                problem = nil
+                question = Question(plugin: plugin, action: action, download: download)
+            case let .failure(error):
+                // The page may show what the registry no longer lists.
+                await load()
+                problem = reason(error)
+            }
+            busy = nil
+        }
     }
 
     private func load() async {
@@ -147,14 +176,11 @@ struct MarketplaceView: View {
     }
 
     private func run(_ question: Question) {
-        let (name, sha256, action) = (question.plugin.name, question.plugin.sha256, question.action)
+        let (name, download) = (question.plugin.name, question.download)
         busy = name
         Task {
             let done = await offMain {
-                switch action {
-                case .install, .update: try installPlugin(name: name, sha256: sha256)
-                case .remove: try removePlugin(name: name)
-                }
+                if let download { try download.install() } else { try removePlugin(name: name) }
             }
             await load()
             // After loading, which clears the problem of an earlier load.

@@ -11,7 +11,7 @@ use std::slice;
 
 use launcher_ext::process::{has_all_requires, resolve_login_path};
 
-use crate::{Entry, Installed, Marketplace, WARNING, tree};
+use crate::{Download, Entry, Installed, Marketplace, WARNING, tree};
 
 /// The `plugin` commands, each with what it does, for a shell's help.
 pub const COMMANDS: [(&str, &str); 8] = [
@@ -105,11 +105,15 @@ fn install(name: &str, yes: bool) -> Result<(), String> {
         return Ok(());
     }
     entry.check_launcher()?;
-    if !yes && !ask(&summary(&entry))? {
+    let download = marketplace.download(&entry.pin)?;
+    if !yes && !ask(&summary(&entry, &download))? {
         return Err("not installed".into());
     }
-    let manifest = marketplace.install(&entry.pin)?;
+    let manifest = marketplace.install(&download)?;
     println!("installed {name}");
+    if yes {
+        print!("{}", changes(&download));
+    }
     if !manifest.requires.is_empty() {
         let path = resolve_login_path();
         let missing: Vec<&str> = manifest
@@ -125,19 +129,34 @@ fn install(name: &str, yes: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn summary(entry: &Entry) -> String {
+/// What installing `download` does to `config.toml`, on lines of its own.
+fn changes(download: &Download) -> String {
+    let lines: String = download
+        .changes
+        .iter()
+        .map(|change| format!("    {change}\n"))
+        .collect();
+    if lines.is_empty() {
+        lines
+    } else {
+        format!("  config.toml\n{lines}")
+    }
+}
+
+fn summary(entry: &Entry, download: &Download) -> String {
     let list = |items: &[String]| match items {
         [] => "none".to_owned(),
         items => items.join(", "),
     };
     format!(
-        "{}: {}\n  source       {}\n  requires     {}\n  permissions  {}\n\
+        "{}: {}\n  source       {}\n  requires     {}\n  permissions  {}\n{}\
          {WARNING}\nInstall it?",
         entry.title,
         entry.description,
         entry.pin.source,
         list(&entry.requires),
         list(&entry.permissions),
+        changes(download),
     )
 }
 
@@ -210,8 +229,12 @@ fn sync() -> Result<(), String> {
         if marketplace.installed(&pin.name)? == Installed::Managed(pin.sha256.clone()) {
             continue;
         }
-        match marketplace.install(&pin) {
-            Ok(_) => println!("installed {}", pin.name),
+        let installed = marketplace.download(&pin).and_then(|download| {
+            marketplace.install(&download)?;
+            Ok(changes(&download))
+        });
+        match installed {
+            Ok(changes) => print!("installed {}\n{changes}", pin.name),
             Err(problem) => problems.push(problem),
         }
     }

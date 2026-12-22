@@ -667,6 +667,7 @@ mod tests {
             title: key.into(),
             description: String::new(),
             kind,
+            former: launcher_core::Former::default(),
         };
         let declared = [
             setting(

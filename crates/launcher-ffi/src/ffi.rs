@@ -734,7 +734,7 @@ pub struct MarketplacePlugin {
     pub permissions: Vec<String>,
     /// The web page of its files at the commit reviewed.
     pub source: String,
-    /// Which version it is, for `install_plugin`.
+    /// Which version it is, for `PluginDownload`.
     pub sha256: String,
     pub downloads: u64,
     pub state: MarketplaceState,
@@ -835,11 +835,29 @@ pub fn plugin_warning() -> String {
     launcher_marketplace::WARNING.into()
 }
 
-/// Installs the version of `name` the user was shown, or updates to it. Waits for the network,
-/// so call it off the main thread.
+/// A plugin's version downloaded and checked, for the user to confirm before it's installed.
+#[derive(uniffi::Object)]
+pub struct PluginDownload(launcher_marketplace::Download);
+
 #[uniffi::export]
-pub fn install_plugin(name: &str, sha256: &str) -> Result<(), MarketplaceError> {
-    Ok(Marketplace::open()?.install_shown(name, sha256)?)
+impl PluginDownload {
+    /// Downloads the version of `name` the user was shown. Waits for the network, so call it off
+    /// the main thread.
+    #[uniffi::constructor]
+    pub fn fetch(name: &str, sha256: &str) -> Result<Self, MarketplaceError> {
+        Ok(Self(Marketplace::open()?.download_shown(name, sha256)?))
+    }
+
+    /// What installing it changes in the config file, in Markdown.
+    pub fn changes(&self) -> Vec<String> {
+        self.0.changes.clone()
+    }
+
+    /// Installs it, or replaces the version installed.
+    pub fn install(&self) -> Result<(), MarketplaceError> {
+        Marketplace::open()?.install(&self.0)?;
+        Ok(())
+    }
 }
 
 /// Removes a plugin the marketplace installed, and its fallbacks from the config file.

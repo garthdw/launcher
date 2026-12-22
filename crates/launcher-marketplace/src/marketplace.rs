@@ -12,6 +12,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use launcher_config::Migrated;
 use launcher_ext::manifest::{MANIFEST_FILE, Manifest};
 use launcher_ext::{Discovered, RECEIPT_FILE};
 use serde::Deserialize;
@@ -90,6 +91,14 @@ impl Entry {
             .to_lowercase()
             .contains(&text.to_lowercase())
     }
+}
+
+/// A version downloaded and checked, for the user to confirm before it's installed.
+pub struct Download {
+    pin: Pin,
+    archive: Vec<u8>,
+    /// What installing it changes in `config.toml`, in Markdown.
+    pub changes: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -181,25 +190,28 @@ impl Marketplace {
         })
     }
 
-    /// Installs `pin`, or replaces the version installed, and records it in `plugins.lock`.
-    pub fn install(&self, pin: &Pin) -> Result<Manifest, String> {
+    /// Downloads the version `pin` names and checks that it can be installed.
+    pub fn download(&self, pin: &Pin) -> Result<Download, String> {
         pin.check()?;
+        self.replaceable(&pin.name)?;
+        let archive = fetch(&pin.archive, ARCHIVE_LIMIT)?;
+        let unpacked = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let (_, migrated) = self.unpack(pin, &archive, &unpacked.path().join("new"))?;
+        Ok(Download {
+            pin: pin.clone(),
+            archive,
+            changes: migrated.map_or_else(Vec::new, |migrated| migrated.changes),
+        })
+    }
+
+    /// Installs `download`, or replaces the version installed, brings `config.toml` up to date
+    /// with it and records it in `plugins.lock`.
+    pub fn install(&self, download: &Download) -> Result<Manifest, String> {
+        let pin = &download.pin;
         let name = &pin.name;
         let _guard = self.lock_folder()?;
         let mut pins = self.locked()?;
-        let previous = self.installed(name)?;
-        match previous {
-            Installed::Local => {
-                return Err(format!(
-                    "`{name}` is your own plugin: move {} away first",
-                    self.plugins().join(name).display()
-                ));
-            }
-            Installed::Edited => return Err(self.edited(name)),
-            Installed::Missing | Installed::Managed(_) => {}
-        }
-
-        let archive = fetch(&pin.archive, ARCHIVE_LIMIT)?;
+        let previous = self.replaceable(name)?;
         // Hidden, so a reload meanwhile doesn't load it, and beside where it goes, so a rename
         // puts it there.
         let staging = tempfile::Builder::new()
@@ -207,33 +219,66 @@ impl Marketplace {
             .tempdir_in(self.plugins())
             .map_err(|error| format!("can't write to {}: {error}", self.plugins().display()))?;
         let new = staging.path().join("new");
-        archive::extract(&archive, &new)?;
-        let hash = tree::hash(&new).map_err(|error| error.to_string())?;
-        if hash != pin.sha256 {
-            return Err(format!(
-                "`{name}` isn't the version that was reviewed: its hash is {hash}, not {}",
-                pin.sha256
-            ));
-        }
-        let manifest = self.check_manifest(name, &new)?;
+        let (manifest, migrated) = self.unpack(pin, &download.archive, &new)?;
 
         let write = |error: io::Error| format!("can't install `{name}`: {error}");
-        fs::write(new.join(RECEIPT_FILE), &hash).map_err(write)?;
+        fs::write(new.join(RECEIPT_FILE), &pin.sha256).map_err(write)?;
         let folder = self.plugins().join(name);
         let old = staging.path().join("old");
+        let put_back = || match previous {
+            Installed::Missing => Ok(()),
+            _ => fs::rename(&old, &folder).map_err(write),
+        };
         if previous != Installed::Missing {
             fs::rename(&folder, &old).map_err(write)?;
         }
         if let Err(error) = fs::rename(&new, &folder) {
-            if previous != Installed::Missing {
-                fs::rename(&old, &folder).map_err(write)?;
-            }
+            put_back()?;
             return Err(write(error));
+        }
+        if let Some(migrated) = migrated
+            && let Err(problem) = migrated.write_in(&self.directory)
+        {
+            // Else the file would be a mistake with the version now in place.
+            fs::rename(&folder, &new).map_err(write)?;
+            put_back()?;
+            return Err(problem);
         }
         pins.retain(|locked| locked.name != *name);
         pins.push(pin.clone());
         self.write_lock(pins)?;
         Ok(manifest)
+    }
+
+    /// What's installed as `name`, unless it's the user's own work.
+    fn replaceable(&self, name: &str) -> Result<Installed, String> {
+        match self.installed(name)? {
+            Installed::Local => Err(format!(
+                "`{name}` is your own plugin: move {} away first",
+                self.plugins().join(name).display()
+            )),
+            Installed::Edited => Err(self.edited(name)),
+            replaceable => Ok(replaceable),
+        }
+    }
+
+    /// Unpacks `archive` to `folder`, checking that it's the version `pin` names. Returns its
+    /// manifest, and the config file as it takes it when that differs.
+    fn unpack(
+        &self,
+        pin: &Pin,
+        archive: &[u8],
+        folder: &Path,
+    ) -> Result<(Manifest, Option<Migrated>), String> {
+        archive::extract(archive, folder)?;
+        let hash = tree::hash(folder).map_err(|error| error.to_string())?;
+        if hash != pin.sha256 {
+            return Err(format!(
+                "`{}` isn't the version that was reviewed: its hash is {hash}, not {}",
+                pin.name, pin.sha256
+            ));
+        }
+        self.check_manifest(&pin.name, folder)
     }
 
     /// Removes a plugin the marketplace installed. Its table in `config.toml` and its data stay,
@@ -278,8 +323,12 @@ impl Marketplace {
     }
 
     /// The manifest in `folder`, once it's usable as the plugin `name` beside the others
-    /// installed and with what `config.toml` sets.
-    fn check_manifest(&self, name: &str, folder: &Path) -> Result<Manifest, String> {
+    /// installed, and `config.toml` as it takes it when that differs.
+    fn check_manifest(
+        &self,
+        name: &str,
+        folder: &Path,
+    ) -> Result<(Manifest, Option<Migrated>), String> {
         let text = fs::read_to_string(folder.join(MANIFEST_FILE))
             .map_err(|error| format!("`{name}` has no readable {MANIFEST_FILE}: {error}"))?;
         let manifest = launcher_ext::manifest::parse(&text)
@@ -296,11 +345,8 @@ impl Marketplace {
                 other.directory.display()
             ));
         }
-        // A setting the new version dropped would make the whole of config.toml a mistake.
-        let config = |plugins: &[Discovered]| {
-            launcher_config::load_in(&self.directory, &launcher_ext::declared(plugins))
-        };
-        let worked = config(&plugins).is_ok();
+        let worked =
+            launcher_config::load_in(&self.directory, &launcher_ext::declared(&plugins)).is_ok();
         plugins.retain(|plugin| plugin.manifest.name != name);
         plugins.push(Discovered {
             manifest: manifest.clone(),
@@ -308,12 +354,30 @@ impl Marketplace {
             data_directory: PathBuf::new(),
             receipt: None,
         });
-        match config(&plugins) {
-            Err(problem) if worked => Err(format!(
-                "this version of `{name}` doesn't take your settings: {problem}"
-            )),
-            _ => Ok(manifest),
+        if !worked {
+            // Not this version's doing, so it's the user's to mend.
+            return Ok((manifest, None));
         }
+        let kept = |fallback: &str| {
+            !is_fallback_of(fallback, name)
+                || manifest
+                    .fallbacks
+                    .iter()
+                    .any(|offered| fallback == format!("{name}.{}", offered.id))
+        };
+        // A setting the new version dropped would make the whole of config.toml a mistake.
+        let refused =
+            |problem| format!("this version of `{name}` doesn't take your settings: {problem}");
+        let migrated =
+            launcher_config::migrate_plugin_in(&self.directory, name, &manifest.settings, kept)
+                .map_err(refused)?;
+        let declared = launcher_ext::declared(&plugins);
+        match &migrated {
+            Some(migrated) => migrated.check(&declared),
+            None => launcher_config::load_in(&self.directory, &declared).map(drop),
+        }
+        .map_err(refused)?;
+        Ok((manifest, migrated))
     }
 
     fn edited(&self, name: &str) -> String {

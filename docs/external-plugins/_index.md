@@ -15,7 +15,7 @@ External plugins add rows to the panel: static commands, prefix queries, search 
 2. Find a plugin by its name or description. **Source** opens the files of the reviewed version.
 3. Click **Install**. Launcher says which programs the plugin needs and what it may do, then asks you to confirm. The panel shows its rows at once.
 
-The same page updates and removes plugins. Removing one keeps its settings and data, and takes its rows out of `fallbacks` in the settings file. A plugin whose files you changed shows as **Edited**, and one of your own with the same name as **Your own**: the page leaves both alone.
+The same page updates and removes plugins. When a new version renames or drops a setting, the update changes your settings file to match, and lists the changes before you confirm. Removing one keeps its settings and data, and takes its rows out of `fallbacks` in the settings file. A plugin whose files you changed shows as **Edited**, and one of your own with the same name as **Your own**: the page leaves both alone.
 
 The [`plugin` commands](../command-line.md#commands) do the same from a terminal.
 
