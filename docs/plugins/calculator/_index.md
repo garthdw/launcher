@@ -7,7 +7,7 @@ weight: 10
 
 # Calculator
 
-Type a calculation into the panel and the answer is the first result. ↵ copies it. There is no `=` to type and no mode to switch on.
+Type a calculation into the panel and the answer is the first result. ↵ copies it. There is no `=` to type and no mode to switch on. The row's icon says how Launcher read the query: arrows for a conversion, a clock for a date or time, and a calculator for the rest.
 
 ![100 N to lbf gives 22.4809 lbf](../../screenshots/units.png)
 
@@ -81,7 +81,7 @@ Currencies convert at the day's reference rates from the European Central Bank:
 5 €/kg
 ```
 
-![250 usd in eur gives €232.93, from ECB rates 17 hours old](../../screenshots/currency.png)
+![250 usd in eur gives the amount in euros and the age of the ECB rates](../../screenshots/currency.png)
 
 - Write a currency by its code, in capitals or in lowercase (`USD`, `usd`), or by its symbol before or after the amount (`$5`, `5 €`).
 - `€`, `$`, `£` and `¥` are the euro, the American dollar, the pound and the yen, and `₹`, `₩`, `₺` and `₪` the rupee, won, lira and shekel.
