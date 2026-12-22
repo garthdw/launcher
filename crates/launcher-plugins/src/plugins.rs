@@ -9,8 +9,8 @@ use launcher_config::{Config, DefaultCurrency};
 use std::collections::BTreeMap;
 
 use launcher_core::{
-    Action, Fallback, Group, Item, Plugin, PluginId, Plugins, ResultsChanged, Selection, Setting,
-    cache_directory, config_directory, log, log_panics_without_their_messages, throttle,
+    Action, Fallback, Group, Icon, Item, Plugin, PluginId, Plugins, ResultsChanged, Selection,
+    Setting, cache_directory, config_directory, log, log_panics_without_their_messages, throttle,
 };
 use launcher_cron::Cron;
 use launcher_devtools::DevTools;
@@ -133,21 +133,29 @@ impl Place {
     /// The plugin's table in the config file, `[plugins.<key>]`, with what the plugin does and
     /// the settings it describes; `None` for one without a table.
     fn section(self) -> Option<SettingsSection> {
-        let (key, description, settings) = match self {
+        let (key, icon, description, settings) = match self {
             Self::Commands => return None,
             Self::Calculator => (
                 "calculator",
+                Icon::Calculator,
                 "Arithmetic, units and currencies.",
                 Calc::settings(),
             ),
-            Self::Jwt => ("jwt", "Decodes a pasted JSON Web Token.", Jwt::settings()),
+            Self::Jwt => (
+                "jwt",
+                Icon::Token,
+                "Decodes a pasted JSON Web Token.",
+                Jwt::settings(),
+            ),
             Self::Cron => (
                 "cron",
+                Icon::Clock,
                 "Says when a cron schedule runs, such as \"0 10 * * *\".",
                 Cron::settings(),
             ),
             Self::DevTools => (
                 "devtools",
+                Icon::Code,
                 "Small conversions for developers. Type into the launcher, then ↵ copies a \
                 result:\n\
                 - `encode hello world`: the text in base64 and URL encoding\n\
@@ -160,14 +168,21 @@ impl Place {
                 - a pasted colour, such as `#ff8800`: as hex, `rgb()` and `hsl()`",
                 DevTools::settings(),
             ),
-            Self::Apps => ("apps", "Finds and opens apps.", Apps::settings()),
+            Self::Apps => (
+                "apps",
+                Icon::Apps,
+                "Finds and opens apps.",
+                Apps::settings(),
+            ),
             Self::SystemSettings => (
                 "system_settings",
+                Icon::SystemSettings,
                 "Finds the panes of System Settings and the settings in them.",
                 SystemSettings::settings(),
             ),
             Self::Kagi => (
                 "kagi",
+                Icon::Search,
                 "Searches the web with Kagi, only for queries that start with its prefix and a \
                 space, such as `k rust`:\n\
                 - a row searches kagi.com in the browser\n\
@@ -181,6 +196,7 @@ impl Place {
         Some(SettingsSection::plugin(
             key,
             self.name(),
+            icon,
             description,
             settings,
         ))
