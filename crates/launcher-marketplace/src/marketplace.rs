@@ -4,6 +4,7 @@
 
 mod archive;
 mod command;
+mod listing;
 mod tree;
 
 use std::fs;
@@ -17,6 +18,7 @@ use serde::Deserialize;
 use url::Url;
 
 pub use command::{COMMANDS, run_command};
+pub use listing::{Listed, Listing, Order, WARNING};
 
 /// Where the registry's index will be published, by CI from its reviewed `main`.
 const INDEX_URL: &str =
@@ -56,6 +58,9 @@ pub struct Entry {
     pub permissions: Vec<String>,
     /// The oldest Launcher it works with, such as `0.2.0`.
     pub launcher: Option<String>,
+    /// Of every version, counted daily.
+    #[serde(default)]
+    pub downloads: u64,
 }
 
 impl Entry {

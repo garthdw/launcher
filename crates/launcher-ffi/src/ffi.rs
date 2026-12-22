@@ -5,6 +5,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use launcher_core::{ListItem, PluginId, Span, Style, log};
+use launcher_marketplace::{Installed, Listed, Marketplace};
 use launcher_window::{Display, Placement, Rect, WindowAction};
 
 uniffi::setup_scaffolding!();
@@ -720,6 +721,131 @@ pub fn set_setting(
         .set(&table, &key, &text)
         .map_err(|reason| SettingError::Refused { reason })?;
     Ok(settings_form())
+}
+
+/// A plugin the marketplace's registry lists, as the settings window shows it.
+#[derive(Debug, PartialEq, uniffi::Record)]
+pub struct MarketplacePlugin {
+    pub name: String,
+    pub title: String,
+    pub description: String,
+    /// The programs it needs.
+    pub requires: Vec<String>,
+    pub permissions: Vec<String>,
+    /// The web page of its files at the commit reviewed.
+    pub source: String,
+    /// Which version it is, for `install_plugin`.
+    pub sha256: String,
+    pub downloads: u64,
+    pub state: MarketplaceState,
+    /// The oldest Launcher this version works with, when that's later than this one.
+    pub later_launcher: Option<String>,
+    /// Its fallbacks in the config file, which `remove_plugin` takes out.
+    pub fallbacks: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, uniffi::Enum)]
+pub enum MarketplaceState {
+    Available,
+    Installed,
+    UpdateAvailable,
+    /// Installed, with files the user changed since.
+    Edited,
+    /// The user's own plugin has the name.
+    Local,
+}
+
+impl From<&Listed> for MarketplacePlugin {
+    fn from(listed: &Listed) -> Self {
+        let entry = listed.entry.clone();
+        Self {
+            state: match &listed.installed {
+                Installed::Missing => MarketplaceState::Available,
+                Installed::Managed(hash) if *hash == entry.pin.sha256 => {
+                    MarketplaceState::Installed
+                }
+                Installed::Managed(_) => MarketplaceState::UpdateAvailable,
+                Installed::Edited => MarketplaceState::Edited,
+                Installed::Local => MarketplaceState::Local,
+            },
+            later_launcher: entry.later_launcher().map(str::to_owned),
+            fallbacks: listed.fallbacks.clone(),
+            name: entry.pin.name,
+            title: entry.title,
+            description: entry.description,
+            requires: entry.requires,
+            permissions: entry.permissions,
+            source: entry.pin.source,
+            sha256: entry.pin.sha256,
+            downloads: entry.downloads,
+        }
+    }
+}
+
+#[derive(Debug, uniffi::Error)]
+pub enum MarketplaceError {
+    Failed { reason: String },
+}
+
+impl fmt::Display for MarketplaceError {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        let Self::Failed { reason } = self;
+        formatter.write_str(reason)
+    }
+}
+
+impl From<String> for MarketplaceError {
+    fn from(reason: String) -> Self {
+        Self::Failed { reason }
+    }
+}
+
+#[derive(uniffi::Enum)]
+pub enum MarketplaceOrder {
+    Downloads,
+    Title,
+}
+
+/// The registry's plugins, as they were when it was fetched.
+#[derive(uniffi::Object)]
+pub struct MarketplaceListing(launcher_marketplace::Listing);
+
+#[uniffi::export]
+impl MarketplaceListing {
+    /// Waits for the network, so call it off the main thread.
+    #[uniffi::constructor]
+    pub fn fetch() -> Result<Self, MarketplaceError> {
+        Ok(Self(Marketplace::open()?.listing()?))
+    }
+
+    /// Those whose name, title or description contains `text`.
+    pub fn plugins(&self, text: &str, order: MarketplaceOrder) -> Vec<MarketplacePlugin> {
+        let order = match order {
+            MarketplaceOrder::Downloads => launcher_marketplace::Order::Downloads,
+            MarketplaceOrder::Title => launcher_marketplace::Order::Title,
+        };
+        let plugins = self.0.plugins(text, order);
+        plugins.into_iter().map(Into::into).collect()
+    }
+}
+
+/// What to tell the user before installing any plugin.
+#[uniffi::export]
+pub fn plugin_warning() -> String {
+    launcher_marketplace::WARNING.into()
+}
+
+/// Installs the version of `name` the user was shown, or updates to it. Waits for the network,
+/// so call it off the main thread.
+#[uniffi::export]
+pub fn install_plugin(name: &str, sha256: &str) -> Result<(), MarketplaceError> {
+    Ok(Marketplace::open()?.install_shown(name, sha256)?)
+}
+
+/// Removes a plugin the marketplace installed, and its fallbacks from the config file.
+#[uniffi::export]
+pub fn remove_plugin(name: &str) -> Result<(), MarketplaceError> {
+    Ok(Marketplace::open()?.remove_with_fallbacks(name)?)
 }
 
 /// Where `action` puts `window`, all in top-left-origin global coordinates; `None` for `Restore`,

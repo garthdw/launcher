@@ -845,6 +845,7 @@ dependencies = [
  "launcher-calc",
  "launcher-config",
  "launcher-core",
+ "launcher-marketplace",
  "launcher-plugins",
  "launcher-window",
  "uniffi",

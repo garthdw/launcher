@@ -41,7 +41,7 @@ Without a command, the binary starts Launcher. `--help` lists the commands, the 
 
 `login on` prints `requires approval` when macOS wants you to turn Launcher on in System Settings › General › Login Items.
 
-The marketplace isn't open yet, so `plugin search`, `plugin install` and `plugin outdated` work only with a registry of your own, set in `LAUNCHER_REGISTRY`. A running Launcher loads the change after `plugin install`, `plugin remove` or `plugin sync`.
+The marketplace's plugins are in [garthdw/launcher-plugins](https://github.com/garthdw/launcher-plugins). You can also [browse them in the settings window](external-plugins/_index.md#install-a-plugin). A running Launcher loads the change after `plugin install`, `plugin remove` or `plugin sync`.
 
 ## Exit status
 
