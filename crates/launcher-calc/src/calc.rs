@@ -10,8 +10,7 @@ use std::time::Duration;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use launcher_core::{
-    Action, Former, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, log,
-    short_duration,
+    Action, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, log, short_duration,
 };
 
 use expression::{Answer, Environment, Reading};
@@ -242,19 +241,17 @@ impl Plugin for Calc {
             .chain(currency_codes())
             .map(String::from)
             .collect();
-        vec![Setting {
-            key: "currency".into(),
-            title: "Currency".into(),
-            description: "Currency that bare foreign amounts (such as \"$50\") and trailing \
+        vec![Setting::new(
+            "currency",
+            "Currency",
+            "Currency that bare foreign amounts (such as \"$50\") and trailing \
                 conversions (\"$50 in\") convert to. \"auto\" uses the system region's currency, \
-                \"none\" turns auto-conversion off, or use an ECB currency code such as \"EUR\"."
-                .into(),
-            kind: SettingKind::Choice {
+                \"none\" turns auto-conversion off, or use an ECB currency code such as \"EUR\".",
+            SettingKind::Choice {
                 default: "auto".into(),
                 choices,
             },
-            former: Former::default(),
-        }]
+        )]
     }
 
     fn query(&mut self, query: &str) -> Vec<Item> {

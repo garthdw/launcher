@@ -142,7 +142,7 @@ fn unlisted(mut pin: Pin, plugin: &Discovered) -> Entry {
     }
     let manifest = &plugin.manifest;
     Entry {
-        title: manifest.title.clone().unwrap_or_else(|| pin.name.clone()),
+        title: manifest.display_name().to_owned(),
         description: manifest.description.clone().unwrap_or_default(),
         requires: Vec::new(),
         permissions: Vec::new(),

@@ -205,7 +205,7 @@ impl SettingTable {
                 "setting `{key}` needs a key without spaces or dots"
             ));
         }
-        if key == "enabled" {
+        if key == Setting::ENABLED {
             return Err("`enabled` is every plugin's toggle, so no setting can use it".into());
         }
         if self.title.trim().is_empty() {
@@ -437,7 +437,7 @@ fn validate(manifest: &Manifest) -> Result<(), String> {
         .flat_map(|setting| &setting.former.keys)
     {
         // Its value could be meant for either.
-        if former == "enabled" || !setting_keys.insert(former) {
+        if former == Setting::ENABLED || !setting_keys.insert(former) {
             return Err(format!(
                 "`renamed_from` lists `{former}`, which names another setting"
             ));

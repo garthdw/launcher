@@ -29,7 +29,7 @@ pub fn migrate(
                 .key(key)
                 .and_then(Key::span)
                 .zip(item.as_value().and_then(|value| value.span()));
-            let Some((key_span, value_span)) = spans.filter(|_| key != "enabled") else {
+            let Some((key_span, value_span)) = spans.filter(|_| key != Setting::ENABLED) else {
                 continue;
             };
             let current = settings.iter().find(|setting| setting.key == key);

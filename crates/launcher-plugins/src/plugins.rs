@@ -27,9 +27,7 @@ use launcher_jwt::Jwt;
 use launcher_kagi::Kagi;
 use launcher_marketplace::{Marketplace, Notice};
 use launcher_system_settings::SystemSettings;
-pub use settings::{
-    FormField, FormSection, SettingsForm, SettingsGroup, SettingsSection, settings_sections,
-};
+pub use settings::{SettingsForm, SettingsGroup, SettingsSection, settings_sections};
 use updates::UpdateCheck;
 
 /// The least time between the shell's redraws for plugins' background work, so streamed answers
@@ -262,15 +260,14 @@ pub struct Launcher {
     plugins: Plugins,
     selection: Selection,
     config: Config,
-    /// Why the config file or an external plugin manifest can't be used; `config` is then the
-    /// settings from before, or the defaults.
-    problem: Option<String>,
+    /// Why the config file can't be used; `config` is then the settings from before, or the
+    /// defaults.
     config_problem: Option<String>,
     external_problems: Vec<String>,
     /// The fallbacks the settings list, in their order, of the plugins that are on.
     fallbacks: Vec<Fallback>,
-    /// What the external plugins running were started from.
-    external_started: ExternalStart,
+    /// The external plugins as they were last started, with `config`.
+    found: Found,
     /// Handed to plugins restarted when the settings change.
     results_changed: ResultsChanged,
     update_check: UpdateCheck,
@@ -291,39 +288,30 @@ impl Launcher {
         for (index, place) in PLACES.into_iter().enumerate() {
             place.start(&mut plugins, index, &config, &results_changed);
         }
-        let external_started = ExternalStart::new(&found, &config);
         let (fallbacks, external_problems) =
-            start_external_plugins(&mut plugins, found, &config, &results_changed);
-        let problem = combine_problems(config_problem.as_deref(), &external_problems);
+            start_external_plugins(&mut plugins, found.clone(), &config, &results_changed);
         Self {
             plugins,
             selection: Selection::default(),
             config,
-            problem,
             config_problem,
             external_problems,
             fallbacks,
-            external_started,
+            found,
             results_changed,
             update_check: UpdateCheck::default(),
         }
     }
 
-    pub fn with(
-        plugins: Plugins,
-        config: Config,
-        problem: Option<String>,
-        results_changed: ResultsChanged,
-    ) -> Self {
+    pub fn with(plugins: Plugins, config: Config, results_changed: ResultsChanged) -> Self {
         Self {
             plugins,
             selection: Selection::default(),
             config,
-            config_problem: problem.clone(),
+            config_problem: None,
             external_problems: Vec::new(),
             fallbacks: Vec::new(),
-            external_started: ExternalStart::default(),
-            problem,
+            found: Found::default(),
             results_changed,
             update_check: UpdateCheck::default(),
         }
@@ -412,16 +400,18 @@ impl Launcher {
         } else {
             None
         };
-        marketplace.notice(last, self.external_started.found.turned_off.len())
+        marketplace.notice(last, self.found.turned_off.len())
     }
 
     /// Restarts the external plugins when others are turned off than when they were started.
     fn follow_turned_off(&mut self) {
         // `load` says why a lockfile can't be read.
         let Ok(turned_off) = turned_off() else { return };
-        if turned_off != self.external_started.found.turned_off {
-            self.external_started.found.turned_off = turned_off;
-            self.restart_external(self.external_started.found.clone());
+        if turned_off != self.found.turned_off {
+            self.restart_external(Found {
+                turned_off,
+                ..self.found.clone()
+            });
         }
     }
 
@@ -429,8 +419,16 @@ impl Launcher {
         &self.config
     }
 
-    pub fn problem(&self) -> Option<&str> {
-        self.problem.as_deref()
+    /// Why the config file or an external plugin can't be used, or the settings' fallbacks name
+    /// one nothing offers.
+    pub fn problem(&self) -> Option<String> {
+        let all: Vec<&str> = self
+            .config_problem
+            .iter()
+            .chain(&self.external_problems)
+            .map(String::as_str)
+            .collect();
+        (!all.is_empty()).then(|| all.join("\n"))
     }
 
     /// Reads the config file and external plugin manifests again, restarting crashed built-ins
@@ -447,19 +445,25 @@ impl Launcher {
     }
 
     fn reload_restarting(&mut self, external: bool) -> bool {
-        let (found, loaded) = load(&self.external_started.found.turned_off);
+        let (found, loaded) = load(&self.found.turned_off);
+        let configured_differently = loaded.as_ref().is_ok_and(|config| {
+            config.plugins.external != self.config.plugins.external
+                || config.fallbacks != self.config.fallbacks
+        });
         let config_changed = self.apply(loaded);
-        let started = ExternalStart::new(&found, &self.config);
-        if !external && started == self.external_started && !self.plugins.crashed_from(PLACES.len())
+        if !external
+            && !configured_differently
+            && found == self.found
+            && !self.plugins.crashed_from(PLACES.len())
         {
             return config_changed;
         }
-        self.external_started = started;
         let external_changed = self.restart_external(found);
         config_changed || external_changed
     }
 
     fn restart_external(&mut self, found: Found) -> bool {
+        self.found = found.clone();
         self.plugins.truncate(PLACES.len());
         let previous_problems = std::mem::take(&mut self.external_problems);
         (self.fallbacks, self.external_problems) = start_external_plugins(
@@ -468,7 +472,6 @@ impl Launcher {
             &self.config,
             &self.results_changed,
         );
-        self.problem = combine_problems(self.config_problem.as_deref(), &self.external_problems);
         (self.results_changed)();
         !self.external_problems.is_empty() || !previous_problems.is_empty()
     }
@@ -497,7 +500,6 @@ impl Launcher {
         }
         self.config = config;
         self.config_problem = config_problem;
-        self.problem = combine_problems(self.config_problem.as_deref(), &self.external_problems);
         changed
     }
 }
@@ -510,24 +512,6 @@ struct Found {
     problems: Vec<String>,
     /// Those whose version the marketplace revoked, with the reason.
     turned_off: BTreeMap<String, String>,
-}
-
-/// What the external plugins are started from, to tell whether a reload needs to restart them.
-#[derive(Debug, Default, PartialEq)]
-struct ExternalStart {
-    found: Found,
-    tables: BTreeMap<String, launcher_config::External>,
-    fallbacks: Vec<String>,
-}
-
-impl ExternalStart {
-    fn new(found: &Found, config: &Config) -> Self {
-        Self {
-            found: found.clone(),
-            tables: config.plugins.external.clone(),
-            fallbacks: config.fallbacks.clone(),
-        }
-    }
 }
 
 fn turned_off() -> Result<BTreeMap<String, String>, String> {
@@ -632,15 +616,6 @@ fn resolve_fallbacks(
     (fallbacks, problems)
 }
 
-fn combine_problems(config_problem: Option<&str>, external_problems: &[String]) -> Option<String> {
-    let mut all: Vec<&str> = Vec::new();
-    if let Some(problem) = config_problem {
-        all.push(problem);
-    }
-    all.extend(external_problems.iter().map(String::as_str));
-    (!all.is_empty()).then(|| all.join("\n"))
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -690,7 +665,6 @@ mod tests {
         Launcher::with(
             Plugins::new(vec![Box::new(Echo)]),
             Config::default(),
-            None,
             Arc::new(|| {}),
         )
     }
@@ -705,7 +679,7 @@ mod tests {
         assert!(launcher.apply(Ok(unbound.clone())));
         assert!(launcher.apply(Err("config.toml: nonsense".into())));
         assert_eq!(launcher.config(), &unbound);
-        assert_eq!(launcher.problem(), Some("config.toml: nonsense"));
+        assert_eq!(launcher.problem().as_deref(), Some("config.toml: nonsense"));
         // The same plugins are on, so they weren't restarted.
         assert_eq!(launcher.plugins().query("anything").len(), 1);
     }
@@ -715,7 +689,6 @@ mod tests {
         let mut launcher = Launcher::with(
             Plugins::new(vec![Box::new(Echo), Box::new(Echo)]),
             Config::default(),
-            None,
             Arc::new(|| {}),
         );
         assert_eq!(launcher.query("a").1, 0);
@@ -748,7 +721,6 @@ mod tests {
         let mut launcher = Launcher::with(
             Plugins::new(vec![Box::new(Echo), Box::new(Answered(true))]),
             Config::default(),
-            None,
             Arc::new(|| {}),
         );
         assert_eq!(launcher.query("a").1, 0);
@@ -777,7 +749,6 @@ mod tests {
                 Box::new(Echo),
             ]),
             Config::default(),
-            None,
             Arc::new(|| {}),
         );
         let jwt_off = Config {
@@ -804,7 +775,6 @@ mod tests {
                     .collect(),
             ),
             Config::default(),
-            None,
             Arc::new(|| {}),
         );
         let mut kagi_prefix = Config::default();
@@ -843,7 +813,6 @@ mod tests {
                 Box::new(Echo),
             ]),
             Config::default(),
-            None,
             Arc::new(move || {
                 counter.fetch_add(1, Ordering::Relaxed);
             }),
@@ -906,7 +875,6 @@ mod tests {
                 }),
             ]),
             Config::default(),
-            None,
             Arc::new(|| {}),
         );
         launcher.fallbacks = vec![Fallback {
@@ -966,7 +934,6 @@ mod tests {
         let mut launcher = Launcher::with(
             Plugins::new(vec![Box::new(Echo)]),
             Config::default(),
-            None,
             Arc::new(move || {
                 counter.fetch_add(1, Ordering::Relaxed);
             }),

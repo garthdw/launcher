@@ -18,13 +18,12 @@ fn plugin(folder: &Path) -> std::io::Result<()> {
 }
 
 fn value(form: &SettingsForm, table: &[&str], key: &str) -> Option<SettingValue> {
-    form.sections
+    let section = form
+        .sections
         .iter()
-        .find(|section| section.table == table)?
-        .fields
-        .iter()
-        .find(|field| field.setting.key == key)
-        .map(|field| field.value.clone())
+        .find(|section| section.table == table)?;
+    let setting = section.settings.iter().find(|setting| setting.key == key)?;
+    Some(form.value(&section.table, setting))
 }
 
 #[test]

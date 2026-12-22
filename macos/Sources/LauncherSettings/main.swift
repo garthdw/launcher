@@ -19,10 +19,8 @@ final class SettingsModel {
             form = try setSetting(table: table, key: key, text: text)
             refused[table + [key]] = nil
             post(reloadSettingsNotification)
-        } catch let SettingError.Refused(reason) {
-            refused[table + [key]] = reason
         } catch {
-            refused[table + [key]] = "\(error)"
+            refused[table + [key]] = reason(error)
         }
     }
 
@@ -32,12 +30,17 @@ final class SettingsModel {
     }
 }
 
-/// The sidebar's tag for the marketplace, which no table of the config file has.
-private let browse = ["", "browse"]
+/// What the sidebar selects.
+private enum Page: Hashable {
+    /// A table of the config file, by where it is there.
+    case table([String])
+    /// The marketplace.
+    case browse
+}
 
 struct SettingsView: View {
     @State private var model = SettingsModel()
-    @State private var selected: [String]? = CommandLine.arguments.contains(browsePluginsArgument) ? browse : []
+    @State private var selected: Page? = CommandLine.arguments.contains(browsePluginsArgument) ? .browse : .table([])
     /// How often the launcher asked for the marketplace, which loads it again each time.
     @State private var visits = 0
 
@@ -47,7 +50,7 @@ struct SettingsView: View {
                 rows(.launcher)
                 Section("Built-in") { rows(.builtIn) }
                 Section("Plugins") {
-                    Label("Browse", systemImage: "puzzlepiece.extension").tag(browse)
+                    Label("Browse", systemImage: "puzzlepiece.extension").tag(Page.browse)
                     rows(.external)
                 }
             }
@@ -55,17 +58,15 @@ struct SettingsView: View {
         } detail: {
             Form {
                 if let problem = model.form.problem {
-                    Label { markdown(problem) } icon: { Image(systemName: "exclamationmark.triangle") }
-                        .foregroundStyle(.red)
-                        .textSelection(.enabled)
+                    ProblemLabel(text: problem)
                 }
                 if let unopened = model.unopened {
                     Label(unopened, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                 }
-                if selected == browse {
+                if selected == .browse {
                     MarketplaceView(visits: visits, changed: model.pluginsChanged)
                 }
-                if let section = model.form.sections.first(where: { $0.table == selected }) {
+                if let section = model.form.sections.first(where: { .table($0.table) == selected }) {
                     Section {
                         ForEach(section.fields, id: \.key) { field in
                             FieldView(field: field, table: section.table, model: model)
@@ -86,7 +87,7 @@ struct SettingsView: View {
         }
         .frame(minWidth: 640, minHeight: 440)
         .onReceive(DistributedNotificationCenter.default().publisher(for: browsePluginsNotification)) { _ in
-            selected = browse
+            selected = .browse
             visits += 1
         }
     }
@@ -94,7 +95,7 @@ struct SettingsView: View {
     private func rows(_ group: SettingsGroup) -> some View {
         ForEach(model.form.sections.filter { $0.group == group }, id: \.table) { section in
             Label { Text(section.title) } icon: { Image(nsImage: section.icon.image(side: 20)) }
-                .tag(Optional(section.table))
+                .tag(Page.table(section.table))
         }
     }
 
@@ -146,6 +147,17 @@ struct Description: View {
                 }
             }
         }
+    }
+}
+
+/// Why something doesn't work, in inline Markdown the user can copy.
+struct ProblemLabel: View {
+    let text: String
+
+    var body: some View {
+        Label { markdown(text) } icon: { Image(systemName: "exclamationmark.triangle") }
+            .foregroundStyle(.red)
+            .textSelection(.enabled)
     }
 }
 

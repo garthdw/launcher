@@ -66,6 +66,26 @@ pub enum SettingValue {
 }
 
 impl Setting {
+    /// The key every table with a toggle has it under, which no plugin's own setting can use.
+    pub const ENABLED: &str = "enabled";
+
+    /// One that was never called anything else.
+    pub fn new(key: &str, title: &str, description: &str, kind: SettingKind) -> Self {
+        Self {
+            key: key.into(),
+            title: title.into(),
+            description: description.into(),
+            kind,
+            former: Former::default(),
+        }
+    }
+
+    /// The toggle of a table that's on by default.
+    pub fn enabled(description: &str) -> Self {
+        let kind = SettingKind::Bool { default: true };
+        Self::new(Self::ENABLED, "On", description, kind)
+    }
+
     pub fn default(&self) -> SettingValue {
         match &self.kind {
             SettingKind::Bool { default } => SettingValue::Bool(*default),
@@ -110,6 +130,13 @@ impl Setting {
             }
             _ => Err(self.wrong_type()),
         }
+    }
+
+    /// `given` when this setting takes it, else its default.
+    pub fn value_or_default(&self, given: Option<SettingValue>) -> SettingValue {
+        given
+            .and_then(|value| self.check(value).ok())
+            .unwrap_or_else(|| self.default())
     }
 
     /// The value typed as `text`, as the settings window takes it, if this setting takes it: a
@@ -195,13 +222,7 @@ mod tests {
     use super::*;
 
     fn setting(kind: SettingKind) -> Setting {
-        Setting {
-            key: "it".into(),
-            title: "It".into(),
-            description: String::new(),
-            kind,
-            former: Former::default(),
-        }
+        Setting::new("it", "It", "", kind)
     }
 
     #[test]

@@ -9,7 +9,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use launcher_core::fuzzy::Matcher;
-use launcher_core::{Action, Icon, Item, Plugin, ResultsChanged, config_directory, log};
+use launcher_core::{
+    Action, Icon, Item, Plugin, ResultsChanged, config_directory, log, write_whole,
+};
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
 pub const NAME: &str = "Apps";
@@ -180,7 +182,7 @@ impl Saver {
                 // Each save is the whole history, so only the newest queued one needs writing;
                 // a drop then waits for one write at most.
                 let contents = receiver.try_iter().last().unwrap_or(contents);
-                if let Err(error) = save(&path, &contents) {
+                if let Err(error) = write_whole(&path, &contents) {
                     log!("can't save {}: {error}", path.display());
                 }
             }
@@ -532,16 +534,6 @@ fn serialize_usage(usage: &HashMap<PathBuf, Usage>) -> String {
         .collect()
 }
 
-/// Writes to a temporary file first, so a crash mid-write can't truncate the history.
-fn save(path: &Path, contents: &str) -> io::Result<()> {
-    if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder)?;
-    }
-    let temporary = path.with_extension("tmp");
-    fs::write(&temporary, contents)?;
-    fs::rename(&temporary, path)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -742,7 +734,7 @@ mod tests {
                 },
             ),
         ]);
-        save(&path, &serialize_usage(&usage))?;
+        write_whole(&path, &serialize_usage(&usage))?;
         assert_eq!(load_usage(&path), usage);
         assert_eq!(
             parse_usage("garbage\n2\t5\t/Applications/Mail.app\nx\t1\t/a.app\n"),

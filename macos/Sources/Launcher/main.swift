@@ -1292,7 +1292,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         case let .paste(text):
             guard accessibility.isTrusted else {
                 log("no Accessibility permission to paste, so copying instead")
-                if copyToPasteboard(text), let choice { launcher.ran(choice: choice) }
+                run(.copy(text: text), choice: choice)
                 accessibility.explain(
                     "Launcher copied it instead of pasting",
                     "Press ⌘V to paste it. To paste straight away next time, turn Launcher on in System Settings › Privacy & Security › Accessibility."

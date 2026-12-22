@@ -40,7 +40,7 @@ pub fn edit(
     match edited {
         Some(edited) => Ok(edited),
         // A table written inline or with dotted keys has no lines of its own to change.
-        None => Ok(rewritten(text, path, key, value, default)?),
+        None => rewritten(text, path, key, value, default),
     }
 }
 

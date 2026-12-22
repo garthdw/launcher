@@ -4,8 +4,10 @@
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use launcher_config::Density;
 use launcher_core::{ListItem, PluginId, Span, Style, log};
-use launcher_marketplace::{Installed, Listed, Marketplace};
+use launcher_marketplace::{Listed, Marketplace, MarketplaceState};
+use launcher_plugins::SettingsGroup;
 use launcher_window::{Display, Placement, Rect, WindowAction};
 
 uniffi::setup_scaffolding!();
@@ -510,20 +512,10 @@ pub struct Settings {
     pub problem: Option<String>,
 }
 
-/// How much room each of the panel's rows takes; the shell sizes them.
-#[derive(Debug, PartialEq, uniffi::Enum)]
+#[uniffi::remote(Enum)]
 pub enum Density {
     Comfortable,
     Compact,
-}
-
-impl From<launcher_config::Density> for Density {
-    fn from(density: launcher_config::Density) -> Self {
-        match density {
-            launcher_config::Density::Comfortable => Self::Comfortable,
-            launcher_config::Density::Compact => Self::Compact,
-        }
-    }
 }
 
 /// Runs the commands every shell shares, such as `config init` and `secret set kagi`, before the
@@ -563,29 +555,33 @@ pub fn help(
     )
 }
 
+/// Why something couldn't be done, as a message.
 #[derive(Debug, uniffi::Error)]
-pub enum SettingsFileError {
-    Unavailable { reason: String },
+pub enum LauncherError {
+    Failed { reason: String },
 }
 
-impl fmt::Display for SettingsFileError {
+impl fmt::Display for LauncherError {
     fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        let Self::Unavailable { reason } = self;
+        let Self::Failed { reason } = self;
         formatter.write_str(reason)
+    }
+}
+
+impl From<String> for LauncherError {
+    fn from(reason: String) -> Self {
+        Self::Failed { reason }
     }
 }
 
 /// The config file's path, for the shell to open in an editor. Without a file, writes one first
 /// with every setting commented out, as `config init` does.
 #[uniffi::export]
-pub fn settings_file() -> Result<String, SettingsFileError> {
-    launcher_config::file_to_edit()
-        .map_err(|reason| SettingsFileError::Unavailable { reason })?
+pub fn settings_file() -> Result<String, LauncherError> {
+    launcher_config::file_to_edit()?
         .into_os_string()
         .into_string()
-        .map_err(|path| SettingsFileError::Unavailable {
-            reason: format!("{} isn't UTF-8, so it can't be opened", path.display()),
-        })
+        .map_err(|path| format!("{} isn't UTF-8, so it can't be opened", path.display()).into())
 }
 
 /// What a setting takes, which decides the control the settings window draws for it.
@@ -645,23 +641,11 @@ pub struct SettingsSection {
     pub fields: Vec<SettingField>,
 }
 
-/// Whose settings a section holds, in the order the settings window lists them.
-#[derive(Debug, PartialEq, uniffi::Enum)]
+#[uniffi::remote(Enum)]
 pub enum SettingsGroup {
     Launcher,
     BuiltIn,
-    /// An external plugin's.
     External,
-}
-
-impl From<launcher_plugins::SettingsGroup> for SettingsGroup {
-    fn from(group: launcher_plugins::SettingsGroup) -> Self {
-        match group {
-            launcher_plugins::SettingsGroup::Launcher => Self::Launcher,
-            launcher_plugins::SettingsGroup::BuiltIn => Self::BuiltIn,
-            launcher_plugins::SettingsGroup::External => Self::External,
-        }
-    }
 }
 
 /// What the settings window shows: every setting, built-in and external plugins' alike, with
@@ -677,22 +661,22 @@ impl From<launcher_plugins::SettingsForm> for SettingsForm {
     fn from(form: launcher_plugins::SettingsForm) -> Self {
         let sections = form
             .sections
-            .into_iter()
+            .iter()
             .map(|section| SettingsSection {
-                table: section.table,
-                title: section.title,
-                icon: section.icon.into(),
-                description: section.description,
-                group: section.group.into(),
+                table: section.table.clone(),
+                title: section.title.clone(),
+                icon: section.icon.clone().into(),
+                description: section.description.clone(),
+                group: section.group,
                 fields: section
-                    .fields
-                    .into_iter()
-                    .map(|field| SettingField {
-                        key: field.setting.key,
-                        title: field.setting.title,
-                        description: field.setting.description,
-                        kind: field.setting.kind.into(),
-                        value: field.value.to_string(),
+                    .settings
+                    .iter()
+                    .map(|setting| SettingField {
+                        key: setting.key.clone(),
+                        title: setting.title.clone(),
+                        description: setting.description.clone(),
+                        kind: setting.kind.clone().into(),
+                        value: form.value(&section.table, setting).to_string(),
                     })
                     .collect(),
             })
@@ -710,18 +694,6 @@ pub fn settings_form() -> SettingsForm {
     launcher_plugins::SettingsForm::read().into()
 }
 
-#[derive(Debug, uniffi::Error)]
-pub enum SettingError {
-    Refused { reason: String },
-}
-
-impl fmt::Display for SettingError {
-    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        let Self::Refused { reason } = self;
-        formatter.write_str(reason)
-    }
-}
-
 /// Sets `key` in `table` of the config file to the value typed as `text`, keeping the rest of the
 /// file as it is, after checking it against the setting's description; set back to its default,
 /// it's commented out. Gives the form read again. The running launcher reads it on its next
@@ -731,10 +703,8 @@ pub fn set_setting(
     table: Vec<String>,
     key: String,
     text: String,
-) -> Result<SettingsForm, SettingError> {
-    launcher_plugins::SettingsForm::read()
-        .set(&table, &key, &text)
-        .map_err(|reason| SettingError::Refused { reason })?;
+) -> Result<SettingsForm, LauncherError> {
+    launcher_plugins::SettingsForm::read().set(&table, &key, &text)?;
     Ok(settings_form())
 }
 
@@ -765,14 +735,12 @@ pub struct MarketplacePlugin {
     pub turned_off: bool,
 }
 
-#[derive(Debug, PartialEq, uniffi::Enum)]
+#[uniffi::remote(Enum)]
 pub enum MarketplaceState {
     Available,
     Installed,
     UpdateAvailable,
-    /// Installed, with files the user changed since.
     Edited,
-    /// The user's own plugin has the name.
     Local,
 }
 
@@ -780,15 +748,7 @@ impl From<&Listed> for MarketplacePlugin {
     fn from(listed: &Listed) -> Self {
         let entry = listed.entry.clone();
         Self {
-            state: match &listed.installed {
-                Installed::Missing => MarketplaceState::Available,
-                Installed::Managed(hash) if *hash == entry.pin.sha256 => {
-                    MarketplaceState::Installed
-                }
-                Installed::Managed(_) => MarketplaceState::UpdateAvailable,
-                Installed::Edited(_) => MarketplaceState::Edited,
-                Installed::Local => MarketplaceState::Local,
-            },
+            state: entry.state(&listed.installed),
             later_launcher: entry.later_launcher().map(str::to_owned),
             fallbacks: listed.fallbacks.clone(),
             available: listed.available,
@@ -806,24 +766,6 @@ impl From<&Listed> for MarketplacePlugin {
     }
 }
 
-#[derive(Debug, uniffi::Error)]
-pub enum MarketplaceError {
-    Failed { reason: String },
-}
-
-impl fmt::Display for MarketplaceError {
-    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        let Self::Failed { reason } = self;
-        formatter.write_str(reason)
-    }
-}
-
-impl From<String> for MarketplaceError {
-    fn from(reason: String) -> Self {
-        Self::Failed { reason }
-    }
-}
-
 #[derive(uniffi::Enum)]
 pub enum MarketplaceOrder {
     Downloads,
@@ -838,7 +780,7 @@ pub struct MarketplaceListing(launcher_marketplace::Listing);
 impl MarketplaceListing {
     /// Waits for the network, so call it off the main thread.
     #[uniffi::constructor]
-    pub fn fetch() -> Result<Self, MarketplaceError> {
+    pub fn fetch() -> Result<Self, LauncherError> {
         Ok(Self(Marketplace::open()?.listing()?))
     }
 
@@ -874,7 +816,7 @@ impl PluginDownload {
     /// Downloads the version of `name` the user was shown. Waits for the network, so call it off
     /// the main thread.
     #[uniffi::constructor]
-    pub fn fetch(name: &str, sha256: &str) -> Result<Self, MarketplaceError> {
+    pub fn fetch(name: &str, sha256: &str) -> Result<Self, LauncherError> {
         Ok(Self(Marketplace::open()?.download_shown(name, sha256)?))
     }
 
@@ -884,7 +826,7 @@ impl PluginDownload {
     }
 
     /// Installs it, or replaces the version installed.
-    pub fn install(&self) -> Result<(), MarketplaceError> {
+    pub fn install(&self) -> Result<(), LauncherError> {
         Marketplace::open()?.install(&self.0)?;
         Ok(())
     }
@@ -892,13 +834,13 @@ impl PluginDownload {
 
 /// Removes a plugin the marketplace installed, and its fallbacks from the config file.
 #[uniffi::export]
-pub fn remove_plugin(name: &str) -> Result<(), MarketplaceError> {
+pub fn remove_plugin(name: &str) -> Result<(), LauncherError> {
     Ok(Marketplace::open()?.remove_with_fallbacks(name)?)
 }
 
 /// Turns on a plugin that's off because its version was revoked.
 #[uniffi::export]
-pub fn enable_plugin(name: &str) -> Result<(), MarketplaceError> {
+pub fn enable_plugin(name: &str) -> Result<(), LauncherError> {
     Ok(Marketplace::open()?.enable(name)?)
 }
 
@@ -964,8 +906,8 @@ impl From<&launcher_plugins::Launcher> for Settings {
                 })
                 .collect(),
             menu_bar: launcher.config().menu_bar,
-            density: launcher.config().density.into(),
-            problem: launcher.problem().map(String::from),
+            density: launcher.config().density,
+            problem: launcher.problem(),
         }
     }
 }
@@ -1183,7 +1125,6 @@ mod tests {
         Launcher(Mutex::new(launcher_plugins::Launcher::with(
             plugins,
             Config::default(),
-            None,
             Arc::new(|| {}),
         )))
     }

@@ -5,7 +5,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use launcher_core::{Hotkey, Key, Setting, SettingKind, SettingValue};
+use launcher_core::{Hotkey, Key, Setting, SettingKind};
+use launcher_ext::protocol::json_value;
 use launcher_plugins::{SettingsSection, settings_sections};
 use serde_json::{Map, Value, json};
 
@@ -55,15 +56,6 @@ fn comment(text: &str) -> String {
         lines.push(line);
     }
     lines.iter().map(|line| format!("{line}\n")).collect()
-}
-
-fn json_value(value: SettingValue) -> Value {
-    match value {
-        SettingValue::Bool(value) => value.into(),
-        SettingValue::String(value) => value.into(),
-        SettingValue::Integer(value) => value.into(),
-        SettingValue::List(values) => values.into(),
-    }
 }
 
 fn is_plugin(section: &SettingsSection) -> bool {
