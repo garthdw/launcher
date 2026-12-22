@@ -1,6 +1,7 @@
 name = "repos"
 title = "Repositories"
 description = "Opens a repository by name, on the site and in the organisation set under [plugins.repos] in config.toml."
+icon = { image = "icon.svg", template = true }
 exec = "repos.sh"
 requires = ["jq"]
 
@@ -8,7 +9,6 @@ requires = ["jq"]
 id = "open"
 prefix = "repo "
 title = "Open repository {arg}"
-icon = "code"
 
 [[setting]]
 key = "org"

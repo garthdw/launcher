@@ -22,7 +22,7 @@ use crate::manifest::{MANIFEST_FILE, Manifest, Mode};
 use crate::process::{
     Cancel, PersistentRunner, call_oneshot, find_executable, has_all_requires, resolve_login_path,
 };
-use crate::protocol::{Context, Request, Response, Row, WireAction, WireIcon, WireSection};
+use crate::protocol::{Context, Request, Response, Row, WireAction, WireSection};
 
 const PREFIX_RELEVANCE: u8 = 95;
 const COMMAND_MIN_RELEVANCE: u8 = 50;
@@ -371,7 +371,7 @@ enum InvokeAnswer {
 impl InvokeAnswer {
     /// `response` to an invoke from the row `from`: `detail` gives that row the detail, and
     /// `items` show in its place.
-    fn new(response: Response, from: &ShownRow, manifest: &Manifest) -> Self {
+    fn new(response: Response, from: &ShownRow, manifest: &Manifest, directory: &Path) -> Self {
         match response {
             Response {
                 error: Some(message),
@@ -417,16 +417,19 @@ impl InvokeAnswer {
             }
             Response {
                 items: Some(items), ..
-            } => Self::Rows {
-                rows: items
-                    .into_iter()
-                    .map(|item| {
-                        let row = item.into_row(&Icon::Plugin, manifest.may_paste());
-                        ShownRow::answered(row, manifest.timeout(None))
-                    })
-                    .collect(),
-                detail: false,
-            },
+            } => {
+                let icon = manifest.icon(None, directory);
+                Self::Rows {
+                    rows: items
+                        .into_iter()
+                        .map(|item| {
+                            let row = item.into_row(&icon, directory, manifest.may_paste());
+                            ShownRow::answered(row, manifest.timeout(None))
+                        })
+                        .collect(),
+                    detail: false,
+                }
+            }
             Response {
                 action: Some(action),
                 ..
@@ -617,7 +620,7 @@ impl Plugin for ExternalPlugin {
         for prefix in &self.manifest.prefixes {
             if let Some(rest) = match_prefix(query, &prefix.prefix) {
                 let arg = rest.trim();
-                let icon = icon_or_plugin(prefix.icon.as_ref());
+                let icon = self.manifest.icon(prefix.icon.as_ref(), &self.directory);
                 if prefix.dynamic {
                     if arg.chars().count() >= prefix.min_chars {
                         dynamic_job = Some(QueryJob {
@@ -675,7 +678,7 @@ impl Plugin for ExternalPlugin {
                 if relevance < COMMAND_MIN_RELEVANCE {
                     continue;
                 }
-                let icon = icon_or_plugin(command.icon.as_ref());
+                let icon = self.manifest.icon(command.icon.as_ref(), &self.directory);
                 let (action, invokes) = if let Some(fill) = &command.fill {
                     (Action::Fill(fill.clone()), Vec::new())
                 } else if let Some(text) = &command.paste {
@@ -734,7 +737,7 @@ impl Plugin for ExternalPlugin {
                     query: query.to_owned(),
                 },
                 timeout: self.manifest.timeout(provider.timeout_ms),
-                default_icon: Icon::Plugin,
+                default_icon: self.manifest.icon(None, &self.directory),
             });
         }
 
@@ -777,7 +780,7 @@ impl Plugin for ExternalPlugin {
         Some(Item {
             title: fallback.title.replace("{query}", query),
             subtitle: fallback.subtitle.clone().unwrap_or_default(),
-            icon: icon_or_plugin(fallback.icon.as_ref()),
+            icon: self.manifest.icon(fallback.icon.as_ref(), &self.directory),
             action: WireAction::Invoke(fallback.id.clone()).into_core(false),
             has_detail: false,
             relevance: 0,
@@ -853,7 +856,7 @@ impl Plugin for ExternalPlugin {
                 rows: vec![ShownRow::bare(Item::notice(
                     &target.busy,
                     "Esc cancels",
-                    Icon::Plugin,
+                    self.manifest.icon(None, &self.directory),
                     100,
                 ))],
                 running: Some(cancel.clone()),
@@ -879,7 +882,7 @@ impl Plugin for ExternalPlugin {
         let spawned = thread::Builder::new()
             .name(format!("ext invoke {}", self.manifest.name))
             .spawn(move || {
-                let answer = |response| InvokeAnswer::new(response, &from, &manifest);
+                let answer = |response| InvokeAnswer::new(response, &from, &manifest, &directory);
                 let outcome = send(
                     &manifest,
                     &directory,
@@ -931,11 +934,6 @@ impl Plugin for ExternalPlugin {
                 .as_ref()
                 .is_some_and(|invoked| invoked.running.is_some())
     }
-}
-
-/// A contribution's icon from its manifest, or the plugin icon without one.
-fn icon_or_plugin(icon: Option<&WireIcon>) -> Icon {
-    icon.map_or(Icon::Plugin, WireIcon::to_core)
 }
 
 /// Shows `answer`, the `last` to an invoke or one more may replace, unless the invoke was
@@ -1030,7 +1028,9 @@ fn query_worker(
                 } => Answer::Rows(
                     items
                         .into_iter()
-                        .map(|item| item.into_row(&job.default_icon, manifest.may_paste()))
+                        .map(|item| {
+                            item.into_row(&job.default_icon, directory, manifest.may_paste())
+                        })
                         .collect(),
                 ),
                 Response { .. } => Answer::Rows(Vec::new()),
@@ -1244,6 +1244,64 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].title, "Open Demo Search");
         assert_eq!(items[0].action, Action::Fill("demo ".into()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_row_without_an_icon_shows_the_plugins() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        fs::write(folder.path().join("icon.svg"), "<svg/>")?;
+        fs::write(folder.path().join("item.png"), "png")?;
+        let (mut plugin, rx) = make_plugin(
+            folder.path(),
+            r#"
+            name = "demo"
+            exec = "run.sh"
+            icon = { image = "icon.svg", template = true }
+            pause_ms = 50
+            [[command]]
+            id = "open"
+            title = "Open Demo"
+            fill = "demo "
+            [[command]]
+            id = "find"
+            title = "Find Demo"
+            icon = "search"
+            fill = "demo "
+            [[prefix]]
+            id = "items"
+            prefix = "demo "
+            title = "Demo"
+            dynamic = true
+            [[prefix]]
+            id = "run"
+            prefix = "run "
+            title = "Run"
+            "#,
+            "run.sh",
+            r#"#!/bin/sh
+read -r line
+id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+printf '{"id":%s,"items":[{"title":"Own"},{"title":"Named","icon":{"image":"item.png"}}]}\n' "$id"
+"#,
+        )?;
+        let own = Icon::Template(folder.path().join("icon.svg").into());
+        let answered = [
+            own.clone(),
+            Icon::Image(folder.path().join("item.png").into()),
+        ];
+        let icons =
+            |items: Vec<Item>| -> Vec<Icon> { items.into_iter().map(|item| item.icon).collect() };
+        assert_eq!(icons(plugin.query("open demo")), [own]);
+        assert_eq!(icons(plugin.query("find demo")), [Icon::Search]);
+        plugin.query("demo x");
+        rx.recv_timeout(Duration::from_secs(2))?;
+        assert_eq!(icons(plugin.query("demo x")), answered);
+
+        let rows = plugin.query("run x");
+        plugin.invoke("run x", &rows[0]);
+        rx.recv_timeout(Duration::from_secs(2))?;
+        assert_eq!(icons(plugin.query("run x")), answered);
         Ok(())
     }
 

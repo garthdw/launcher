@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import IconImage
 import LauncherFFI
 import SettingsFile
 import SwiftUI
@@ -72,7 +73,8 @@ struct SettingsView: View {
 
     private func rows(_ group: SettingsGroup) -> some View {
         ForEach(model.form.sections.filter { $0.group == group }, id: \.table) { section in
-            Text(section.title).tag(Optional(section.table))
+            Label { Text(section.title) } icon: { Image(nsImage: section.icon.image(side: 20)) }
+                .tag(Optional(section.table))
         }
     }
 

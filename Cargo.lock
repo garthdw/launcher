@@ -723,7 +723,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-apps"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "launcher-core",
  "notify",
@@ -733,7 +733,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-calc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "attohttpc",
  "jiff",
@@ -745,7 +745,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-config"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "launcher-calc",
  "launcher-core",
@@ -760,14 +760,14 @@ dependencies = [
 
 [[package]]
 name = "launcher-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "pulldown-cmark",
 ]
 
 [[package]]
 name = "launcher-cron"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "croner",
  "jiff",
@@ -776,7 +776,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-devtools"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64",
  "launcher-core",
@@ -791,7 +791,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-ext"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "launcher-core",
  "libc",
@@ -803,7 +803,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-ffi"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "launcher-calc",
  "launcher-config",
@@ -815,7 +815,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-jwt"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64",
  "jiff",
@@ -825,7 +825,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-kagi"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "attohttpc",
  "launcher-core",
@@ -837,7 +837,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-plugins"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "launcher-apps",
  "launcher-calc",
@@ -856,7 +856,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-secret"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "launcher-core",
  "libc",
@@ -866,7 +866,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-system-settings"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "launcher-core",
  "objc2-core-foundation",
@@ -874,7 +874,7 @@ dependencies = [
 
 [[package]]
 name = "launcher-window"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "launcher-core",
 ]
@@ -1541,7 +1541,7 @@ dependencies = [
 
 [[package]]
 name = "uniffi-bindgen"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "uniffi",
 ]

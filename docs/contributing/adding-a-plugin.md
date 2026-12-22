@@ -75,7 +75,7 @@ A panic in a plugin turns that plugin off and shows a notice, without taking dow
    - A `Toggle` when `enabled` is all it has.
    - For settings of its own, a struct like `Kagi`, with `enabled`, `#[serde(default, deny_unknown_fields)]` and a check for each value that can be wrong.
 
-5. Describe the plugin's settings in `Plugin::settings`, as `Kagi` does, and add an arm for it to `Place::section` in `crates/launcher-plugins/src/plugins.rs`, with the table's name and what the plugin does. The settings window shows them from there. Then run `cargo test` twice: the first run writes the plugin's table into `src/default.toml` and `config.schema.json` and fails, and the second checks the struct's defaults against them.
+5. Describe the plugin's settings in `Plugin::settings`, as `Kagi` does, and add an arm for it to `Place::section` in `crates/launcher-plugins/src/plugins.rs`. The arm holds the table's name, the plugin's icon and what the plugin does, which the settings window shows. Then run `cargo test` twice: the first run writes the plugin's table into `src/default.toml` and `config.schema.json` and fails, and the second checks the struct's defaults against them.
 
 6. If the plugin's state doesn't depend on the machine, add it to `crates/launcher-plugins/tests/memory.rs`, with queries for it in the typing script.
 
@@ -90,7 +90,7 @@ A panic in a plugin turns that plugin off and shows a notice, without taking dow
 
 1. Add the variant in `crates/launcher-core/src/core.rs`.
 2. Mirror it, and its conversion, in `crates/launcher-ffi/src/ffi.rs`.
-3. In `macos/Sources/Launcher/main.swift`, draw the icon. For an action, name its key in the subtitle, give it a title in the ⌘K menu (`Action.menuTitle`), and run it.
+3. Draw an icon in `macos/Sources/IconImage/IconImage.swift`. For an action, in `macos/Sources/Launcher/main.swift`, name its key in the subtitle, give it a title in the ⌘K menu (`Action.menuTitle`), and run it.
 4. Run `scripts/bundle`, which writes the Swift bindings again.
 
 The planned Linux shell needs the same, so prefer the kinds that exist.

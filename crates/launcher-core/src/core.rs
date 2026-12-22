@@ -2,7 +2,7 @@ use std::cmp::Reverse;
 use std::ffi::OsString;
 use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -54,7 +54,14 @@ impl Item {
 pub enum Icon {
     /// The icon the system shows for the file, such as an app's own.
     File(PathBuf),
+    /// The image in a PNG or SVG file, such as one an external plugin ships. Boxed, so it fits
+    /// beside `File`'s path without making every item larger.
+    Image(Box<Path>),
+    /// The shape of the image in a PNG or SVG file, tinted as the shell tints the kinds below.
+    Template(Box<Path>),
     Calculator,
+    /// A value given in another unit, currency or form.
+    Conversion,
     Token,
     Clock,
     Search,
@@ -65,6 +72,12 @@ pub enum Icon {
     Plugin,
     /// The launcher's own.
     Launcher,
+    /// The launcher's general settings.
+    Settings,
+    Apps,
+    SystemSettings,
+    /// Laying out windows.
+    Window,
     /// A swatch of an sRGB colour, each channel and alpha from 0 to 255.
     Colour {
         red: u8,

@@ -1,21 +1,51 @@
 ---
 title: Installation
-description: Build Launcher from source, install it, keep its permissions between builds, and open it at login.
+description: Install Launcher with Homebrew, from a release or from source, keep its permissions between builds, and open it at login.
 page_type: guide
 weight: 10
 ---
 
 # Installation
 
-Launcher runs on macOS 26 or later. There's no prebuilt download yet, so you build it from source.
+Launcher runs on macOS 26 or later. Release builds are for Apple silicon. On an Intel Mac, build Launcher from source.
 
-## Prerequisites
+## Install with Homebrew
+
+```sh
+brew install garthdw/tap/launcher
+```
+
+Then open Launcher, and press ⌥Space. The panel opens.
+
+`brew upgrade` installs new releases. Each release has the same signature, so macOS keeps the Accessibility permission.
+
+## Install the release
+
+1. Download the zip from the [latest release](https://github.com/garthdw/launcher/releases/latest).
+2. Unzip it, and move `Launcher.app` to `~/Applications` or `/Applications`.
+3. Open Launcher. The app isn't notarised, so macOS blocks the first launch.
+4. Choose **Open Anyway** in System Settings → Privacy & Security.
+5. Press ⌥Space. The panel opens.
+
+Instead of steps 3 and 4, you can remove the quarantine flag that macOS blocks the launch for:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Launcher.app
+```
+
+A copy that `gh release download` or `curl` fetches has no quarantine flag, so macOS doesn't block it.
+
+To update, download the new release and replace the app. Each release has the same signature, so macOS keeps the Accessibility permission.
+
+## Build from source
+
+### Prerequisites
 
 - Xcode 26 or later.
 - [rustup](https://rustup.rs). It installs the Rust version the repository pins when you first build.
 - [just](https://github.com/casey/just), for the short commands. Each one also runs as a script in `scripts/`.
 
-## Install
+### Install
 
 1. Clone the repository:
 

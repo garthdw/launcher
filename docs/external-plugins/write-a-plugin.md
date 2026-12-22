@@ -107,6 +107,7 @@ printf '{"v":1,"id":1,"method":"query","contribution":"repos","query":"garthdw/l
 - Add `invoke` to a `[[command]]` or a non-dynamic `[[prefix]]` to run the executable only when you press ↵.
 - Add a `[[provider]]` to answer queries without a prefix once typing pauses.
 - Add a `[[fallback]]` to offer a row when nothing else answers, such as a search for the query.
+- Ship an image as the plugin's own `icon`. See [Icons](reference.md#icons).
 - Set `mode = "persistent"` to keep the executable running across requests, reading requests in a loop from stdin.
 - Run `Launcher plugin schema` to print the JSON schema for `plugin.toml`.
 

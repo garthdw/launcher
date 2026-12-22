@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use launcher_core::{Setting, SettingKind, SettingValue};
+use launcher_core::{Icon, Setting, SettingKind, SettingValue};
 
 use crate::{PLACES, declared, load};
 
@@ -14,6 +14,7 @@ pub struct SettingsSection {
     /// Where it is in the file: empty for the top level, `["plugins", "kagi"]` for Kagi's.
     pub table: Vec<String>,
     pub title: String,
+    pub icon: Icon,
     pub description: String,
     pub group: SettingsGroup,
     pub settings: Vec<Setting>,
@@ -34,6 +35,7 @@ impl SettingsSection {
     pub(crate) fn plugin(
         key: &str,
         title: &str,
+        icon: Icon,
         description: &str,
         settings: Vec<Setting>,
     ) -> Self {
@@ -46,6 +48,7 @@ impl SettingsSection {
         Self {
             table: vec!["plugins".into(), key.into()],
             title: title.into(),
+            icon,
             description: description.into(),
             group: SettingsGroup::BuiltIn,
             settings: std::iter::once(enabled).chain(settings).collect(),
@@ -59,6 +62,7 @@ pub fn settings_sections() -> Vec<SettingsSection> {
     let top_level = SettingsSection {
         table: Vec::new(),
         title: "General".into(),
+        icon: Icon::Settings,
         description: String::new(),
         group: SettingsGroup::Launcher,
         settings: launcher_config::top_level_settings(),
@@ -66,6 +70,7 @@ pub fn settings_sections() -> Vec<SettingsSection> {
     let window = SettingsSection {
         table: vec!["window".into()],
         title: "Window layout".into(),
+        icon: Icon::Window,
         description: "Hotkeys that lay out the frontmost window. \"none\" turns one off.".into(),
         group: SettingsGroup::Launcher,
         settings: launcher_config::window_settings(),
@@ -88,6 +93,7 @@ pub struct FormField {
 pub struct FormSection {
     pub table: Vec<String>,
     pub title: String,
+    pub icon: Icon,
     pub description: String,
     pub group: SettingsGroup,
     pub fields: Vec<FormField>,
@@ -123,6 +129,7 @@ impl SettingsForm {
                 ..SettingsSection::plugin(
                     &manifest.name,
                     manifest.display_name(),
+                    manifest.icon(None, &plugin.directory),
                     manifest.description.as_deref().unwrap_or_default(),
                     settings,
                 )
@@ -167,6 +174,7 @@ impl SettingsForm {
                 FormSection {
                     table: section.table,
                     title: section.title,
+                    icon: section.icon,
                     description: section.description,
                     group: section.group,
                     fields,
