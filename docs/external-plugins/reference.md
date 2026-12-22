@@ -24,6 +24,7 @@ Run `Launcher plugin schema` to print the JSON schema for `plugin.toml`.
 | `name` | | Unique plugin name, which also names its table in `config.toml`, `[plugins.<name>]`. |
 | `title` | `name` | Group header shown in the panel. |
 | `description` | None | What the plugin does, shown under its settings in the settings window. The window draws inline Markdown such as `` `code` `` and `*emphasis*`, and keeps line breaks, so a TOML multi-line string can list items on lines of their own. A line starting with `- ` is a list item, drawn with a bullet. |
+| `icon` | `"plugin"` | The plugin's [icon](#icons), shown for its rows that name none and beside its name in the settings window. |
 | `exec` | | Executable name or path, found in the plugin folder first and then on your login shell's `PATH`. |
 | `requires` | `[]` | Commands that must exist on your login shell's `PATH`, or the plugin stays hidden. |
 | `mode` | `oneshot` | `oneshot` runs the executable per request; `persistent` starts it on first use and keeps it running. |
@@ -45,7 +46,7 @@ A `[[command]]` row fuzzy-matches against what you type. Each sets one of `fill`
 | `id` | Unique command identifier. |
 | `title` | Row title. |
 | `subtitle` | Optional row subtitle. |
-| `icon` | Optional icon name or table. |
+| `icon` | Optional [icon](#icons). Defaults to the plugin's. |
 | `fill` | Text placed in the query field without running the plugin. |
 | `invoke` | Contribution sent to the plugin when you press ↵. |
 | `paste` | Text pasted into the app you were in without running the plugin, such as a snippet. |
@@ -63,7 +64,7 @@ A `[[prefix]]` matches queries starting with `prefix`. In `title`, `{arg}` becom
 | `prefix` | Text that starts the query, such as `"gh "`. |
 | `title` | Row title. |
 | `subtitle` | Optional row subtitle. |
-| `icon` | Optional icon name or table. |
+| `icon` | Optional [icon](#icons). Defaults to the plugin's. |
 | `dynamic` | When `true`, sends a debounced `query` with `{arg}` instead of invoking on ↵. Defaults to `false`. |
 | `min_chars` | Minimum `{arg}` length for a dynamic query. Defaults to `0`. |
 | `busy` | Status text shown while a non-dynamic `invoke` runs. Defaults to `Running…`. |
@@ -95,7 +96,7 @@ fallbacks = ["web-search.duckduckgo"]
 | `id` | Unique fallback identifier. |
 | `title` | Row title. `{query}` becomes the query. |
 | `subtitle` | Optional row subtitle. |
-| `icon` | Optional icon name or table. |
+| `icon` | Optional [icon](#icons). Defaults to the plugin's. |
 | `busy` | Status text shown while `invoke` runs. Defaults to `Running…`. |
 | `timeout_ms` | Optional timeout override. |
 
@@ -208,12 +209,37 @@ The [ping example](https://github.com/garthdw/launcher/tree/main/examples/plugin
 |-------|---------|-------------|
 | `title` | | Row title. |
 | `subtitle` | `""` | Row subtitle. |
-| `icon` | `"plugin"` | `"calculator"`, `"token"`, `"clock"`, `"search"`, `"warning"`, `"code"`, `"plugin"`, `{"file":"/path"}` or `{"colour":"#ff8800"}`. |
+| `icon` | The contribution's | The row's [icon](#icons). |
 | `relevance` | `80` | Score from `0` to `100`. |
 | `action` | `"nothing"` | Primary action on ↵. |
 | `actions` | `[]` | Extra actions shown in the ⌘K menu. |
 | `detail` | `[]` | Detail sections: `{"title":"…","format":"mono"\|"markdown","text":"…"}`. |
 | `data` | `null` | Arbitrary JSON echoed back when the item's `action`, or an entry of its `actions`, invokes the plugin. |
+
+### Icons
+
+The manifest and items take the same icons, written in TOML or JSON:
+
+| Icon | Draws |
+|------|-------|
+| `"calculator"`, `"token"`, `"clock"`, `"search"`, `"warning"`, `"code"`, `"plugin"` | One of Launcher's symbols. |
+| `{"image": "icons/repo.svg"}` | A PNG or SVG file in its own colours. |
+| `{"image": "icons/repo.svg", "template": true}` | The image's shape alone, tinted like Launcher's symbols, so it suits light mode, dark mode and the selected row. |
+| `{"file": "/path"}` | The icon Finder shows for that file, not the image in it. |
+| `{"colour": "#ff8800"}` | A swatch of the colour. |
+
+In a manifest:
+
+```toml
+icon = { image = "icon.svg", template = true }
+```
+
+- An image's path is relative to the plugin's folder. An item's image can also be an absolute path, such as a downloaded picture in a cache. A manifest's must be inside the folder.
+- An image fits a square 28 points wide in a row, so make a PNG at least 56 pixels wide. A template image draws a little smaller, at the size of the symbols.
+- Launcher reads an image each time it draws its row. The file can be at most 1 MB.
+- An image that's missing, too large or unreadable shows the `"plugin"` symbol.
+
+The [repositories example](https://github.com/garthdw/launcher/tree/main/examples/plugins/repos) ships a template icon.
 
 ### Actions
 

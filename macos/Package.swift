@@ -25,6 +25,6 @@ let package = Package(
         .testTarget(name: "PanelLayoutTests", dependencies: ["PanelLayout"]),
         .executableTarget(name: "Launcher", dependencies: ["IconImage", "LauncherFFI", "PanelLayout", "SettingsFile"]),
         // The settings window, in a process of its own so the launcher never loads SwiftUI.
-        .executableTarget(name: "LauncherSettings", dependencies: ["LauncherFFI", "SettingsFile"]),
+        .executableTarget(name: "LauncherSettings", dependencies: ["IconImage", "LauncherFFI", "SettingsFile"]),
     ]
 )
