@@ -44,9 +44,11 @@ struct MarketplaceView: View {
                         .textFieldStyle(.roundedBorder)
                         .labelsHidden()
                     Picker("Sort by", selection: $order) {
-                        Text("Downloads").tag(MarketplaceOrder.downloads)
-                        Text("Name").tag(MarketplaceOrder.title)
+                        Text("Most downloaded").tag(MarketplaceOrder.downloads)
+                        Text("By name").tag(MarketplaceOrder.title)
                     }
+                    // With its label, a grouped form stretches it over the search field.
+                    .labelsHidden()
                     .fixedSize()
                 }
                 ForEach(plugins, id: \.name, content: row)
@@ -129,7 +131,7 @@ struct MarketplaceView: View {
         case .install, .update:
             line("Needs", plugin.requires) + line("Permissions", plugin.permissions) + [pluginWarning()]
         case .remove:
-            ["Its settings and data stay."] + line("Leaves the fallbacks", plugin.fallbacks)
+            ["Its settings and data stay."] + line("Also removed from fallbacks", plugin.fallbacks)
         }
         return lines.joined(separator: "\n")
     }
