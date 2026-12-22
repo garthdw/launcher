@@ -13,6 +13,8 @@ The binary inside the app, `Launcher.app/Contents/MacOS/Launcher`, runs these co
 ~/Applications/Launcher.app/Contents/MacOS/Launcher login status
 ```
 
+Homebrew links the binary as `launcher`, and `scripts/install` links it as `~/.local/bin/launcher` unless that file exists, so with either you can type `launcher login status`.
+
 Without a command, the binary starts Launcher. `--help` lists the commands, the environment variables and the folders this copy uses.
 
 ## Commands
