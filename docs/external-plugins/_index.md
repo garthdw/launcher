@@ -15,11 +15,21 @@ External plugins add rows to the panel: static commands, prefix queries, search 
 2. Find a plugin by its name or description. **Source** opens the files of the reviewed version.
 3. Click **Install**. Launcher says which programs the plugin needs and what it may do, then asks you to confirm. The panel shows its rows at once.
 
-The same page updates and removes plugins. When a new version renames or drops a setting, the update changes your settings file to match, and lists the changes before you confirm. Removing one keeps its settings and data, and takes its rows out of `fallbacks` in the settings file. A plugin whose files you changed shows as **Edited**, and one of your own with the same name as **Your own**: the page leaves both alone.
+The same page removes plugins. Removing one keeps its settings and data, and takes its rows out of `fallbacks` in the settings file. A plugin whose files you changed shows as **Edited**, and one of your own with the same name as **Your own**: the page leaves both alone.
 
 The [`plugin` commands](../command-line.md#commands) do the same from a terminal.
 
 A reviewer reads every version before the marketplace lists it, and Launcher installs only the reviewed files. A review can miss things, so read [Trust](#trust) first.
+
+## Update plugins
+
+Once a day, when you open the panel, Launcher checks whether the plugins you installed from the marketplace have a newer version. If any do, the empty panel's search bar shows how many, such as `2 updates · ⌘U`. Click it, press ⌘U, or search for `update plugins` to open the marketplace, which lists those plugins first. Launcher installs nothing until you click **Update** and confirm.
+
+When a new version renames or drops a setting, the update changes your settings file to match, and lists the changes before you confirm.
+
+The marketplace can revoke a version, such as one found to be harmful. If you have it, the panel says `1 plugin revoked`, and the marketplace page says why. Update or remove the plugin: Launcher doesn't turn it off by itself.
+
+To stop the daily check, set [`check_plugin_updates = false`](../configuration.md#top-level).
 
 ## Add a plugin yourself
 

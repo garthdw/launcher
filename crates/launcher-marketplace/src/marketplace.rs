@@ -6,6 +6,7 @@ mod archive;
 mod command;
 mod listing;
 mod tree;
+mod updates;
 
 use std::fs;
 use std::io::{self, Read};
@@ -20,6 +21,7 @@ use url::Url;
 
 pub use command::{COMMANDS, run_command};
 pub use listing::{Listed, Listing, Order, WARNING};
+pub use updates::{Notice, Update};
 
 /// Where the registry's index will be published, by CI from its reviewed `main`.
 const INDEX_URL: &str =
@@ -102,9 +104,29 @@ pub struct Download {
 }
 
 #[derive(Deserialize)]
-struct Index {
+pub struct Index {
     version: u32,
-    plugins: Vec<Entry>,
+    pub plugins: Vec<Entry>,
+    #[serde(default)]
+    revoked: Vec<Revoked>,
+}
+
+/// A version the registry no longer stands by, such as one found harmful.
+#[derive(Deserialize)]
+struct Revoked {
+    name: String,
+    sha256: String,
+    reason: String,
+}
+
+impl Index {
+    /// Why the version of `name` whose files hash to `sha256` was revoked, if it was.
+    fn revoked(&self, name: &str, sha256: &str) -> Option<&str> {
+        self.revoked
+            .iter()
+            .find(|revoked| revoked.name == name && revoked.sha256 == sha256)
+            .map(|revoked| revoked.reason.as_str())
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -129,6 +151,8 @@ pub struct Marketplace {
     index_url: String,
     /// Holds `config.toml`, `plugins/` and `plugins.lock`.
     directory: PathBuf,
+    /// What the last check for updates found.
+    updates_path: PathBuf,
 }
 
 impl Marketplace {
@@ -137,12 +161,15 @@ impl Marketplace {
         Ok(Self {
             index_url: std::env::var("LAUNCHER_REGISTRY").unwrap_or(INDEX_URL.to_owned()),
             directory: launcher_core::config_directory().ok_or("no home folder")?,
+            updates_path: launcher_core::cache_directory()
+                .ok_or("no home folder")?
+                .join(updates::UPDATES_FILE),
         })
     }
 
-    pub fn index(&self) -> Result<Vec<Entry>, String> {
+    pub fn index(&self) -> Result<Index, String> {
         let bytes = fetch(&self.index_url, INDEX_LIMIT)?;
-        let index: Index = serde_json::from_slice(&bytes)
+        let mut index: Index = serde_json::from_slice(&bytes)
             .map_err(|error| format!("can't read the registry's index: {error}"))?;
         if index.version != 1 {
             return Err("the registry needs a newer version of Launcher".into());
@@ -150,7 +177,13 @@ impl Marketplace {
         for entry in &index.plugins {
             entry.pin.check()?;
         }
-        Ok(index.plugins)
+        index.plugins.retain(|entry| {
+            index
+                .revoked
+                .iter()
+                .all(|revoked| revoked.name != entry.pin.name || revoked.sha256 != entry.pin.sha256)
+        });
+        Ok(index)
     }
 
     /// The pins in `plugins.lock`.

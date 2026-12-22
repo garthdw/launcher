@@ -10,6 +10,16 @@ public let reloadSettingsNotification = Notification.Name("dev.dewet.launcher.re
 public let pauseHotkeysNotification = Notification.Name("dev.dewet.launcher.hotkeys.pause")
 public let resumeHotkeysNotification = Notification.Name("dev.dewet.launcher.hotkeys.resume")
 
+/// Posted by the launcher to have a settings window already open show the marketplace, as
+/// `browsePluginsArgument` does for one it starts.
+public let browsePluginsNotification = Notification.Name("dev.dewet.launcher.plugins.browse")
+public let browsePluginsArgument = "--browse-plugins"
+
+/// Tells the launcher, or its settings window, in its own process.
+public func post(_ name: Notification.Name) {
+    DistributedNotificationCenter.default().postNotificationName(name, object: nil, userInfo: nil, deliverImmediately: true)
+}
+
 /// The settings window's, as `scripts/bundle` writes it, so the launcher can resume its hotkeys
 /// when the window quits while recording.
 public let settingsBundleIdentifier = "dev.dewet.launcher.settings"

@@ -19,6 +19,11 @@
 # window and ⌥⌘, opens the settings file.
 #menu_bar = false
 
+# Whether to look once a day for updates to the plugins installed from the marketplace, and for
+# any it revoked. The empty panel says when there are some; nothing is installed until you say
+# so.
+#check_plugin_updates = true
+
 # How much room each of the panel's rows takes: "compact" fits more results in shorter rows with
 # smaller icons and text.
 #density = "comfortable"

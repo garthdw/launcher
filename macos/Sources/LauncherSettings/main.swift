@@ -37,7 +37,7 @@ private let browse = ["", "browse"]
 
 struct SettingsView: View {
     @State private var model = SettingsModel()
-    @State private var selected: [String]? = []
+    @State private var selected: [String]? = CommandLine.arguments.contains(browsePluginsArgument) ? browse : []
 
     var body: some View {
         NavigationSplitView {
@@ -83,6 +83,9 @@ struct SettingsView: View {
             }
         }
         .frame(minWidth: 640, minHeight: 440)
+        .onReceive(DistributedNotificationCenter.default().publisher(for: browsePluginsNotification)) { _ in
+            selected = browse
+        }
     }
 
     private func rows(_ group: SettingsGroup) -> some View {
@@ -101,11 +104,6 @@ struct SettingsView: View {
             model.unopened = error.reason
         }
     }
-}
-
-/// Tells the launcher, in its own process.
-func post(_ name: Notification.Name) {
-    DistributedNotificationCenter.default().postNotificationName(name, object: nil, userInfo: nil, deliverImmediately: true)
 }
 
 /// The app icon's sky blue, deeper in light mode to keep its contrast on white.

@@ -71,7 +71,7 @@ final class Panel: NSPanel {
     override var canBecomeKey: Bool { true }
 
     /// The app has no main menu to route shortcuts, so the panel sends them itself: editing, ⌘Q,
-    /// ⌘, ⌥⌘, ⌘R and ⌘K.
+    /// ⌘, ⌥⌘, ⌘R, ⌘K and ⌘U.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
         let action: Selector? = switch (modifiers, event.charactersIgnoringModifiers?.lowercased()) {
@@ -84,6 +84,7 @@ final class Panel: NSPanel {
         case ([.command, .option], ","): #selector(AppDelegate.openSettingsFile)
         case (.command, "r"): #selector(AppDelegate.reloadSettings)
         case (.command, "k"): #selector(AppDelegate.showActions)
+        case (.command, "u"): #selector(AppDelegate.browsePlugins)
         default: nil
         }
         guard let action else { return super.performKeyEquivalent(with: event) }
@@ -614,6 +615,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     let content = NSVisualEffectView()
     let field = NSTextField()
     let loadingBar = LoadingBar()
+    /// Says in the empty panel's search bar that plugins have updates; untitled when none do.
+    let badge = NSButton()
     /// The scrolled content of `results`.
     let list = FlippedView()
     lazy var results = scrollView(holding: list)
@@ -631,8 +634,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     var confirming: Confirming?
     var summoned: CFAbsoluteTime?
     var metrics = PanelMetrics.comfortable
-    /// A plugin's results changed while the panel was hidden or showed a detail.
-    var resultsStale = false
+    /// A plugin's results changed while the panel was hidden or showed a detail, or it hasn't
+    /// been drawn yet.
+    var resultsStale = true
     /// The registered hotkeys by their Carbon hotkey IDs: the ref to unregister each, and what it
     /// does. IDs aren't reused, so a press queued before a reload can't run another binding.
     var hotkeys: [UInt32: (ref: EventHotKeyRef, action: () -> Void)] = [:]
@@ -717,6 +721,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         content.addSubview(field)
         content.addSubview(results)
         content.addSubview(loadingBar)
+        badge.isBordered = false
+        badge.font = .systemFont(ofSize: 13)
+        badge.refusesFirstResponder = true
+        badge.target = self
+        badge.action = #selector(browsePlugins)
+        badge.autoresizingMask = [.minXMargin, .minYMargin]
+        content.addSubview(badge)
         resize()
     }
 
@@ -811,6 +822,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         if !openSettings() {
             showAlert("Can't open the settings", "\(Bundle.main.bundlePath) has no settings window.")
         }
+    }
+
+    @objc func browsePlugins() {
+        hide()
+        openPluginsPage()
     }
 
     /// Opens the config file in the app that opens `.toml` files, else TextEdit, writing it first
@@ -961,7 +977,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             case .nothing:
                 clearAndHide()
                 return
-            case .copy, .paste, .open, .reveal, .openUrl, .openSettings:
+            case .copy, .paste, .open, .reveal, .openUrl, .openSettings, .browsePlugins:
                 clearAndHide()
                 run(action, choice: nil)
                 return
@@ -996,6 +1012,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
                 refresh()
             }
         }
+        let notice = field.stringValue.isEmpty ? launcher.pluginNotice() : nil
+        badge.title = notice.map { "\($0.text) · ⌘U" } ?? ""
+        badge.contentTintColor = notice?.warns == true ? .systemRed : .secondaryLabelColor
+        badge.sizeToFit()
         rows = []
         list.subviews.forEach { $0.removeFromSuperview() }
         // Eight rows under their header, and room for the next group's header to show there's more.
@@ -1056,7 +1076,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         switch item.action {
         case .copy: keys = "↵ copies"
         case .paste: keys = "↵ pastes"
-        case .open, .openUrl, .openSettings: keys = "↵ opens"
+        case .open, .openUrl, .openSettings, .browsePlugins: keys = "↵ opens"
         case .reveal: keys = "↵ shows in Finder"
         case .fill: keys = "↵ fills"
         case .invoke: keys = "↵ runs"
@@ -1095,6 +1115,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             x: 18, y: height - metrics.header + metrics.centredInHeader(metrics.fieldHeight) + 1,
             width: Metrics.width - 36, height: metrics.fieldHeight
         )
+        badge.isHidden = detail != nil || badge.title.isEmpty
+        if !badge.isHidden {
+            badge.setFrameOrigin(NSPoint(
+                x: Metrics.width - 18 - badge.frame.width,
+                y: height - metrics.header + metrics.centredInHeader(badge.frame.height)
+            ))
+            field.frame.size.width -= badge.frame.width + 12
+        }
         field.isHidden = detail != nil
         results.isHidden = detail != nil
         loadingBar.frame = NSRect(x: 0, y: height - metrics.header, width: Metrics.width, height: 2)
@@ -1201,7 +1229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             closeDetail()
             launcher.invoke(choice: choice)
             refresh()
-        case .copy, .paste, .open, .reveal, .openUrl, .openSettings:
+        case .copy, .paste, .open, .reveal, .openUrl, .openSettings, .browsePlugins:
             clearAndHide()
             run(action, choice: choice)
         }
@@ -1283,6 +1311,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             open(url) { if let choice { self.launcher.ran(choice: choice) } }
         case .openSettings:
             showSettingsWindow()
+            if let choice { launcher.ran(choice: choice) }
+        case .browsePlugins:
+            openPluginsPage()
             if let choice { launcher.ran(choice: choice) }
         case .fill, .invoke, .nothing:
             break
@@ -1399,7 +1430,7 @@ extension Action {
         switch self {
         case let .copy(text): "Copy “\(menuPreview(text))”"
         case let .paste(text): "Paste “\(menuPreview(text))”"
-        case .open, .openUrl, .openSettings: "Open"
+        case .open, .openUrl, .openSettings, .browsePlugins: "Open"
         case .reveal: "Show in Finder"
         case .fill: "Fill"
         case let .invoke(title): title

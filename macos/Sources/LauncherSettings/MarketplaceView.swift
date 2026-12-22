@@ -82,11 +82,17 @@ struct MarketplaceView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(plugin.title)
                 Description(text: plugin.description).font(.caption).foregroundStyle(.secondary)
+                if let revoked = plugin.revoked {
+                    Label("The version you have was revoked: \(revoked)", systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
                 HStack(spacing: 8) {
                     if let source = URL(string: plugin.source) {
                         Link("Source", destination: source).accessibilityLabel("Source of \(plugin.title)")
                     }
-                    Text(plugin.downloads == 1 ? "1 download" : "\(plugin.downloads) downloads").foregroundStyle(.secondary)
+                    Text(!plugin.available ? "No longer listed" : plugin.downloads == 1 ? "1 download" : "\(plugin.downloads) downloads")
+                        .foregroundStyle(.secondary)
                     if let launcher = plugin.laterLauncher {
                         Text(plugin.state == .updateAvailable ? "Update needs Launcher \(launcher)" : "Needs Launcher \(launcher)")
                             .foregroundStyle(.orange)

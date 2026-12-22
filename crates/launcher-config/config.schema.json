@@ -17,6 +17,12 @@
       "type": "boolean",
       "default": false
     },
+    "check_plugin_updates": {
+      "title": "Check for plugin updates",
+      "description": "Whether to look once a day for updates to the plugins installed from the marketplace, and for any it revoked. The empty panel says when there are some; nothing is installed until you say so.",
+      "type": "boolean",
+      "default": true
+    },
     "density": {
       "title": "Density",
       "description": "How much room each of the panel's rows takes: \"compact\" fits more results in shorter rows with smaller icons and text.",

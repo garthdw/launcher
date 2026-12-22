@@ -229,6 +229,8 @@ pub enum Action {
     OpenUrl(String),
     /// Opens the launcher's settings, however the shell shows them.
     OpenSettings,
+    /// Opens the settings where plugins are installed and updated.
+    BrowsePlugins,
     /// Puts text in the query field and keeps the panel open.
     Fill(String),
     /// Runs the producing plugin asynchronously on Enter; the panel stays open until it finishes.
@@ -837,7 +839,7 @@ impl Plugins {
                 Action::Copy(path.to_string_lossy().into_owned()),
             ],
             Action::OpenUrl(url) => vec![Action::Copy(url.clone())],
-            Action::OpenSettings => Vec::new(),
+            Action::OpenSettings | Action::BrowsePlugins => Vec::new(),
         };
         let own = self
             .ask(plugin.0, |found| found.actions(query.trim(), item))

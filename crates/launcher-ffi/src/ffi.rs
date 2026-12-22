@@ -215,6 +215,7 @@ pub enum Action {
         url: String,
     },
     OpenSettings,
+    BrowsePlugins,
     Fill {
         text: String,
     },
@@ -238,6 +239,7 @@ impl From<&launcher_core::Action> for Action {
             },
             launcher_core::Action::OpenUrl(url) => Self::OpenUrl { url: url.clone() },
             launcher_core::Action::OpenSettings => Self::OpenSettings,
+            launcher_core::Action::BrowsePlugins => Self::BrowsePlugins,
             launcher_core::Action::Fill(text) => Self::Fill { text: text.clone() },
             launcher_core::Action::Invoke { title, .. } => Self::Invoke {
                 title: title.to_string(),
@@ -742,6 +744,10 @@ pub struct MarketplacePlugin {
     pub later_launcher: Option<String>,
     /// Its fallbacks in the config file, which `remove_plugin` takes out.
     pub fallbacks: Vec<String>,
+    /// Whether the registry still lists it; else it's here only because it's installed.
+    pub available: bool,
+    /// Why the registry revoked the version installed, if it did.
+    pub revoked: Option<String>,
 }
 
 #[derive(Debug, PartialEq, uniffi::Enum)]
@@ -761,7 +767,7 @@ impl From<&Listed> for MarketplacePlugin {
         Self {
             state: match &listed.installed {
                 Installed::Missing => MarketplaceState::Available,
-                Installed::Managed(hash) if *hash == entry.pin.sha256 => {
+                Installed::Managed(hash) if *hash == entry.pin.sha256 || !listed.available => {
                     MarketplaceState::Installed
                 }
                 Installed::Managed(_) => MarketplaceState::UpdateAvailable,
@@ -770,6 +776,8 @@ impl From<&Listed> for MarketplacePlugin {
             },
             later_launcher: entry.later_launcher().map(str::to_owned),
             fallbacks: listed.fallbacks.clone(),
+            available: listed.available,
+            revoked: listed.revoked.clone(),
             name: entry.pin.name,
             title: entry.title,
             description: entry.description,
@@ -934,6 +942,14 @@ impl From<&launcher_plugins::Launcher> for Settings {
     }
 }
 
+/// What the empty panel says about the plugins installed, such as `2 updates`.
+#[derive(Debug, PartialEq, uniffi::Record)]
+pub struct PluginNotice {
+    pub text: String,
+    /// Whether a plugin was revoked, rather than only out of date.
+    pub warns: bool,
+}
+
 /// The shell's side of `launcher_core::ResultsChanged`.
 #[uniffi::export(callback_interface)]
 pub trait ResultsListener: Send + Sync {
@@ -963,6 +979,16 @@ impl Launcher {
                 problem: Some("the launcher crashed; relaunch to get the settings back".into()),
             },
         }
+    }
+
+    /// Asked for each time the empty panel is drawn, which also starts the daily look for updates;
+    /// `results_changed` is called once that's done.
+    pub fn plugin_notice(&self) -> Option<PluginNotice> {
+        let notice = self.lock()?.plugin_notice()?;
+        Some(PluginNotice {
+            text: notice.text,
+            warns: notice.warns,
+        })
     }
 
     /// Reads the config file again, restarting the external plugins, as ⌘R does: `None` when
