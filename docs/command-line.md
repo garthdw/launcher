@@ -40,6 +40,8 @@ Without a command, the binary starts Launcher. `--help` lists the commands, the 
 | `secret set kagi` | Stores the Kagi API token, read from the first line of standard input, in the login keychain. Replaces a token already stored. |
 | `secret remove kagi` | Removes the Kagi API token from the keychain. |
 
+The `login` commands work only for a copy in an Applications folder, such as `~/Applications`, and fail for any other.
+
 `login on` prints `requires approval` when macOS wants you to turn Launcher on in System Settings › General › Login Items.
 
 The marketplace's plugins are in [garthdw/launcher-plugins](https://github.com/garthdw/launcher-plugins). You can also [browse them in the settings window](external-plugins/marketplace.md#install-a-plugin). A running Launcher loads the change after `plugin install`, `plugin remove`, `plugin enable` or `plugin sync`, and turns off what `plugin outdated` found revoked when you next open the panel.
@@ -48,7 +50,7 @@ The marketplace's plugins are in [garthdw/launcher-plugins](https://github.com/g
 
 | Status | Means |
 |--------|-------|
-| 0 | The command worked. `login status` always exits 0. |
+| 0 | The command worked. `login status` exits 0 whether it's on or off. |
 | 1 | The command failed, and says why on standard error. `login on` and `login off` also exit 1 when the login item didn't end up as asked. |
 | 64 | The command is unknown, or its arguments are wrong. It prints why, or its usage. |
 

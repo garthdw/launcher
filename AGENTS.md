@@ -18,7 +18,7 @@ swift test --package-path macos              # the Swift shell's tests, after sc
 scripts/install                              # bundle, install as ~/Applications/Launcher.app, quit any running copy, link ~/.local/bin/launcher if absent, and open it
 LAUNCHER_OPEN='100 N to lbf' target/release/Launcher.app/Contents/MacOS/Launcher   # open the panel at launch
 target/release/Launcher.app/Contents/MacOS/Launcher config init   # write ~/.config/launcher/config.toml, every setting commented out
-target/release/Launcher.app/Contents/MacOS/Launcher login status   # launch at login: on, off or status; registers this copy of the app
+~/Applications/Launcher.app/Contents/MacOS/Launcher login status   # launch at login: on, off or status; only for a copy in an Applications folder, since even asking points macOS's login item at the copy that asks
 pbpaste | target/release/Launcher.app/Contents/MacOS/Launcher secret set kagi   # store the Kagi API token in the keychain; `secret remove kagi` removes it
 scripts/screenshots                          # bundle, then retake the README's screenshots in docs/screenshots
 scripts/measure                              # bundle, then check memory and summon time against the budget over 6 launches

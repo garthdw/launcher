@@ -100,7 +100,7 @@ To open Launcher when you log in, run the installed copy's `login` command:
 
 `login off` turns it off, and `login status` says whether it's on. The menu bar item has the same switch, and so does System Settings › General › Login Items.
 
-Run the copy in `~/Applications`: macOS opens the copy that registered, and the next build replaces the one in `target/release`.
+Only a copy in an Applications folder, such as `~/Applications`, can open at login. macOS keeps one login item for every copy of Launcher, so a build in `target/release` leaves it alone.
 
 ## Logs
 

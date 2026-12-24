@@ -847,7 +847,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     /// Ticks Launch at Login from the system's state each time the menu opens, since System
     /// Settings can change it too.
     func menuNeedsUpdate(_ menu: NSMenu) {
-        let state: NSControl.StateValue = switch SMAppService.mainApp.status {
+        let state: NSControl.StateValue = switch try? loginItem().status {
         case .enabled: .on
         case .requiresApproval: .mixed
         default: .off
@@ -856,16 +856,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     }
 
     @objc func toggleLaunchAtLogin() {
-        let on = SMAppService.mainApp.status != .enabled
+        let status: SMAppService.Status
         do {
-            try setLaunchAtLogin(on)
+            let item = try loginItem()
+            try setLaunchAtLogin(item.status != .enabled)
+            status = item.status
         } catch {
             log("can't change launch at login: \(error)")
-            showAlert("Can't turn \(on ? "on" : "off") Launch at Login", error.localizedDescription)
+            showAlert("Can't change Launch at Login", error.localizedDescription)
             return
         }
         // Registered, but off in System Settings, as when the user turned it off there.
-        guard SMAppService.mainApp.status == .requiresApproval else { return }
+        guard status == .requiresApproval else { return }
         if showAlert(
             "Turn on Launcher in Login Items",
             loginItemApproval,
