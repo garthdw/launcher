@@ -7,7 +7,7 @@ weight: 80
 
 # Configuration
 
-Launcher works without a settings file. Press ⌘, in the panel, or search for `settings`, to open the settings window, which lists every setting with its description. The window writes each change to `~/.config/launcher/config.toml`, and the change takes effect at once.
+Launcher works without a settings file. Press ⌘, in the panel, or search for `settings`, to open the settings window, which lists every setting with its description. The window writes each change to `~/.config/launcher/config.toml`, and the change takes effect at once. Only launch at login isn't in the file, because macOS keeps it.
 
 To edit the file itself, press ⌥⌘, in the panel, or click the settings window's button for the file. Launcher first writes the file with every setting commented out at its default, then opens it in your editor. The settings window edits the same file, uncommenting a setting you change and commenting it out again when you set it back to its default.
 
@@ -138,4 +138,4 @@ Each [window action](window-management.md) has a hotkey. Set one to `"none"` to 
 
 To keep the settings, plugins, their data and frecency somewhere else, set `LAUNCHER_CONFIG_DIR` to a folder. See the [command line](command-line.md#environment-variables).
 
-Launch at login isn't in the file, because macOS keeps it. See [Open at login](installation.md#open-at-login).
+macOS keeps launch at login. See [Open at login](installation.md#open-at-login).
