@@ -229,8 +229,9 @@ struct MarketplaceView: View {
             changed()
         }
     }
+}
 
-    private func offMain<Value: Sendable>(_ work: @escaping @Sendable () throws -> Value) async -> Result<Value, any Error> {
-        await Task.detached { Result(catching: work) }.value
-    }
+/// Runs `work`, which blocks, without holding up the window.
+func offMain<Value: Sendable>(_ work: @escaping @Sendable () throws -> Value) async -> Result<Value, any Error> {
+    await Task.detached { Result(catching: work) }.value
 }
