@@ -692,8 +692,8 @@ pub fn top_level_settings() -> Vec<Setting> {
             "Menu bar item",
             "Shows an item in the menu bar to open the launcher, the settings window \
                 or the settings file, reload settings, launch at login and quit. Off by default, since showing it takes about 2 \
-                MB. Launch at login stays as set when it's hidden; without it, `Launcher login on` \
-                (or `off`, `status`) sets it from a terminal. Either way, ⌘Q in the launcher quits, \
+                MB. Launch at login stays as set when it's hidden; without it, the settings window sets it, or \
+                `Launcher login on` (or `off`, `status`) from a terminal. Either way, ⌘Q in the launcher quits, \
                 ⌘, opens the settings window and ⌥⌘, opens the settings file.",
             SettingKind::Bool {
                 default: defaults.menu_bar,

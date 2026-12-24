@@ -71,6 +71,7 @@ struct SettingsView: View {
                         ForEach(section.fields, id: \.key) { field in
                             FieldView(field: field, table: section.table, model: model)
                         }
+                        if section.table.isEmpty { LoginItemField() }
                     } header: {
                         Text(section.title)
                     } footer: {

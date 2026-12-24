@@ -92,7 +92,7 @@ To keep the permission, sign the app with a certificate, such as the free Apple 
 
 ## Open at login
 
-To open Launcher when you log in, run the installed copy's `login` command:
+To open Launcher when you log in, press ⌘, in the panel and turn on **Launch at login** under **General**. Or run the installed copy's `login` command:
 
 ```sh
 ~/Applications/Launcher.app/Contents/MacOS/Launcher login on
