@@ -9,6 +9,8 @@ weight: 80
 
 Launcher works without a settings file. Press ⌘, in the panel, or search for `settings`, to open the settings window, which lists every setting with its description. The window writes each change to `~/.config/launcher/config.toml`, and the change takes effect at once. Only launch at login isn't in the file, because macOS keeps it.
 
+The window's **About** page shows Launcher's version, its license, and the licenses of the software it includes.
+
 To edit the file itself, press ⌥⌘, in the panel, or click the settings window's button for the file. Launcher first writes the file with every setting commented out at its default, then opens it in your editor. The settings window edits the same file, uncommenting a setting you change and commenting it out again when you set it back to its default.
 
 To change a setting in the file, remove the `#` in front of it and edit its value. Leave the others commented out, so that a later version's defaults still reach them. Press ⌘R in the panel to read the file again.

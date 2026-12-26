@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Writes the licenses the settings window's About page shows: Launcher's own, and those of the
+crates linked into it, which their licenses ask to be passed on with the app.
+
+Usage: scripts/licenses OUTPUT.json
+
+Does nothing when OUTPUT is newer than everything it's made from. Needs cargo-about.
+"""
+
+import json
+import pathlib
+import shutil
+import subprocess
+import sys
+
+root = pathlib.Path(__file__).resolve().parent.parent
+output = pathlib.Path(sys.argv[1]).resolve()
+inputs = [
+    pathlib.Path(__file__),
+    *(root / name for name in ("Cargo.toml", "Cargo.lock", "about.toml", "rust-toolchain.toml", "LICENSE-MIT", "LICENSE-APACHE")),
+    *root.glob("crates/*/Cargo.toml"),
+]
+if output.exists() and output.stat().st_mtime > max(path.stat().st_mtime for path in inputs):
+    sys.exit()
+if not shutil.which("cargo-about"):
+    sys.exit("scripts/licenses needs cargo-about: cargo install --locked cargo-about --features cli")
+
+
+def run(*command):
+    return subprocess.run(command, cwd=root, check=True, stdout=subprocess.PIPE, text=True).stdout
+
+
+# Offline, cargo-about reads only the crates' own files, so the result doesn't vary with the network.
+run("cargo", "fetch", "--locked")
+about = json.loads(
+    run(
+        "cargo", "about", "generate", "--config", "about.toml", "--manifest-path", "crates/launcher-ffi/Cargo.toml",
+        "--locked", "--offline", "--fail", "--format", "json",
+    )
+)  # fmt: skip
+
+
+def unrecognised_text(crate, template):
+    """The crate's license file, or if it was published without one, the template with its authors."""
+    folder = pathlib.Path(crate["manifest_path"]).parent
+    for path in sorted(folder.glob("LICENSE*")):
+        return path.read_text()
+    authors = ", ".join(crate["authors"]) or f"The {crate['name']} authors"
+    return template.replace("<year> <copyright holders>", authors)
+
+
+components = {}
+for license in about["licenses"]:
+    for user in license["used_by"]:
+        crate = user["crate"]
+        component = components.setdefault(
+            crate["id"],
+            {
+                "name": crate["name"],
+                "version": crate["version"],
+                "source": f"https://crates.io/crates/{crate['name']}/{crate['version']}",
+                "licenses": [],
+                "texts": [],
+            },
+        )
+        # Without a source path the text is the license's template, naming no copyright holder:
+        # cargo-about didn't recognise the crate's file, such as one that joins several licenses.
+        text = license["text"] if license["source_path"] else unrecognised_text(crate, license["text"])
+        for value, values in ((license["id"], component["licenses"]), (text.strip("\n"), component["texts"])):
+            if value not in values:
+                values.append(value)
+
+mit = (root / "LICENSE-MIT").read_text()
+# cargo-about sees only crates, not the standard library they're built with.
+rust = run("rustc", "--version").split()[1]
+holder = next(line for line in mit.splitlines() if line.startswith("Copyright"))
+components["rust"] = {
+    "name": "Rust standard library",
+    "version": rust,
+    "source": f"https://github.com/rust-lang/rust/tree/{rust}/library",
+    "licenses": ["MIT"],
+    "texts": [mit.replace(holder, "Copyright (c) The Rust Project Developers").strip("\n")],
+}
+
+output.parent.mkdir(parents=True, exist_ok=True)
+output.write_text(
+    json.dumps(
+        {
+            "own": [
+                {"name": "MIT License", "text": mit},
+                {"name": "Apache License 2.0", "text": (root / "LICENSE-APACHE").read_text().strip("\n")},
+            ],
+            "components": sorted(components.values(), key=lambda component: component["name"].lower()),
+        }
+    )
+)

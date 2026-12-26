@@ -6,7 +6,7 @@ Launcher is a keyboard launcher (calculator, unit and currency conversion, windo
 
 ## Commands
 
-The toolchain is pinned in `rust-toolchain.toml`. The macOS shell targets macOS 26 and needs Xcode 26 or later. The target is set in three places that must agree: `platforms` in `macos/Package.swift`, `LSMinimumSystemVersion` in `scripts/bundle` and `MACOSX_DEPLOYMENT_TARGET` in `.cargo/config.toml`.
+The toolchain is pinned in `rust-toolchain.toml`. The macOS shell targets macOS 26 and needs Xcode 26 or later. `scripts/bundle` also needs `cargo-about` (`cargo install --locked cargo-about --features cli`). The target is set in three places that must agree: `platforms` in `macos/Package.swift`, `LSMinimumSystemVersion` in `scripts/bundle` and `MACOSX_DEPLOYMENT_TARGET` in `.cargo/config.toml`.
 
 ```sh
 cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
@@ -15,6 +15,7 @@ just                                         # bundle, stop any running copy, ru
 just run '100 N to lbf'                      # the same, opening the panel with this query
 scripts/bundle                               # macOS: Rust core, Swift bindings, signed target/release/Launcher.app
 swift test --package-path macos              # the Swift shell's tests, after scripts/bundle
+scripts/licenses target/release/licenses.json   # the licenses the About page shows, from cargo-about; scripts/bundle runs it
 scripts/install                              # bundle, install as ~/Applications/Launcher.app, quit any running copy, link ~/.local/bin/launcher if absent, and open it
 LAUNCHER_OPEN='100 N to lbf' target/release/Launcher.app/Contents/MacOS/Launcher   # open the panel at launch
 target/release/Launcher.app/Contents/MacOS/Launcher config init   # write ~/.config/launcher/config.toml, every setting commented out
@@ -48,7 +49,7 @@ The app logs to stderr (`log(…)` in Swift, `launcher_core::log!` in Rust). Whe
 - `crates/launcher-system-settings`: finds the panes of macOS's System Settings and the settings in them, from the search terms in each pane's bundle, read once on a background thread.
 - `crates/launcher-window`: window layouts and moves between displays as pure geometry, and their default hotkeys. Shells only read and move windows.
 - `crates/launcher-ffi`: the UniFFI boundary the Swift shell calls, mirroring the core's types so the core stays free of FFI derives. Built as a static library linked into the app. `crates/uniffi-bindgen` is the matching bindgen CLI.
-- `macos/`: the AppKit shell. A non-activating `NSPanel`, so the app the user was in stays frontmost for window management; global hotkeys through Carbon's `RegisterEventHotKey`; no Dock icon or main menu, so the panel handles ⌘Q, ⌘,, ⌘R and ⌘U itself; an optional menu bar item; launch at login through `SMAppService`. The settings window is an app nested in the bundle, `Contents/Helpers/Launcher Settings.app` (SwiftUI, the `LauncherSettings` target, sharing the `SettingsFile` target, and `IconImage`, which draws the core's icons, with the launcher), opened on ⌘, and gone when closed, so the launcher never loads SwiftUI; launch at login, which isn't in the file, it changes by running the launcher's own `login` command, since `SMAppService.mainApp` there would be the window; after writing a setting it posts the `dev.dewet.launcher.reload` distributed notification. Given arguments, the binary runs the `login`, `settings`, `config` and `secret` commands before starting AppKit. `Windows.swift` moves windows through the Accessibility API. `PanelLayout` holds arithmetic the shell can't leave to the core, such as how a row shares its width, free of AppKit so `swift test` covers it.
+- `macos/`: the AppKit shell. A non-activating `NSPanel`, so the app the user was in stays frontmost for window management; global hotkeys through Carbon's `RegisterEventHotKey`; no Dock icon or main menu, so the panel handles ⌘Q, ⌘,, ⌘R and ⌘U itself; an optional menu bar item; launch at login through `SMAppService`. The settings window is an app nested in the bundle, `Contents/Helpers/Launcher Settings.app` (SwiftUI, the `LauncherSettings` target, sharing the `SettingsFile` target, and `IconImage`, which draws the core's icons, with the launcher), opened on ⌘, and gone when closed, so the launcher never loads SwiftUI; its About page shows the licenses `scripts/licenses` collects from the linked crates, accepting only those in `about.toml`; launch at login, which isn't in the file, it changes by running the launcher's own `login` command, since `SMAppService.mainApp` there would be the window; after writing a setting it posts the `dev.dewet.launcher.reload` distributed notification. Given arguments, the binary runs the `login`, `settings`, `config` and `secret` commands before starting AppKit. `Windows.swift` moves windows through the Accessibility API. `PanelLayout` holds arithmetic the shell can't leave to the core, such as how a row shares its width, free of AppKit so `swift test` covers it.
 
 Logic belongs in the shared Rust crates; shells stay thin: they draw results, register hotkeys, name the keys and run actions.
 
