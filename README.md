@@ -23,8 +23,13 @@ calculation without its unit or to full precision.
 
 ## Build
 
-You need the Rust toolchain pinned in `rust-toolchain.toml` (rustup installs it) and Xcode 26 or
-later.
+You need the Rust toolchain pinned in `rust-toolchain.toml` (rustup installs it), Xcode 26 or
+later, and [cargo-about](https://github.com/EmbarkStudios/cargo-about), which collects the
+dependencies' licenses for the settings window's About page:
+
+```sh
+cargo install --locked cargo-about --features cli
+```
 
 ```sh
 just              # builds and runs the app, logging to the terminal

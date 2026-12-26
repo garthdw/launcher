@@ -18,6 +18,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # For scripts/licenses, which scripts/bundle runs.
+      - run: cargo install --locked cargo-about@0.9.3 --features cli
+
       # Every release signed by the same Apple Development certificate keeps one identity, so macOS
       # keeps the Accessibility permission across updates; an ad hoc signature would lose it. codesign
       # finds the identity in a keychain of the job's own, which the partition list lets it use

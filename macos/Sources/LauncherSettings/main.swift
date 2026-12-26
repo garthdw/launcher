@@ -36,6 +36,8 @@ private enum Page: Hashable {
     case table([String])
     /// The marketplace.
     case browse
+    /// Launcher's version and licenses.
+    case about
 }
 
 struct SettingsView: View {
@@ -53,6 +55,9 @@ struct SettingsView: View {
                     Label("Browse", systemImage: "puzzlepiece.extension").tag(Page.browse)
                     rows(.external)
                 }
+                Section {
+                    Label("About", systemImage: "info.circle").tag(Page.about)
+                }
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200)
         } detail: {
@@ -65,6 +70,9 @@ struct SettingsView: View {
                 }
                 if selected == .browse {
                     MarketplaceView(visits: visits, changed: model.pluginsChanged)
+                }
+                if selected == .about {
+                    AboutView()
                 }
                 if let section = model.form.sections.first(where: { .table($0.table) == selected }) {
                     Section {

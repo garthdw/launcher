@@ -45,6 +45,7 @@ To update, download the new release and replace the app. Each release has the sa
 
 - Xcode 26 or later.
 - [rustup](https://rustup.rs). It installs the Rust version the repository pins when you first build.
+- [cargo-about](https://github.com/EmbarkStudios/cargo-about), which collects the licenses of the libraries Launcher uses. To install it, run `cargo install --locked cargo-about --features cli`.
 - [just](https://github.com/casey/just), for the short commands. Each one also runs as a script in `scripts/`.
 
 ### Install
