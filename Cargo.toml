@@ -55,7 +55,10 @@ uuid = { version = "1.29.3", features = ["v4", "v7"] }
 lto = "thin"
 # Symbols for xctrace; macOS keeps them in target/, not in the bundle.
 debug = "line-tables-only"
+trim-paths = "object"
 
 [profile.profiling]
 inherits = "release"
 debug = true
+# Profilers find the source by the paths in the binary.
+trim-paths = "none"
