@@ -1095,7 +1095,9 @@ impl Launcher {
     /// The shell ran an item's action, or an entry of its menu, successfully.
     pub fn ran(&self, choice: Arc<Choice>) {
         if let Some(mut launcher) = self.lock() {
-            launcher.plugins().ran(choice.plugin, &choice.item.action);
+            launcher
+                .plugins()
+                .ran(choice.plugin, &choice.query, &choice.item.action);
         }
     }
 }

@@ -151,7 +151,7 @@ impl Plugin for Apps {
         }
     }
 
-    fn ran(&mut self, action: &Action) {
+    fn ran(&mut self, _query: &str, action: &Action) {
         let (Action::Open(path), Some(saver)) = (action, &self.saver) else {
             return;
         };
@@ -753,8 +753,8 @@ mod tests {
         let mut plugin = Apps::watching(Vec::new(), Some(path.clone()), quiet());
         let safari = Path::new("/Applications/Safari.app");
         let open = Action::Open(safari.into());
-        plugin.ran(&open);
-        plugin.ran(&open);
+        plugin.ran("saf", &open);
+        plugin.ran("saf", &open);
         assert!(eventually(|| load_usage(&path)
             .get(safari)
             .is_some_and(|usage| usage.count == 2)));
@@ -1014,7 +1014,7 @@ mod tests {
                 (path, Usage::default())
             })
             .collect();
-        plugin.ran(&Action::Open("/Applications/Safari.app".into()));
+        plugin.ran("saf", &Action::Open("/Applications/Safari.app".into()));
         assert_eq!(plugin.usage.len(), MAX_REMEMBERED);
         Ok(())
     }
@@ -1034,7 +1034,7 @@ mod tests {
             })
             .collect();
         let safari = Path::new("/Applications/Safari.app");
-        plugin.ran(&Action::Open(safari.into()));
+        plugin.ran("saf", &Action::Open(safari.into()));
         assert!(plugin.usage.contains_key(safari));
         assert_eq!(plugin.usage.len(), MAX_REMEMBERED);
         Ok(())
@@ -1048,7 +1048,7 @@ mod tests {
         // As when settings turn apps off and straight back on.
         for opens in 1..=20 {
             let mut plugin = Apps::watching(Vec::new(), Some(path.clone()), quiet());
-            plugin.ran(&Action::Open(safari.clone()));
+            plugin.ran("saf", &Action::Open(safari.clone()));
             drop(plugin);
             let count = load_usage(&path).get(&safari).map(|usage| usage.count);
             assert_eq!(count, Some(opens));

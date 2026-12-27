@@ -654,8 +654,9 @@ pub trait Plugin {
         None
     }
 
-    /// The shell ran `action` from one of this plugin's items, or from one's menu.
-    fn ran(&mut self, _action: &Action) {}
+    /// The shell ran `action` from one of the items this plugin returned for `query`, or from
+    /// one's menu.
+    fn ran(&mut self, _query: &str, _action: &Action) {}
 
     /// The panel is opening. Must return immediately, as `invoke` does.
     fn shown(&mut self) {}
@@ -923,10 +924,11 @@ impl Plugins {
         false
     }
 
-    /// The shell ran `action` from an item `plugin` produced; only that plugin hears of it.
-    pub fn ran(&mut self, plugin: PluginId, action: &Action) {
+    /// The shell ran `action` from an item `plugin` returned for `query`; only that plugin hears
+    /// of it.
+    pub fn ran(&mut self, plugin: PluginId, query: &str, action: &Action) {
         if let Some(Slot::On(_)) = self.0.get(plugin.0) {
-            self.ask(plugin.0, |found| found.ran(action));
+            self.ask(plugin.0, |found| found.ran(query.trim(), action));
         } else {
             // Not the action: a copy's text can be a token's claims, and the log is kept on disk.
             log!("no plugin {} to tell it ran an action", plugin.0);
@@ -1239,7 +1241,7 @@ mod tests {
             })
         }
 
-        fn ran(&mut self, action: &Action) {
+        fn ran(&mut self, _query: &str, action: &Action) {
             if let Ok(mut ran) = self.ran.lock() {
                 ran.push(action.clone());
             }
@@ -1258,7 +1260,7 @@ mod tests {
             panic!("a bug in query");
         }
 
-        fn ran(&mut self, _action: &Action) {
+        fn ran(&mut self, _query: &str, _action: &Action) {
             panic!("a bug in ran");
         }
 
@@ -1337,8 +1339,8 @@ mod tests {
         plugins.hidden();
         assert!(plugins.crashed(0));
         plugins.start(0, "panicking", || Box::new(Panicking));
-        plugins.ran(PluginId(0), &Action::Nothing);
-        plugins.ran(PluginId(1), &Action::Nothing);
+        plugins.ran(PluginId(0), "", &Action::Nothing);
+        plugins.ran(PluginId(1), "", &Action::Nothing);
         assert!(second_ran.lock().is_ok_and(|ran| *ran == [Action::Nothing]));
     }
 
@@ -1480,7 +1482,7 @@ mod tests {
         else {
             panic!("expected a second group with an item, got {}", groups.len());
         };
-        plugins.ran(group.plugin, &item.action);
+        plugins.ran(group.plugin, "", &item.action);
         assert!(first.lock().is_ok_and(|ran| ran.is_empty()));
         assert!(
             second
@@ -1948,7 +1950,7 @@ mod tests {
         );
         for group in &groups {
             for item in &group.items {
-                plugins.ran(group.plugin, &item.action);
+                plugins.ran(group.plugin, "", &item.action);
             }
         }
         assert!(
