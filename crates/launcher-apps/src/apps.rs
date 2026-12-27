@@ -446,7 +446,10 @@ fn collect_apps(
             && let Some(name) = localized_name(&path)
                 .or_else(|| Some(path.file_stem()?.to_string_lossy().into_owned()))
         {
+            // Apps a bundle offers as its own, such as Xcode's Instruments.
+            let offered = path.join("Contents/Applications");
             apps.push(App { name, path });
+            collect_apps(&offered, 0, apps, cancelled)?;
         } else if depth > 0 {
             collect_apps(&path, depth - 1, apps, cancelled)?;
         }
@@ -823,6 +826,24 @@ mod tests {
             ["Hidden", "Safari", "Tool"]
         );
         assert_eq!(scan(&[root.path().to_path_buf()], &|| true), None);
+        Ok(())
+    }
+
+    #[test]
+    fn apps_a_bundle_offers_are_found() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        for folder in [
+            "Xcode.app/Contents/Applications/Instruments.app",
+            "Xcode.app/Contents/Library/Agent.app",
+            "Vendor/Suite.app/Contents/Applications/Tool.app",
+        ] {
+            fs::create_dir_all(root.path().join(folder))?;
+        }
+        let names: Vec<String> = scan_all(&[root.path().to_path_buf()])?
+            .into_iter()
+            .map(|app| app.name)
+            .collect();
+        assert_eq!(names, ["Instruments", "Suite", "Tool", "Xcode"]);
         Ok(())
     }
 
