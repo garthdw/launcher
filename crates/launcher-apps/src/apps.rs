@@ -1,31 +1,37 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fs;
+use std::hash::Hash;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use launcher_core::fuzzy::Matcher;
+use launcher_core::fuzzy::{Matcher, folded};
 use launcher_core::{
-    Action, Icon, Item, Plugin, ResultsChanged, config_directory, log, write_whole,
+    Action, Icon, Item, Plugin, ResultsChanged, config_directory, log, read_if_there, write_whole,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
 pub const NAME: &str = "Apps";
 const MAX_RESULTS: usize = 8;
+/// Of the apps opened, and of the queries they were opened from.
 const MAX_REMEMBERED: usize = 500;
+/// The files of `History`, in the config directory.
+const OPENED: &str = "frecency";
+const PICKED: &str = "picks";
 /// Installs and updates touch the folders many times in a burst; rescan once it settles.
 const SETTLE: Duration = Duration::from_millis(500);
 /// A folder that never goes quiet (a helper logging next to its app) still gets rescanned.
 const MAX_SETTLE: Duration = Duration::from_secs(3);
-/// How often an app folder that doesn't exist yet is looked for.
-const CHECK_MISSING: Duration = Duration::from_secs(5);
 
 /// Two word starts' worth: frecency reorders close matches but can't overturn a much better one.
 const MAX_FRECENCY_BONUS: i32 = 24;
+
+/// Where a bundle keeps the apps it offers as its own, such as Xcode's Instruments.
+const OFFERED: &str = "Contents/Applications";
 
 const HOUR: u64 = 60 * 60;
 const DAY: u64 = 24 * HOUR;
@@ -53,6 +59,101 @@ impl Usage {
         };
         f64::from(self.count) * recency
     }
+
+    fn bonus(self, now: u64) -> i32 {
+        // Saturating float-to-int cast; the weight is never negative.
+        ((self.weight(now).ln_1p() * 8.0) as i32).min(MAX_FRECENCY_BONUS)
+    }
+}
+
+/// An app opened from the results for a query.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Pick {
+    /// As `folded` gives it, so with no tabs or line breaks.
+    query: String,
+    path: PathBuf,
+}
+
+/// What a line of a history file counts.
+trait Remembered: Clone + Eq + Hash {
+    fn parse(text: &str) -> Option<Self>;
+
+    /// `None` for one a line can't hold, which would be misread when loaded.
+    fn line(&self) -> Option<String>;
+}
+
+impl Remembered for PathBuf {
+    fn parse(text: &str) -> Option<Self> {
+        Some(Self::from(text))
+    }
+
+    fn line(&self) -> Option<String> {
+        let path = self.to_str().filter(|path| !path.contains('\n'))?;
+        Some(path.to_owned())
+    }
+}
+
+impl Remembered for Pick {
+    fn parse(text: &str) -> Option<Self> {
+        let (query, path) = text.split_once('\t')?;
+        Some(Self {
+            query: query.to_owned(),
+            path: PathBuf::parse(path)?,
+        })
+    }
+
+    fn line(&self) -> Option<String> {
+        Some(format!("{}\t{}", self.query, self.path.line()?))
+    }
+}
+
+/// How often and how recently the user opened each app, over all queries and from each one.
+#[derive(Default)]
+struct History {
+    opened: HashMap<PathBuf, Usage>,
+    picked: HashMap<Pick, Usage>,
+}
+
+impl History {
+    fn load(folder: &Path) -> Self {
+        Self {
+            opened: load_usage(&folder.join(OPENED)),
+            picked: load_usage(&folder.join(PICKED)),
+        }
+    }
+
+    fn record(&mut self, query: &str, path: &Path, now: u64) {
+        record(&mut self.opened, path.to_path_buf(), now);
+        let pick = Pick {
+            query: folded(query),
+            path: path.to_path_buf(),
+        };
+        record(&mut self.picked, pick, now);
+    }
+
+    fn serialize(&self) -> Saved {
+        [
+            (OPENED, serialize_usage(&self.opened)),
+            (PICKED, serialize_usage(&self.picked)),
+        ]
+    }
+}
+
+/// Counts an opening, forgetting the weakest of the others over the cap.
+fn record<Key: Remembered>(usage: &mut HashMap<Key, Usage>, key: Key, now: u64) {
+    let entry = usage.entry(key.clone()).or_default();
+    entry.count = entry.count.saturating_add(1);
+    entry.last_opened = now;
+    // A loop: a loaded history can already be over the cap.
+    while usage.len() > MAX_REMEMBERED
+        && let Some(weakest) = usage
+            .iter()
+            .filter(|(remembered, _)| **remembered != key)
+            .min_by(|left, right| left.1.weight(now).total_cmp(&right.1.weight(now)))
+            .map(|(remembered, _)| remembered.clone())
+    {
+        usage.remove(&weakest);
+    }
 }
 
 /// Searches application bundles by name, ranked by match quality and frecency.
@@ -60,46 +161,50 @@ pub struct Apps {
     /// The index thread holds it weakly, and stops once it's dropped. Each scan replaces it
     /// whole, so a panic while it's locked can't leave it half-written: it's used even poisoned.
     index: Arc<Mutex<Vec<App>>>,
-    usage: HashMap<PathBuf, Usage>,
+    history: History,
     saver: Option<Saver>,
-    // Watching stops when this drops, which wakes the index thread waiting for changes.
+    /// Has the index thread rescan. It wakes and ends once this and the watcher's are dropped.
+    changes: Sender<()>,
+    // Watching stops when this drops.
     _watcher: Option<Arc<Mutex<RecommendedWatcher>>>,
 }
 
 impl Apps {
-    /// Indexes the app folders in the background and keeps the index current, with frecency
+    /// Indexes the app folders in the background and keeps the index current, with the history
     /// kept in the config directory. Calls `changed` when a scan changes the index.
     pub fn start(changed: ResultsChanged) -> Self {
-        let frecency_path = config_directory().map(|directory| directory.join("frecency"));
-        if frecency_path.is_none() {
+        let history_folder = config_directory();
+        if history_folder.is_none() {
             log!("no home folder, so apps are ranked without frecency");
         }
-        Self::watching(app_folders(), frecency_path, changed)
+        Self::watching(app_folders(), history_folder, changed)
     }
 
-    /// Without a `frecency_path`, apps are ranked by match alone.
+    /// Without a `history_folder`, apps are ranked by match alone.
     fn watching(
         roots: Vec<PathBuf>,
-        frecency_path: Option<PathBuf>,
+        history_folder: Option<PathBuf>,
         changed: ResultsChanged,
     ) -> Self {
-        let (sender, receiver) = mpsc::channel();
-        let watcher = watch(sender).map(|watcher| Arc::new(Mutex::new(watcher)));
-        Self::indexing(roots, frecency_path, changed, watcher, receiver)
+        Self::indexing(roots, history_folder, changed, watch)
     }
 
-    /// Rescans after each burst of `changes`, which `watcher`, if any, sends once `keep_index`
-    /// has it watch the roots.
+    /// Rescans after each burst of changes, which the plugin sends when the panel opens, and the
+    /// watcher `watch` makes, if any, once `keep_index` has it watch the roots.
     fn indexing(
         roots: Vec<PathBuf>,
-        frecency_path: Option<PathBuf>,
+        history_folder: Option<PathBuf>,
         changed: ResultsChanged,
-        watcher: Option<Arc<Mutex<RecommendedWatcher>>>,
-        receiver: Receiver<()>,
+        watch: impl FnOnce(Sender<()>) -> Option<RecommendedWatcher>,
     ) -> Self {
+        let (changes, receiver) = mpsc::channel();
+        let watcher = watch(changes.clone()).map(|watcher| Arc::new(Mutex::new(watcher)));
         let roots: Vec<PathBuf> = roots.iter().map(|root| resolve(root)).collect();
-        let usage = frecency_path.as_deref().map(load_usage).unwrap_or_default();
-        let saver = frecency_path.map(Saver::start);
+        let history = history_folder
+            .as_deref()
+            .map(History::load)
+            .unwrap_or_default();
+        let saver = history_folder.map(Saver::start);
         let index = Arc::new(Mutex::new(Vec::new()));
         // Last, so a panic starting the plugin can't leave the scan running.
         thread::spawn({
@@ -111,8 +216,9 @@ impl Apps {
         });
         Self {
             index,
-            usage,
+            history,
             saver,
+            changes,
             _watcher: watcher,
         }
     }
@@ -125,7 +231,7 @@ impl Plugin for Apps {
 
     fn query(&mut self, query: &str) -> Vec<Item> {
         let index = self.index.lock().unwrap_or_else(PoisonError::into_inner);
-        rank(&index, &self.usage, query, now())
+        rank(&index, &self.history, query, now())
             .into_iter()
             .take(MAX_RESULTS)
             .map(|(app, relevance)| Item {
@@ -143,47 +249,46 @@ impl Plugin for Apps {
             .collect()
     }
 
-    fn ran(&mut self, action: &Action) {
+    /// FSEvents sometimes reports nothing, so an app could otherwise stay unlisted until a restart.
+    fn shown(&mut self) {
+        if self.changes.send(()).is_err() {
+            log!("the app index thread stopped; not rescanning");
+        }
+    }
+
+    fn ran(&mut self, query: &str, action: &Action) {
         let (Action::Open(path), Some(saver)) = (action, &self.saver) else {
             return;
         };
-        let now = now();
-        let usage = self.usage.entry(path.to_path_buf()).or_default();
-        usage.count = usage.count.saturating_add(1);
-        usage.last_opened = now;
-        // A loop: a loaded history can already be over the cap.
-        while self.usage.len() > MAX_REMEMBERED
-            && let Some(weakest) = self
-                .usage
-                .iter()
-                .filter(|(remembered, _)| remembered.as_path() != path)
-                .min_by(|left, right| left.1.weight(now).total_cmp(&right.1.weight(now)))
-                .map(|(path, _)| path.clone())
-        {
-            self.usage.remove(&weakest);
-        }
-        saver.save(serialize_usage(&self.usage));
+        self.history.record(query, path, now());
+        saver.save(self.history.serialize());
     }
 }
 
-/// Writes frecency on its own thread, in order, so a later save can't land before an earlier
+/// The history's files: their names and contents.
+type Saved = [(&'static str, String); 2];
+
+/// Writes the history on its own thread, in order, so a later save can't land before an earlier
 /// one. Dropping it waits for the saves queued, so a plugin started next, as when settings turn
-/// apps off and on again, reads them; each is a small file.
+/// apps off and on again, reads them; each is two small files.
 struct Saver {
-    sender: Sender<String>,
+    sender: Sender<Saved>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Saver {
-    fn start(path: PathBuf) -> Self {
-        let (sender, receiver) = mpsc::channel::<String>();
+    fn start(folder: PathBuf) -> Self {
+        let (sender, receiver) = mpsc::channel::<Saved>();
         let thread = thread::spawn(move || {
-            while let Ok(contents) = receiver.recv() {
+            while let Ok(saved) = receiver.recv() {
                 // Each save is the whole history, so only the newest queued one needs writing;
                 // a drop then waits for one write at most.
-                let contents = receiver.try_iter().last().unwrap_or(contents);
-                if let Err(error) = write_whole(&path, &contents) {
-                    log!("can't save {}: {error}", path.display());
+                let saved = receiver.try_iter().last().unwrap_or(saved);
+                for (file, contents) in saved {
+                    let path = folder.join(file);
+                    if let Err(error) = write_whole(&path, &contents) {
+                        log!("can't save {}: {error}", path.display());
+                    }
                 }
             }
         });
@@ -193,9 +298,9 @@ impl Saver {
         }
     }
 
-    fn save(&self, contents: String) {
-        if self.sender.send(contents).is_err() {
-            log!("the frecency writer stopped; not saving");
+    fn save(&self, saved: Saved) {
+        if self.sender.send(saved).is_err() {
+            log!("the app history writer stopped; not saving");
         }
     }
 }
@@ -208,7 +313,7 @@ impl Drop for Saver {
         if let Some(thread) = self.thread.take()
             && thread.join().is_err()
         {
-            log!("the frecency writer panicked");
+            log!("the app history writer panicked");
         }
     }
 }
@@ -231,9 +336,9 @@ fn app_folders() -> Vec<PathBuf> {
     roots
 }
 
-/// Rescans after each burst of changes, until `index` or the watcher is dropped, when it returns
-/// `None`. Each root is watched once it exists, before the scan, so an app added in between is
-/// still caught.
+/// Rescans after each burst of changes, until `index` or every sender is dropped, when it returns
+/// `None`. Each root is watched from the first scan that finds it (`~/Applications` often doesn't
+/// exist), before that scan, so an app added in between is still caught.
 fn keep_index(
     index: &Weak<Mutex<Vec<App>>>,
     roots: &[PathBuf],
@@ -272,34 +377,11 @@ fn keep_index(
         changed();
         Some(())
     };
-    let missing = || -> Vec<bool> { roots.iter().map(|root| !root.is_dir()).collect() };
-    let mut was_missing = missing();
     refresh()?;
     loop {
-        // A root that doesn't exist yet (`~/Applications` often doesn't) is looked for now and
-        // then. Watching its parent instead would wake for every write anywhere under home.
-        let change = if was_missing.contains(&true) {
-            changes.recv_timeout(CHECK_MISSING)
-        } else {
-            changes.recv().map_err(RecvTimeoutError::from)
-        };
-        match change {
-            Ok(()) => {
-                let deadline = Instant::now() + MAX_SETTLE;
-                while Instant::now() < deadline && changes.recv_timeout(SETTLE).is_ok() {}
-            }
-            Err(RecvTimeoutError::Timeout) => {
-                let appeared = was_missing
-                    .iter()
-                    .zip(roots)
-                    .any(|(was_missing, root)| *was_missing && root.is_dir());
-                if !appeared {
-                    continue;
-                }
-            }
-            Err(RecvTimeoutError::Disconnected) => return None,
-        }
-        was_missing = missing();
+        changes.recv().ok()?;
+        let deadline = Instant::now() + MAX_SETTLE;
+        while Instant::now() < deadline && changes.recv_timeout(SETTLE).is_ok() {}
         refresh()?;
     }
 }
@@ -307,7 +389,7 @@ fn keep_index(
 /// A watcher that tells `changes` of bundles appearing or going away; `keep_index` adds the roots.
 fn watch(changes: Sender<()>) -> Option<RecommendedWatcher> {
     let handler = move |result: notify::Result<notify::Event>| match result {
-        Ok(event) if event.paths.iter().any(|path| !inside_bundle(path)) => {
+        Ok(event) if event.paths.iter().any(|path| changes_index(path)) => {
             if changes.send(()).is_err() {
                 log!("the app index thread stopped; ignoring folder changes");
             }
@@ -316,7 +398,9 @@ fn watch(changes: Sender<()>) -> Option<RecommendedWatcher> {
         Err(error) => log!("app folder watcher: {error}"),
     };
     notify::recommended_watcher(handler)
-        .inspect_err(|error| log!("can't watch app folders, so new apps need a restart: {error}"))
+        .inspect_err(|error| {
+            log!("can't watch app folders, so new apps show once the panel opens: {error}")
+        })
         .ok()
 }
 
@@ -331,10 +415,14 @@ fn resolve(path: &Path) -> PathBuf {
         .unwrap_or_else(|| path.to_path_buf())
 }
 
-/// Apps write inside their own bundles (updates, caches); only bundles appearing or going
-/// away change the index.
-fn inside_bundle(path: &Path) -> bool {
-    path.ancestors().skip(1).any(is_bundle)
+/// Apps write inside their own bundles (updates, caches), which changes nothing here, unless it's
+/// where they offer apps of their own.
+fn changes_index(path: &Path) -> bool {
+    let Some(bundle) = path.ancestors().skip(1).find(|path| is_bundle(path)) else {
+        return true;
+    };
+    let offered = bundle.join(OFFERED);
+    path == offered || path.parent() == Some(&offered)
 }
 
 fn is_bundle(path: &Path) -> bool {
@@ -446,7 +534,9 @@ fn collect_apps(
             && let Some(name) = localized_name(&path)
                 .or_else(|| Some(path.file_stem()?.to_string_lossy().into_owned()))
         {
+            let offered = path.join(OFFERED);
             apps.push(App { name, path });
+            collect_apps(&offered, 0, apps, cancelled)?;
         } else if depth > 0 {
             collect_apps(&path, depth - 1, apps, cancelled)?;
         }
@@ -455,24 +545,24 @@ fn collect_apps(
 }
 
 /// Matching apps, best first, with their relevance. Ties keep the index's name order.
-fn rank<'a>(
-    apps: &'a [App],
-    usage: &HashMap<PathBuf, Usage>,
-    query: &str,
-    now: u64,
-) -> Vec<(&'a App, u8)> {
+fn rank<'a>(apps: &'a [App], history: &History, query: &str, now: u64) -> Vec<(&'a App, u8)> {
     let mut matcher = Matcher::new(query);
+    let query = folded(query);
+    let picked: HashMap<&Path, Usage> = history
+        .picked
+        .iter()
+        .filter(|(pick, _)| pick.query == query)
+        .map(|(pick, usage)| (pick.path.as_path(), *usage))
+        .collect();
     let mut ranked: Vec<(i32, &App, u8)> = apps
         .iter()
         .filter_map(|app| {
             let score = matcher.score(&app.name)?;
-            let bonus = usage
-                .get(&app.path)
-                // Saturating float-to-int cast; the weight is never negative.
-                .map_or(0, |usage| {
-                    ((usage.weight(now).ln_1p() * 8.0) as i32).min(MAX_FRECENCY_BONUS)
-                });
-            // Frecency orders apps among themselves, but says nothing of how well the name
+            let bonus = |usage: Option<&Usage>| usage.map_or(0, |usage| usage.bonus(now));
+            // Twice, so one recent pick for the query beats an app opened more.
+            let bonus =
+                bonus(history.opened.get(&app.path)) + 2 * bonus(picked.get(app.path.as_path()));
+            // History orders apps among themselves, but says nothing of how well the name
             // matches, which other plugins' results are weighed against.
             Some((score + bonus, app, matcher.relevance(score)))
         })
@@ -490,46 +580,44 @@ fn now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-fn load_usage(path: &Path) -> HashMap<PathBuf, Usage> {
-    match fs::read_to_string(path) {
-        Ok(contents) => parse_usage(&contents),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => HashMap::new(),
+fn load_usage<Key: Remembered>(path: &Path) -> HashMap<Key, Usage> {
+    match read_if_there(path) {
+        Ok(contents) => parse_usage(&contents.unwrap_or_default()),
         Err(error) => {
-            log!("can't read {}: {error}", path.display());
+            log!("{error}");
             HashMap::new()
         }
     }
 }
 
-/// One `count\tlast_opened\tpath` line per app.
-fn parse_usage(contents: &str) -> HashMap<PathBuf, Usage> {
+/// One `count\tlast_opened\t…` line for each key, as `Remembered::line` gives it.
+fn parse_usage<Key: Remembered>(contents: &str) -> HashMap<Key, Usage> {
     contents
         .lines()
         .filter_map(|line| {
             let parsed = parse_usage_line(line);
             if parsed.is_none() {
-                log!("skipping unreadable frecency line: {line:?}");
+                log!("skipping unreadable app history line: {line:?}");
             }
             parsed
         })
         .collect()
 }
 
-fn parse_usage_line(line: &str) -> Option<(PathBuf, Usage)> {
+fn parse_usage_line<Key: Remembered>(line: &str) -> Option<(Key, Usage)> {
     let mut fields = line.splitn(3, '\t');
     let count = fields.next()?.parse().ok()?;
     let last_opened = fields.next()?.parse().ok()?;
-    let path = PathBuf::from(fields.next()?);
-    Some((path, Usage { count, last_opened }))
+    let key = Key::parse(fields.next()?)?;
+    Some((key, Usage { count, last_opened }))
 }
 
-fn serialize_usage(usage: &HashMap<PathBuf, Usage>) -> String {
+fn serialize_usage<Key: Remembered>(usage: &HashMap<Key, Usage>) -> String {
     usage
         .iter()
-        .filter_map(|(path, usage)| {
-            // A line-based file can't hold these; they'd be misread when loaded.
-            let path = path.to_str().filter(|path| !path.contains('\n'))?;
-            Some(format!("{}\t{}\t{path}\n", usage.count, usage.last_opened))
+        .filter_map(|(key, usage)| {
+            let Usage { count, last_opened } = usage;
+            Some(format!("{count}\t{last_opened}\t{}\n", key.line()?))
         })
         .collect()
 }
@@ -549,11 +637,18 @@ mod tests {
             .collect()
     }
 
-    fn ranked_names(apps: &[App], usage: &HashMap<PathBuf, Usage>, query: &str) -> Vec<String> {
-        rank(apps, usage, query, 1_000_000)
+    fn ranked_names(apps: &[App], history: &History, query: &str) -> Vec<String> {
+        rank(apps, history, query, 1_000_000)
             .into_iter()
             .map(|(app, _)| app.name.clone())
             .collect()
+    }
+
+    fn opened(opened: HashMap<PathBuf, Usage>) -> History {
+        History {
+            opened,
+            ..History::default()
+        }
     }
 
     /// The calculator scores 90 for a calculation and 80 for a bare constant such as `pi`.
@@ -570,7 +665,7 @@ mod tests {
             "Visual Studio Code",
         ]);
         let relevance = |query, name: &str| {
-            rank(&installed, &HashMap::new(), query, 1_000_000)
+            rank(&installed, &History::default(), query, 1_000_000)
                 .into_iter()
                 .find(|(app, _)| app.name == name)
                 .map(|(_, relevance)| relevance)
@@ -595,7 +690,7 @@ mod tests {
                 last_opened: 1_000_000,
             },
         )]);
-        let ranked: Vec<(&str, u8)> = rank(&installed, &usage, "e", 1_000_000)
+        let ranked: Vec<(&str, u8)> = rank(&installed, &opened(usage), "e", 1_000_000)
             .into_iter()
             .map(|(app, relevance)| (app.name.as_str(), relevance))
             .collect();
@@ -626,10 +721,8 @@ mod tests {
     /// reports one. fseventsd delivers anywhere from a fraction of a second to tens of seconds
     /// after a change under load, as while other tests create thousands of folders, so only
     /// `app_folders_created_later_are_watched` goes through it.
-    fn fed(root: &Path, changed: ResultsChanged) -> (Apps, Sender<()>) {
-        let (changes, receiver) = mpsc::channel();
-        let plugin = Apps::indexing(vec![root.to_path_buf()], None, changed, None, receiver);
-        (plugin, changes)
+    fn fed(root: &Path, changed: ResultsChanged) -> Apps {
+        Apps::indexing(vec![root.to_path_buf()], None, changed, |_| None)
     }
 
     fn eventually_within(timeout: Duration, mut condition: impl FnMut() -> bool) -> bool {
@@ -663,19 +756,19 @@ mod tests {
     #[test]
     fn prefix_ranks_first() {
         let installed = apps(INSTALLED);
-        let names = ranked_names(&installed, &HashMap::new(), "saf");
+        let names = ranked_names(&installed, &History::default(), "saf");
         assert_eq!(names, ["Safari", "Safe Exam Browser"]);
     }
 
     #[test]
     fn acronym_matches_word_starts() {
         let installed = apps(INSTALLED);
-        let names = ranked_names(&installed, &HashMap::new(), "vsc");
+        let names = ranked_names(&installed, &History::default(), "vsc");
         assert_eq!(
             names.first().map(String::as_str),
             Some("Visual Studio Code")
         );
-        let names = ranked_names(&installed, &HashMap::new(), "ss");
+        let names = ranked_names(&installed, &History::default(), "ss");
         assert_eq!(
             &names[..2],
             ["Screen Sharing", "System Settings"],
@@ -686,16 +779,67 @@ mod tests {
     #[test]
     fn frequently_opened_app_rises() {
         let installed = apps(INSTALLED);
-        let mut usage = HashMap::new();
-        assert_eq!(ranked_names(&installed, &usage, "ma"), ["Mail", "Maps"]);
-        usage.insert(
+        assert_eq!(
+            ranked_names(&installed, &History::default(), "ma"),
+            ["Mail", "Maps"]
+        );
+        let usage = HashMap::from([(
             PathBuf::from("/Applications/Maps.app"),
             Usage {
                 count: 3,
                 last_opened: 1_000_000,
             },
+        )]);
+        assert_eq!(
+            ranked_names(&installed, &opened(usage), "ma"),
+            ["Maps", "Mail"]
         );
-        assert_eq!(ranked_names(&installed, &usage, "ma"), ["Maps", "Mail"]);
+    }
+
+    #[test]
+    fn an_app_picked_for_a_query_rises_for_that_query() {
+        let installed = apps(&["Calculator", "Calendar", "Notes", "Annotate Hosts"]);
+        let app = |name: &str| PathBuf::from(format!("/Applications/{name}.app"));
+        let mut history = opened(HashMap::from([(
+            app("Calculator"),
+            Usage {
+                count: 10_000,
+                last_opened: 1_000_000,
+            },
+        )]));
+        history.record("cal", &app("Calendar"), 1_000_000);
+        assert_eq!(
+            ranked_names(&installed, &history, "Cal"),
+            ["Calendar", "Calculator"],
+            "one pick beats opening another app often"
+        );
+        assert_eq!(
+            ranked_names(&installed, &history, "ca"),
+            ["Calculator", "Calendar"],
+            "another query is as before"
+        );
+        assert_eq!(
+            ranked_names(&installed, &history, "notes"),
+            ["Notes", "Annotate Hosts"]
+        );
+    }
+
+    #[test]
+    fn picks_round_trip() {
+        let pick = |query: &str, path: &str| Pick {
+            query: query.into(),
+            path: path.into(),
+        };
+        let usage = Usage {
+            count: 2,
+            last_opened: 7,
+        };
+        let picked = HashMap::from([
+            (pick("saf", "/Applications/Safari.app"), usage),
+            (pick("tab", "/Applications/Tab\tName.app"), usage),
+        ]);
+        assert_eq!(parse_usage(&serialize_usage(&picked)), picked);
+        assert!(parse_usage::<Pick>("2\t7\tno path\n").is_empty());
     }
 
     #[test]
@@ -709,7 +853,7 @@ mod tests {
             },
         )]);
         assert_eq!(
-            ranked_names(&installed, &usage, "notes"),
+            ranked_names(&installed, &opened(usage), "notes"),
             ["Notes", "Annotate Hosts"]
         );
     }
@@ -746,22 +890,30 @@ mod tests {
                 }
             )])
         );
-        assert!(load_usage(&folder.path().join("missing")).is_empty());
+        assert!(load_usage::<PathBuf>(&folder.path().join("missing")).is_empty());
         Ok(())
     }
 
     #[test]
     fn opening_records_usage() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
-        let path = folder.path().join("frecency");
-        let mut plugin = Apps::watching(Vec::new(), Some(path.clone()), quiet());
+        let mut plugin = Apps::watching(Vec::new(), Some(folder.path().into()), quiet());
         let safari = Path::new("/Applications/Safari.app");
         let open = Action::Open(safari.into());
-        plugin.ran(&open);
-        plugin.ran(&open);
-        assert!(eventually(|| load_usage(&path)
-            .get(safari)
-            .is_some_and(|usage| usage.count == 2)));
+        plugin.ran("saf", &open);
+        plugin.ran("S AF", &open);
+        plugin.ran("web", &open);
+        let picks = |query: &str| Pick {
+            query: query.into(),
+            path: safari.into(),
+        };
+        assert!(eventually(|| {
+            let saved = History::load(folder.path());
+            let count = |usage: Option<&Usage>| usage.map(|usage| usage.count);
+            count(saved.opened.get(safari)) == Some(3)
+                && count(saved.picked.get(&picks("saf"))) == Some(2)
+                && count(saved.picked.get(&picks("web"))) == Some(1)
+        }));
         Ok(())
     }
 
@@ -827,6 +979,24 @@ mod tests {
     }
 
     #[test]
+    fn apps_a_bundle_offers_are_found() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        for folder in [
+            "Xcode.app/Contents/Applications/Instruments.app",
+            "Xcode.app/Contents/Library/Agent.app",
+            "Vendor/Suite.app/Contents/Applications/Tool.app",
+        ] {
+            fs::create_dir_all(root.path().join(folder))?;
+        }
+        let names: Vec<String> = scan_all(&[root.path().to_path_buf()])?
+            .into_iter()
+            .map(|app| app.name)
+            .collect();
+        assert_eq!(names, ["Instruments", "Suite", "Tool", "Xcode"]);
+        Ok(())
+    }
+
+    #[test]
     fn apps_finder_names_alike_take_their_file_names() {
         let app = |name: &str, path: &str| App {
             name: name.into(),
@@ -854,12 +1024,16 @@ mod tests {
     }
 
     #[test]
-    fn ignores_changes_inside_bundles() {
-        assert!(!inside_bundle(Path::new("/Applications/Safari.app")));
-        assert!(!inside_bundle(Path::new("/Applications/Vendor")));
-        assert!(inside_bundle(Path::new(
-            "/Applications/Safari.app/Contents/Info.plist"
-        )));
+    fn ignores_changes_inside_bundles_but_for_apps_they_offer() {
+        let changes = |path: &str| changes_index(&Path::new("/Applications").join(path));
+        assert!(changes("Safari.app"));
+        assert!(changes("Vendor"));
+        assert!(!changes("Safari.app/Contents/Info.plist"));
+        assert!(changes("Xcode.app/Contents/Applications"));
+        assert!(changes("Xcode.app/Contents/Applications/Instruments.app"));
+        assert!(!changes(
+            "Xcode.app/Contents/Applications/Instruments.app/Contents/Info.plist"
+        ));
     }
 
     #[test]
@@ -872,16 +1046,28 @@ mod tests {
                 log!("the test stopped listening");
             }
         });
-        let (mut plugin, changes) = fed(root.path(), changed);
+        let mut plugin = fed(root.path(), changed);
         receiver.recv_timeout(Duration::from_secs(5))?;
         assert_eq!(titles(&mut plugin, "saf"), ["Safari"]);
         assert!(plugin.query("saf").iter().all(
             |item| matches!((&item.icon, &item.action), (Icon::File(icon), Action::Open(app)) if icon == app)
         ), "an app shows its own icon");
         fs::create_dir(root.path().join("Zed.app"))?;
-        changes.send(())?;
+        plugin.changes.send(())?;
         receiver.recv_timeout(Duration::from_secs(5))?;
         assert_eq!(titles(&mut plugin, "zed"), ["Zed"]);
+        Ok(())
+    }
+
+    #[test]
+    fn opening_the_panel_finds_an_app_the_watcher_missed() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir(root.path().join("Safari.app"))?;
+        let mut plugin = fed(root.path(), quiet());
+        assert!(eventually(|| titles(&mut plugin, "saf") == ["Safari"]));
+        fs::create_dir(root.path().join("Zed.app"))?;
+        plugin.shown();
+        assert!(eventually(|| titles(&mut plugin, "zed") == ["Zed"]));
         Ok(())
     }
 
@@ -889,7 +1075,7 @@ mod tests {
     fn a_panic_holding_the_index_loses_no_apps() -> io::Result<()> {
         let root = tempfile::tempdir()?;
         fs::create_dir(root.path().join("Safari.app"))?;
-        let (mut plugin, changes) = fed(root.path(), quiet());
+        let mut plugin = fed(root.path(), quiet());
         assert!(eventually(|| titles(&mut plugin, "saf") == ["Safari"]));
         let held = std::panic::catch_unwind(|| {
             let _held = plugin.index.lock();
@@ -898,7 +1084,7 @@ mod tests {
         assert!(held.is_err() && plugin.index.is_poisoned());
         assert_eq!(titles(&mut plugin, "saf"), ["Safari"]);
         fs::create_dir(root.path().join("Zed.app"))?;
-        changes.send(()).map_err(io::Error::other)?;
+        plugin.changes.send(()).map_err(io::Error::other)?;
         assert!(
             eventually(|| titles(&mut plugin, "zed") == ["Zed"]),
             "rescans still replace the index"
@@ -939,8 +1125,8 @@ mod tests {
         let applications = home.path().join("Applications");
         let mut plugin = Apps::watching(vec![applications.clone()], None, quiet());
         fs::create_dir_all(applications.join("Zed.app"))?;
-        let found = eventually_within(CHECK_MISSING * 2, || titles(&mut plugin, "zed") == ["Zed"]);
-        assert!(found);
+        plugin.shown();
+        assert!(eventually(|| titles(&mut plugin, "zed") == ["Zed"]));
         // Through FSEvents, so it waits as long as a loaded machine can take. A create has once
         // gone unreported while later changes came, so a second app gets a second chance.
         let delivery = Duration::from_secs(60);
@@ -958,12 +1144,13 @@ mod tests {
     fn constant_writes_dont_hold_off_rescans() -> io::Result<()> {
         let root = tempfile::tempdir()?;
         fs::create_dir(root.path().join("Safari.app"))?;
-        let (mut plugin, changes) = fed(root.path(), quiet());
+        let mut plugin = fed(root.path(), quiet());
         assert!(eventually(|| titles(&mut plugin, "saf") == ["Safari"]));
         let stop = Arc::new(AtomicBool::new(false));
         // A change every 100 ms, as an app writing a log inside the folder makes.
         let writer = thread::spawn({
             let stop = stop.clone();
+            let changes = plugin.changes.clone();
             move || {
                 while !stop.load(Ordering::Relaxed) && changes.send(()).is_ok() {
                     thread::sleep(Duration::from_millis(100));
@@ -981,24 +1168,24 @@ mod tests {
     #[test]
     fn opening_trims_an_overfull_history_to_the_cap() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
-        let mut plugin = Apps::watching(Vec::new(), Some(folder.path().join("frecency")), quiet());
-        plugin.usage = (0..MAX_REMEMBERED * 2)
+        let mut plugin = Apps::watching(Vec::new(), Some(folder.path().into()), quiet());
+        plugin.history.opened = (0..MAX_REMEMBERED * 2)
             .map(|index| {
                 let path = PathBuf::from(format!("/Applications/{index}.app"));
                 (path, Usage::default())
             })
             .collect();
-        plugin.ran(&Action::Open("/Applications/Safari.app".into()));
-        assert_eq!(plugin.usage.len(), MAX_REMEMBERED);
+        plugin.ran("saf", &Action::Open("/Applications/Safari.app".into()));
+        assert_eq!(plugin.history.opened.len(), MAX_REMEMBERED);
         Ok(())
     }
 
     #[test]
     fn opening_a_new_app_when_full_keeps_it() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
-        let mut plugin = Apps::watching(Vec::new(), Some(folder.path().join("frecency")), quiet());
+        let mut plugin = Apps::watching(Vec::new(), Some(folder.path().into()), quiet());
         let now = now();
-        plugin.usage = (0..MAX_REMEMBERED)
+        plugin.history.opened = (0..MAX_REMEMBERED)
             .map(|index| {
                 let usage = Usage {
                     count: 2,
@@ -1008,23 +1195,23 @@ mod tests {
             })
             .collect();
         let safari = Path::new("/Applications/Safari.app");
-        plugin.ran(&Action::Open(safari.into()));
-        assert!(plugin.usage.contains_key(safari));
-        assert_eq!(plugin.usage.len(), MAX_REMEMBERED);
+        plugin.ran("saf", &Action::Open(safari.into()));
+        assert!(plugin.history.opened.contains_key(safari));
+        assert_eq!(plugin.history.opened.len(), MAX_REMEMBERED);
         Ok(())
     }
 
     #[test]
     fn a_restarted_plugin_sees_the_last_open_before_it() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
-        let path = folder.path().join("frecency");
         let safari = PathBuf::from("/Applications/Safari.app");
         // As when settings turn apps off and straight back on.
         for opens in 1..=20 {
-            let mut plugin = Apps::watching(Vec::new(), Some(path.clone()), quiet());
-            plugin.ran(&Action::Open(safari.clone()));
+            let mut plugin = Apps::watching(Vec::new(), Some(folder.path().into()), quiet());
+            plugin.ran("saf", &Action::Open(safari.clone()));
             drop(plugin);
-            let count = load_usage(&path).get(&safari).map(|usage| usage.count);
+            let saved = History::load(folder.path());
+            let count = saved.opened.get(&safari).map(|usage| usage.count);
             assert_eq!(count, Some(opens));
         }
         Ok(())

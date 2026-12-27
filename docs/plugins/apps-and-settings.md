@@ -19,11 +19,13 @@ Launcher finds apps in these folders, and in the folders one level inside them:
 - `/System/Library/CoreServices/Applications`, which holds Keychain Access
 - `~/Applications`
 
-Apps show under the names Finder gives them, in your Mac's language. When you install or remove an app, the list catches up within a few seconds.
+It also finds the apps that come inside another, such as Instruments in Xcode.
+
+Apps show under the names Finder gives them, in your Mac's language. When you install or remove an app, the list catches up within a few seconds. Launcher also checks the folders each time you open the panel.
 
 ### Matching
 
-The letters you type must appear in the app's name in order, but not next to each other: `vsc` finds Visual Studio Code. Letters at the start of a word, and letters next to each other, count for more. Case doesn't matter.
+The letters you type must appear in the app's name in order, but not next to each other: `vsc` finds Visual Studio Code. Letters at the start of a word, and letters next to each other, count for more. Case and accents don't matter: `cafe` finds Café.
 
 The panel lists up to 8 apps.
 
@@ -31,9 +33,11 @@ The panel lists up to 8 apps.
 
 Launcher counts how often you open each app from the panel, and when you last did. Between apps that match a query about as well, the one you open more, and more recently, comes first. An app you opened in the last hour gets the biggest lift.
 
+It also remembers what you typed when you opened an app. Open Calendar from `cal`, and `cal` lists Calendar ahead of an app you open more. Other queries aren't affected.
+
 Opening an app never lifts it above a better answer from another plugin, such as the calculator's.
 
-Launcher keeps the counts in `~/.config/launcher/frecency`. To start the counts again, delete the file.
+Launcher keeps the counts in `~/.config/launcher/frecency`, and what you typed in `~/.config/launcher/picks`, each for up to 500 entries. They stay on your Mac. To start again, quit Launcher and delete the files.
 
 ## System Settings
 

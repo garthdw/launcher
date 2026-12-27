@@ -1027,6 +1027,13 @@ impl Launcher {
             .map_or(0, |mut launcher| to_u32(launcher.down()))
     }
 
+    /// The shell is opening the panel, so plugins can catch up with what changed meanwhile.
+    pub fn shown(&self) {
+        if let Some(mut launcher) = self.lock() {
+            launcher.plugins().shown();
+        }
+    }
+
     /// The shell hid the panel, or is about to run an item's action, so plugins drop work for
     /// the query it showed.
     pub fn hidden(&self) {
@@ -1088,7 +1095,9 @@ impl Launcher {
     /// The shell ran an item's action, or an entry of its menu, successfully.
     pub fn ran(&self, choice: Arc<Choice>) {
         if let Some(mut launcher) = self.lock() {
-            launcher.plugins().ran(choice.plugin, &choice.item.action);
+            launcher
+                .plugins()
+                .ran(choice.plugin, &choice.query, &choice.item.action);
         }
     }
 }

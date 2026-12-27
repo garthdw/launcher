@@ -135,6 +135,7 @@ Each [window action](window-management.md) has a hotkey. Set one to `"none"` to 
 | `~/.config/launcher/plugins.lock` | The exact version of each plugin installed from the marketplace. Keep it with your settings to [install the same ones on another Mac](external-plugins/marketplace.md#keep-the-same-plugins-on-every-mac). |
 | `~/.config/launcher/data/` | What external plugins keep, one folder per plugin. |
 | `~/.config/launcher/frecency` | How often and how recently you opened each app. |
+| `~/.config/launcher/picks` | The same for each query you opened an app from. |
 | `~/Library/Caches/dev.dewet.launcher` | Exchange rates and the last check for plugin updates, which Launcher downloads again if they're gone. |
 | The login keychain, service `dev.dewet.launcher` | The Kagi API token. |
 

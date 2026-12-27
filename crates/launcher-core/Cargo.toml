@@ -13,6 +13,7 @@ path = "src/core.rs"
 test-support = []
 
 [dependencies]
+icu_normalizer.workspace = true
 pulldown-cmark.workspace = true
 
 [dev-dependencies]
