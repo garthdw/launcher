@@ -20,10 +20,7 @@ impl Matcher {
     /// Spaces in `query` are ignored, so "studio code" matches as well.
     pub fn new(query: &str) -> Self {
         Self {
-            query: letters(query)
-                .filter(|character| !character.is_whitespace())
-                .map(fold)
-                .collect(),
+            query: folded(query).chars().collect(),
             scratch: Scratch::default(),
         }
     }
@@ -123,6 +120,14 @@ fn contains_in_order(name: &str, query: &[char]) -> bool {
     query
         .iter()
         .all(|letter| letters.any(|character| character == *letter))
+}
+
+/// What a `Matcher` looks for: the same for every way of typing a query that finds the same names.
+pub fn folded(query: &str) -> String {
+    letters(query)
+        .filter(|character| !character.is_whitespace())
+        .map(fold)
+        .collect()
 }
 
 /// The characters of `text`, less accents written as characters of their own.

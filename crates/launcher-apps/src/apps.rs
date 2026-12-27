@@ -1,6 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fs;
+use std::hash::Hash;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -8,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use launcher_core::fuzzy::Matcher;
+use launcher_core::fuzzy::{Matcher, folded};
 use launcher_core::{
     Action, Icon, Item, Plugin, ResultsChanged, config_directory, log, write_whole,
 };
@@ -16,7 +17,11 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
 pub const NAME: &str = "Apps";
 const MAX_RESULTS: usize = 8;
+/// Of the apps opened, and of the queries they were opened from.
 const MAX_REMEMBERED: usize = 500;
+/// The files of `History`, in the config directory.
+const OPENED: &str = "frecency";
+const PICKED: &str = "picks";
 /// Installs and updates touch the folders many times in a burst; rescan once it settles.
 const SETTLE: Duration = Duration::from_millis(500);
 /// A folder that never goes quiet (a helper logging next to its app) still gets rescanned.
@@ -24,6 +29,8 @@ const MAX_SETTLE: Duration = Duration::from_secs(3);
 
 /// Two word starts' worth: frecency reorders close matches but can't overturn a much better one.
 const MAX_FRECENCY_BONUS: i32 = 24;
+/// Twice frecency's, as is its growth, so one recent pick for a query beats an app opened more.
+const MAX_PICKED_BONUS: i32 = 2 * MAX_FRECENCY_BONUS;
 
 const HOUR: u64 = 60 * 60;
 const DAY: u64 = 24 * HOUR;
@@ -51,6 +58,101 @@ impl Usage {
         };
         f64::from(self.count) * recency
     }
+
+    fn bonus(self, growth: f64, max: i32, now: u64) -> i32 {
+        // Saturating float-to-int cast; the weight is never negative.
+        ((self.weight(now).ln_1p() * growth) as i32).min(max)
+    }
+}
+
+/// An app opened from the results for a query.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Pick {
+    /// As `folded` gives it, so with no tabs or line breaks.
+    query: String,
+    path: PathBuf,
+}
+
+/// What a line of a history file counts.
+trait Remembered: Clone + Eq + Hash {
+    fn parse(text: &str) -> Option<Self>;
+
+    /// `None` for one a line can't hold, which would be misread when loaded.
+    fn line(&self) -> Option<String>;
+}
+
+impl Remembered for PathBuf {
+    fn parse(text: &str) -> Option<Self> {
+        Some(Self::from(text))
+    }
+
+    fn line(&self) -> Option<String> {
+        let path = self.to_str().filter(|path| !path.contains('\n'))?;
+        Some(path.to_owned())
+    }
+}
+
+impl Remembered for Pick {
+    fn parse(text: &str) -> Option<Self> {
+        let (query, path) = text.split_once('\t')?;
+        Some(Self {
+            query: query.to_owned(),
+            path: PathBuf::parse(path)?,
+        })
+    }
+
+    fn line(&self) -> Option<String> {
+        Some(format!("{}\t{}", self.query, self.path.line()?))
+    }
+}
+
+/// How often and how recently the user opened each app, over all queries and from each one.
+#[derive(Default)]
+struct History {
+    opened: HashMap<PathBuf, Usage>,
+    picked: HashMap<Pick, Usage>,
+}
+
+impl History {
+    fn load(folder: &Path) -> Self {
+        Self {
+            opened: load_usage(&folder.join(OPENED)),
+            picked: load_usage(&folder.join(PICKED)),
+        }
+    }
+
+    fn record(&mut self, query: &str, path: &Path, now: u64) {
+        record(&mut self.opened, path.to_path_buf(), now);
+        let pick = Pick {
+            query: folded(query),
+            path: path.to_path_buf(),
+        };
+        record(&mut self.picked, pick, now);
+    }
+
+    fn serialize(&self) -> Saved {
+        Saved {
+            opened: serialize_usage(&self.opened),
+            picked: serialize_usage(&self.picked),
+        }
+    }
+}
+
+/// Counts an opening, forgetting the weakest of the others over the cap.
+fn record<Key: Remembered>(usage: &mut HashMap<Key, Usage>, key: Key, now: u64) {
+    let entry = usage.entry(key.clone()).or_default();
+    entry.count = entry.count.saturating_add(1);
+    entry.last_opened = now;
+    // A loop: a loaded history can already be over the cap.
+    while usage.len() > MAX_REMEMBERED
+        && let Some(weakest) = usage
+            .iter()
+            .filter(|(remembered, _)| **remembered != key)
+            .min_by(|left, right| left.1.weight(now).total_cmp(&right.1.weight(now)))
+            .map(|(remembered, _)| remembered.clone())
+    {
+        usage.remove(&weakest);
+    }
 }
 
 /// Searches application bundles by name, ranked by match quality and frecency.
@@ -58,7 +160,7 @@ pub struct Apps {
     /// The index thread holds it weakly, and stops once it's dropped. Each scan replaces it
     /// whole, so a panic while it's locked can't leave it half-written: it's used even poisoned.
     index: Arc<Mutex<Vec<App>>>,
-    usage: HashMap<PathBuf, Usage>,
+    history: History,
     saver: Option<Saver>,
     /// Has the index thread rescan. It wakes and ends once this and the watcher's are dropped.
     changes: Sender<()>,
@@ -67,39 +169,42 @@ pub struct Apps {
 }
 
 impl Apps {
-    /// Indexes the app folders in the background and keeps the index current, with frecency
+    /// Indexes the app folders in the background and keeps the index current, with the history
     /// kept in the config directory. Calls `changed` when a scan changes the index.
     pub fn start(changed: ResultsChanged) -> Self {
-        let frecency_path = config_directory().map(|directory| directory.join("frecency"));
-        if frecency_path.is_none() {
+        let history_folder = config_directory();
+        if history_folder.is_none() {
             log!("no home folder, so apps are ranked without frecency");
         }
-        Self::watching(app_folders(), frecency_path, changed)
+        Self::watching(app_folders(), history_folder, changed)
     }
 
-    /// Without a `frecency_path`, apps are ranked by match alone.
+    /// Without a `history_folder`, apps are ranked by match alone.
     fn watching(
         roots: Vec<PathBuf>,
-        frecency_path: Option<PathBuf>,
+        history_folder: Option<PathBuf>,
         changed: ResultsChanged,
     ) -> Self {
         let (sender, receiver) = mpsc::channel();
         let watcher = watch(sender.clone()).map(|watcher| Arc::new(Mutex::new(watcher)));
-        Self::indexing(roots, frecency_path, changed, watcher, (sender, receiver))
+        Self::indexing(roots, history_folder, changed, watcher, (sender, receiver))
     }
 
     /// Rescans after each burst of `changes`, which the plugin sends when the panel opens, and
     /// `watcher`, if any, once `keep_index` has it watch the roots.
     fn indexing(
         roots: Vec<PathBuf>,
-        frecency_path: Option<PathBuf>,
+        history_folder: Option<PathBuf>,
         changed: ResultsChanged,
         watcher: Option<Arc<Mutex<RecommendedWatcher>>>,
         (changes, receiver): (Sender<()>, Receiver<()>),
     ) -> Self {
         let roots: Vec<PathBuf> = roots.iter().map(|root| resolve(root)).collect();
-        let usage = frecency_path.as_deref().map(load_usage).unwrap_or_default();
-        let saver = frecency_path.map(Saver::start);
+        let history = history_folder
+            .as_deref()
+            .map(History::load)
+            .unwrap_or_default();
+        let saver = history_folder.map(Saver::start);
         let index = Arc::new(Mutex::new(Vec::new()));
         // Last, so a panic starting the plugin can't leave the scan running.
         thread::spawn({
@@ -111,7 +216,7 @@ impl Apps {
         });
         Self {
             index,
-            usage,
+            history,
             saver,
             changes,
             _watcher: watcher,
@@ -126,7 +231,7 @@ impl Plugin for Apps {
 
     fn query(&mut self, query: &str) -> Vec<Item> {
         let index = self.index.lock().unwrap_or_else(PoisonError::into_inner);
-        rank(&index, &self.usage, query, now())
+        rank(&index, &self.history, query, now())
             .into_iter()
             .take(MAX_RESULTS)
             .map(|(app, relevance)| Item {
@@ -151,47 +256,42 @@ impl Plugin for Apps {
         }
     }
 
-    fn ran(&mut self, _query: &str, action: &Action) {
+    fn ran(&mut self, query: &str, action: &Action) {
         let (Action::Open(path), Some(saver)) = (action, &self.saver) else {
             return;
         };
-        let now = now();
-        let usage = self.usage.entry(path.to_path_buf()).or_default();
-        usage.count = usage.count.saturating_add(1);
-        usage.last_opened = now;
-        // A loop: a loaded history can already be over the cap.
-        while self.usage.len() > MAX_REMEMBERED
-            && let Some(weakest) = self
-                .usage
-                .iter()
-                .filter(|(remembered, _)| remembered.as_path() != path)
-                .min_by(|left, right| left.1.weight(now).total_cmp(&right.1.weight(now)))
-                .map(|(path, _)| path.clone())
-        {
-            self.usage.remove(&weakest);
-        }
-        saver.save(serialize_usage(&self.usage));
+        self.history.record(query, path, now());
+        saver.save(self.history.serialize());
     }
 }
 
-/// Writes frecency on its own thread, in order, so a later save can't land before an earlier
+/// The contents of the history's files.
+struct Saved {
+    opened: String,
+    picked: String,
+}
+
+/// Writes the history on its own thread, in order, so a later save can't land before an earlier
 /// one. Dropping it waits for the saves queued, so a plugin started next, as when settings turn
-/// apps off and on again, reads them; each is a small file.
+/// apps off and on again, reads them; each is two small files.
 struct Saver {
-    sender: Sender<String>,
+    sender: Sender<Saved>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Saver {
-    fn start(path: PathBuf) -> Self {
-        let (sender, receiver) = mpsc::channel::<String>();
+    fn start(folder: PathBuf) -> Self {
+        let (sender, receiver) = mpsc::channel::<Saved>();
         let thread = thread::spawn(move || {
-            while let Ok(contents) = receiver.recv() {
+            while let Ok(saved) = receiver.recv() {
                 // Each save is the whole history, so only the newest queued one needs writing;
                 // a drop then waits for one write at most.
-                let contents = receiver.try_iter().last().unwrap_or(contents);
-                if let Err(error) = write_whole(&path, &contents) {
-                    log!("can't save {}: {error}", path.display());
+                let saved = receiver.try_iter().last().unwrap_or(saved);
+                for (file, contents) in [(OPENED, saved.opened), (PICKED, saved.picked)] {
+                    let path = folder.join(file);
+                    if let Err(error) = write_whole(&path, &contents) {
+                        log!("can't save {}: {error}", path.display());
+                    }
                 }
             }
         });
@@ -201,9 +301,9 @@ impl Saver {
         }
     }
 
-    fn save(&self, contents: String) {
-        if self.sender.send(contents).is_err() {
-            log!("the frecency writer stopped; not saving");
+    fn save(&self, saved: Saved) {
+        if self.sender.send(saved).is_err() {
+            log!("the app history writer stopped; not saving");
         }
     }
 }
@@ -216,7 +316,7 @@ impl Drop for Saver {
         if let Some(thread) = self.thread.take()
             && thread.join().is_err()
         {
-            log!("the frecency writer panicked");
+            log!("the app history writer panicked");
         }
     }
 }
@@ -445,24 +545,24 @@ fn collect_apps(
 }
 
 /// Matching apps, best first, with their relevance. Ties keep the index's name order.
-fn rank<'a>(
-    apps: &'a [App],
-    usage: &HashMap<PathBuf, Usage>,
-    query: &str,
-    now: u64,
-) -> Vec<(&'a App, u8)> {
+fn rank<'a>(apps: &'a [App], history: &History, query: &str, now: u64) -> Vec<(&'a App, u8)> {
     let mut matcher = Matcher::new(query);
+    let query = folded(query);
+    let picked: HashMap<&Path, Usage> = history
+        .picked
+        .iter()
+        .filter(|(pick, _)| pick.query == query)
+        .map(|(pick, usage)| (pick.path.as_path(), *usage))
+        .collect();
     let mut ranked: Vec<(i32, &App, u8)> = apps
         .iter()
         .filter_map(|app| {
             let score = matcher.score(&app.name)?;
-            let bonus = usage
-                .get(&app.path)
-                // Saturating float-to-int cast; the weight is never negative.
-                .map_or(0, |usage| {
-                    ((usage.weight(now).ln_1p() * 8.0) as i32).min(MAX_FRECENCY_BONUS)
-                });
-            // Frecency orders apps among themselves, but says nothing of how well the name
+            let frecency = history.opened.get(&app.path);
+            let picks = picked.get(app.path.as_path());
+            let bonus = frecency.map_or(0, |usage| usage.bonus(8.0, MAX_FRECENCY_BONUS, now))
+                + picks.map_or(0, |usage| usage.bonus(16.0, MAX_PICKED_BONUS, now));
+            // History orders apps among themselves, but says nothing of how well the name
             // matches, which other plugins' results are weighed against.
             Some((score + bonus, app, matcher.relevance(score)))
         })
@@ -480,7 +580,7 @@ fn now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-fn load_usage(path: &Path) -> HashMap<PathBuf, Usage> {
+fn load_usage<Key: Remembered>(path: &Path) -> HashMap<Key, Usage> {
     match fs::read_to_string(path) {
         Ok(contents) => parse_usage(&contents),
         Err(error) if error.kind() == io::ErrorKind::NotFound => HashMap::new(),
@@ -491,35 +591,34 @@ fn load_usage(path: &Path) -> HashMap<PathBuf, Usage> {
     }
 }
 
-/// One `count\tlast_opened\tpath` line per app.
-fn parse_usage(contents: &str) -> HashMap<PathBuf, Usage> {
+/// One `count\tlast_opened\t…` line for each key, as `Remembered::line` gives it.
+fn parse_usage<Key: Remembered>(contents: &str) -> HashMap<Key, Usage> {
     contents
         .lines()
         .filter_map(|line| {
             let parsed = parse_usage_line(line);
             if parsed.is_none() {
-                log!("skipping unreadable frecency line: {line:?}");
+                log!("skipping unreadable app history line: {line:?}");
             }
             parsed
         })
         .collect()
 }
 
-fn parse_usage_line(line: &str) -> Option<(PathBuf, Usage)> {
+fn parse_usage_line<Key: Remembered>(line: &str) -> Option<(Key, Usage)> {
     let mut fields = line.splitn(3, '\t');
     let count = fields.next()?.parse().ok()?;
     let last_opened = fields.next()?.parse().ok()?;
-    let path = PathBuf::from(fields.next()?);
-    Some((path, Usage { count, last_opened }))
+    let key = Key::parse(fields.next()?)?;
+    Some((key, Usage { count, last_opened }))
 }
 
-fn serialize_usage(usage: &HashMap<PathBuf, Usage>) -> String {
+fn serialize_usage<Key: Remembered>(usage: &HashMap<Key, Usage>) -> String {
     usage
         .iter()
-        .filter_map(|(path, usage)| {
-            // A line-based file can't hold these; they'd be misread when loaded.
-            let path = path.to_str().filter(|path| !path.contains('\n'))?;
-            Some(format!("{}\t{}\t{path}\n", usage.count, usage.last_opened))
+        .filter_map(|(key, usage)| {
+            let Usage { count, last_opened } = usage;
+            Some(format!("{count}\t{last_opened}\t{}\n", key.line()?))
         })
         .collect()
 }
@@ -539,11 +638,18 @@ mod tests {
             .collect()
     }
 
-    fn ranked_names(apps: &[App], usage: &HashMap<PathBuf, Usage>, query: &str) -> Vec<String> {
-        rank(apps, usage, query, 1_000_000)
+    fn ranked_names(apps: &[App], history: &History, query: &str) -> Vec<String> {
+        rank(apps, history, query, 1_000_000)
             .into_iter()
             .map(|(app, _)| app.name.clone())
             .collect()
+    }
+
+    fn opened(opened: HashMap<PathBuf, Usage>) -> History {
+        History {
+            opened,
+            ..History::default()
+        }
     }
 
     /// The calculator scores 90 for a calculation and 80 for a bare constant such as `pi`.
@@ -560,7 +666,7 @@ mod tests {
             "Visual Studio Code",
         ]);
         let relevance = |query, name: &str| {
-            rank(&installed, &HashMap::new(), query, 1_000_000)
+            rank(&installed, &History::default(), query, 1_000_000)
                 .into_iter()
                 .find(|(app, _)| app.name == name)
                 .map(|(_, relevance)| relevance)
@@ -585,7 +691,7 @@ mod tests {
                 last_opened: 1_000_000,
             },
         )]);
-        let ranked: Vec<(&str, u8)> = rank(&installed, &usage, "e", 1_000_000)
+        let ranked: Vec<(&str, u8)> = rank(&installed, &opened(usage), "e", 1_000_000)
             .into_iter()
             .map(|(app, relevance)| (app.name.as_str(), relevance))
             .collect();
@@ -659,19 +765,19 @@ mod tests {
     #[test]
     fn prefix_ranks_first() {
         let installed = apps(INSTALLED);
-        let names = ranked_names(&installed, &HashMap::new(), "saf");
+        let names = ranked_names(&installed, &History::default(), "saf");
         assert_eq!(names, ["Safari", "Safe Exam Browser"]);
     }
 
     #[test]
     fn acronym_matches_word_starts() {
         let installed = apps(INSTALLED);
-        let names = ranked_names(&installed, &HashMap::new(), "vsc");
+        let names = ranked_names(&installed, &History::default(), "vsc");
         assert_eq!(
             names.first().map(String::as_str),
             Some("Visual Studio Code")
         );
-        let names = ranked_names(&installed, &HashMap::new(), "ss");
+        let names = ranked_names(&installed, &History::default(), "ss");
         assert_eq!(
             &names[..2],
             ["Screen Sharing", "System Settings"],
@@ -682,16 +788,67 @@ mod tests {
     #[test]
     fn frequently_opened_app_rises() {
         let installed = apps(INSTALLED);
-        let mut usage = HashMap::new();
-        assert_eq!(ranked_names(&installed, &usage, "ma"), ["Mail", "Maps"]);
-        usage.insert(
+        assert_eq!(
+            ranked_names(&installed, &History::default(), "ma"),
+            ["Mail", "Maps"]
+        );
+        let usage = HashMap::from([(
             PathBuf::from("/Applications/Maps.app"),
             Usage {
                 count: 3,
                 last_opened: 1_000_000,
             },
+        )]);
+        assert_eq!(
+            ranked_names(&installed, &opened(usage), "ma"),
+            ["Maps", "Mail"]
         );
-        assert_eq!(ranked_names(&installed, &usage, "ma"), ["Maps", "Mail"]);
+    }
+
+    #[test]
+    fn an_app_picked_for_a_query_rises_for_that_query() {
+        let installed = apps(&["Calculator", "Calendar", "Notes", "Annotate Hosts"]);
+        let app = |name: &str| PathBuf::from(format!("/Applications/{name}.app"));
+        let mut history = opened(HashMap::from([(
+            app("Calculator"),
+            Usage {
+                count: 10_000,
+                last_opened: 1_000_000,
+            },
+        )]));
+        history.record("cal", &app("Calendar"), 1_000_000);
+        assert_eq!(
+            ranked_names(&installed, &history, "Cal"),
+            ["Calendar", "Calculator"],
+            "one pick beats opening another app often"
+        );
+        assert_eq!(
+            ranked_names(&installed, &history, "ca"),
+            ["Calculator", "Calendar"],
+            "another query is as before"
+        );
+        assert_eq!(
+            ranked_names(&installed, &history, "notes"),
+            ["Notes", "Annotate Hosts"]
+        );
+    }
+
+    #[test]
+    fn picks_round_trip() {
+        let pick = |query: &str, path: &str| Pick {
+            query: query.into(),
+            path: path.into(),
+        };
+        let usage = Usage {
+            count: 2,
+            last_opened: 7,
+        };
+        let picked = HashMap::from([
+            (pick("saf", "/Applications/Safari.app"), usage),
+            (pick("tab", "/Applications/Tab\tName.app"), usage),
+        ]);
+        assert_eq!(parse_usage(&serialize_usage(&picked)), picked);
+        assert!(parse_usage::<Pick>("2\t7\tno path\n").is_empty());
     }
 
     #[test]
@@ -705,7 +862,7 @@ mod tests {
             },
         )]);
         assert_eq!(
-            ranked_names(&installed, &usage, "notes"),
+            ranked_names(&installed, &opened(usage), "notes"),
             ["Notes", "Annotate Hosts"]
         );
     }
@@ -742,22 +899,30 @@ mod tests {
                 }
             )])
         );
-        assert!(load_usage(&folder.path().join("missing")).is_empty());
+        assert!(load_usage::<PathBuf>(&folder.path().join("missing")).is_empty());
         Ok(())
     }
 
     #[test]
     fn opening_records_usage() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
-        let path = folder.path().join("frecency");
-        let mut plugin = Apps::watching(Vec::new(), Some(path.clone()), quiet());
+        let mut plugin = Apps::watching(Vec::new(), Some(folder.path().into()), quiet());
         let safari = Path::new("/Applications/Safari.app");
         let open = Action::Open(safari.into());
         plugin.ran("saf", &open);
-        plugin.ran("saf", &open);
-        assert!(eventually(|| load_usage(&path)
-            .get(safari)
-            .is_some_and(|usage| usage.count == 2)));
+        plugin.ran("S AF", &open);
+        plugin.ran("web", &open);
+        let picks = |query: &str| Pick {
+            query: query.into(),
+            path: safari.into(),
+        };
+        assert!(eventually(|| {
+            let saved = History::load(folder.path());
+            let count = |usage: Option<&Usage>| usage.map(|usage| usage.count);
+            count(saved.opened.get(safari)) == Some(3)
+                && count(saved.picked.get(&picks("saf"))) == Some(2)
+                && count(saved.picked.get(&picks("web"))) == Some(1)
+        }));
         Ok(())
     }
 
@@ -1007,24 +1172,24 @@ mod tests {
     #[test]
     fn opening_trims_an_overfull_history_to_the_cap() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
-        let mut plugin = Apps::watching(Vec::new(), Some(folder.path().join("frecency")), quiet());
-        plugin.usage = (0..MAX_REMEMBERED * 2)
+        let mut plugin = Apps::watching(Vec::new(), Some(folder.path().into()), quiet());
+        plugin.history.opened = (0..MAX_REMEMBERED * 2)
             .map(|index| {
                 let path = PathBuf::from(format!("/Applications/{index}.app"));
                 (path, Usage::default())
             })
             .collect();
         plugin.ran("saf", &Action::Open("/Applications/Safari.app".into()));
-        assert_eq!(plugin.usage.len(), MAX_REMEMBERED);
+        assert_eq!(plugin.history.opened.len(), MAX_REMEMBERED);
         Ok(())
     }
 
     #[test]
     fn opening_a_new_app_when_full_keeps_it() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
-        let mut plugin = Apps::watching(Vec::new(), Some(folder.path().join("frecency")), quiet());
+        let mut plugin = Apps::watching(Vec::new(), Some(folder.path().into()), quiet());
         let now = now();
-        plugin.usage = (0..MAX_REMEMBERED)
+        plugin.history.opened = (0..MAX_REMEMBERED)
             .map(|index| {
                 let usage = Usage {
                     count: 2,
@@ -1035,22 +1200,22 @@ mod tests {
             .collect();
         let safari = Path::new("/Applications/Safari.app");
         plugin.ran("saf", &Action::Open(safari.into()));
-        assert!(plugin.usage.contains_key(safari));
-        assert_eq!(plugin.usage.len(), MAX_REMEMBERED);
+        assert!(plugin.history.opened.contains_key(safari));
+        assert_eq!(plugin.history.opened.len(), MAX_REMEMBERED);
         Ok(())
     }
 
     #[test]
     fn a_restarted_plugin_sees_the_last_open_before_it() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
-        let path = folder.path().join("frecency");
         let safari = PathBuf::from("/Applications/Safari.app");
         // As when settings turn apps off and straight back on.
         for opens in 1..=20 {
-            let mut plugin = Apps::watching(Vec::new(), Some(path.clone()), quiet());
+            let mut plugin = Apps::watching(Vec::new(), Some(folder.path().into()), quiet());
             plugin.ran("saf", &Action::Open(safari.clone()));
             drop(plugin);
-            let count = load_usage(&path).get(&safari).map(|usage| usage.count);
+            let saved = History::load(folder.path());
+            let count = saved.opened.get(&safari).map(|usage| usage.count);
             assert_eq!(count, Some(opens));
         }
         Ok(())

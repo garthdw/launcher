@@ -33,9 +33,11 @@ The panel lists up to 8 apps.
 
 Launcher counts how often you open each app from the panel, and when you last did. Between apps that match a query about as well, the one you open more, and more recently, comes first. An app you opened in the last hour gets the biggest lift.
 
+It also remembers what you typed when you opened an app. Open Calendar from `cal`, and `cal` lists Calendar ahead of an app you open more. Other queries aren't affected.
+
 Opening an app never lifts it above a better answer from another plugin, such as the calculator's.
 
-Launcher keeps the counts in `~/.config/launcher/frecency`. To start the counts again, delete the file.
+Launcher keeps the counts in `~/.config/launcher/frecency`, and what you typed in `~/.config/launcher/picks`, each for up to 500 entries. They stay on your Mac. To start again, quit Launcher and delete the files.
 
 ## System Settings
 
