@@ -30,6 +30,9 @@ const MAX_SETTLE: Duration = Duration::from_secs(3);
 /// Two word starts' worth: frecency reorders close matches but can't overturn a much better one.
 const MAX_FRECENCY_BONUS: i32 = 24;
 
+/// Where a bundle keeps the apps it offers as its own, such as Xcode's Instruments.
+const OFFERED: &str = "Contents/Applications";
+
 const HOUR: u64 = 60 * 60;
 const DAY: u64 = 24 * HOUR;
 const WEEK: u64 = 7 * DAY;
@@ -386,7 +389,7 @@ fn keep_index(
 /// A watcher that tells `changes` of bundles appearing or going away; `keep_index` adds the roots.
 fn watch(changes: Sender<()>) -> Option<RecommendedWatcher> {
     let handler = move |result: notify::Result<notify::Event>| match result {
-        Ok(event) if event.paths.iter().any(|path| !inside_bundle(path)) => {
+        Ok(event) if event.paths.iter().any(|path| changes_index(path)) => {
             if changes.send(()).is_err() {
                 log!("the app index thread stopped; ignoring folder changes");
             }
@@ -412,10 +415,14 @@ fn resolve(path: &Path) -> PathBuf {
         .unwrap_or_else(|| path.to_path_buf())
 }
 
-/// Apps write inside their own bundles (updates, caches); only bundles appearing or going
-/// away change the index.
-fn inside_bundle(path: &Path) -> bool {
-    path.ancestors().skip(1).any(is_bundle)
+/// Apps write inside their own bundles (updates, caches), which changes nothing here, unless it's
+/// where they offer apps of their own.
+fn changes_index(path: &Path) -> bool {
+    let Some(bundle) = path.ancestors().skip(1).find(|path| is_bundle(path)) else {
+        return true;
+    };
+    let offered = bundle.join(OFFERED);
+    path == offered || path.parent() == Some(&offered)
 }
 
 fn is_bundle(path: &Path) -> bool {
@@ -527,8 +534,7 @@ fn collect_apps(
             && let Some(name) = localized_name(&path)
                 .or_else(|| Some(path.file_stem()?.to_string_lossy().into_owned()))
         {
-            // Apps a bundle offers as its own, such as Xcode's Instruments.
-            let offered = path.join("Contents/Applications");
+            let offered = path.join(OFFERED);
             apps.push(App { name, path });
             collect_apps(&offered, 0, apps, cancelled)?;
         } else if depth > 0 {
@@ -1018,12 +1024,16 @@ mod tests {
     }
 
     #[test]
-    fn ignores_changes_inside_bundles() {
-        assert!(!inside_bundle(Path::new("/Applications/Safari.app")));
-        assert!(!inside_bundle(Path::new("/Applications/Vendor")));
-        assert!(inside_bundle(Path::new(
-            "/Applications/Safari.app/Contents/Info.plist"
-        )));
+    fn ignores_changes_inside_bundles_but_for_apps_they_offer() {
+        let changes = |path: &str| changes_index(&Path::new("/Applications").join(path));
+        assert!(changes("Safari.app"));
+        assert!(changes("Vendor"));
+        assert!(!changes("Safari.app/Contents/Info.plist"));
+        assert!(changes("Xcode.app/Contents/Applications"));
+        assert!(changes("Xcode.app/Contents/Applications/Instruments.app"));
+        assert!(!changes(
+            "Xcode.app/Contents/Applications/Instruments.app/Contents/Info.plist"
+        ));
     }
 
     #[test]
