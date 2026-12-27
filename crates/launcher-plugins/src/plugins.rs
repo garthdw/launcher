@@ -377,11 +377,6 @@ impl Launcher {
         self.selection.confirming(Instant::now())
     }
 
-    /// The shell is opening the panel.
-    pub fn shown(&mut self) {
-        self.plugins.shown();
-    }
-
     /// The shell hid the panel, or is about to run an item's action.
     /// Plugins drop work for the query shown, so its results are asked for again when the panel
     /// comes back.

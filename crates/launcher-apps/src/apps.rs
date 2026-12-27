@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use launcher_core::fuzzy::{Matcher, folded};
 use launcher_core::{
-    Action, Icon, Item, Plugin, ResultsChanged, config_directory, log, write_whole,
+    Action, Icon, Item, Plugin, ResultsChanged, config_directory, log, read_if_there, write_whole,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
@@ -29,8 +29,6 @@ const MAX_SETTLE: Duration = Duration::from_secs(3);
 
 /// Two word starts' worth: frecency reorders close matches but can't overturn a much better one.
 const MAX_FRECENCY_BONUS: i32 = 24;
-/// Twice frecency's, as is its growth, so one recent pick for a query beats an app opened more.
-const MAX_PICKED_BONUS: i32 = 2 * MAX_FRECENCY_BONUS;
 
 const HOUR: u64 = 60 * 60;
 const DAY: u64 = 24 * HOUR;
@@ -59,9 +57,9 @@ impl Usage {
         f64::from(self.count) * recency
     }
 
-    fn bonus(self, growth: f64, max: i32, now: u64) -> i32 {
+    fn bonus(self, now: u64) -> i32 {
         // Saturating float-to-int cast; the weight is never negative.
-        ((self.weight(now).ln_1p() * growth) as i32).min(max)
+        ((self.weight(now).ln_1p() * 8.0) as i32).min(MAX_FRECENCY_BONUS)
     }
 }
 
@@ -131,10 +129,10 @@ impl History {
     }
 
     fn serialize(&self) -> Saved {
-        Saved {
-            opened: serialize_usage(&self.opened),
-            picked: serialize_usage(&self.picked),
-        }
+        [
+            (OPENED, serialize_usage(&self.opened)),
+            (PICKED, serialize_usage(&self.picked)),
+        ]
     }
 }
 
@@ -185,20 +183,19 @@ impl Apps {
         history_folder: Option<PathBuf>,
         changed: ResultsChanged,
     ) -> Self {
-        let (sender, receiver) = mpsc::channel();
-        let watcher = watch(sender.clone()).map(|watcher| Arc::new(Mutex::new(watcher)));
-        Self::indexing(roots, history_folder, changed, watcher, (sender, receiver))
+        Self::indexing(roots, history_folder, changed, watch)
     }
 
-    /// Rescans after each burst of `changes`, which the plugin sends when the panel opens, and
-    /// `watcher`, if any, once `keep_index` has it watch the roots.
+    /// Rescans after each burst of changes, which the plugin sends when the panel opens, and the
+    /// watcher `watch` makes, if any, once `keep_index` has it watch the roots.
     fn indexing(
         roots: Vec<PathBuf>,
         history_folder: Option<PathBuf>,
         changed: ResultsChanged,
-        watcher: Option<Arc<Mutex<RecommendedWatcher>>>,
-        (changes, receiver): (Sender<()>, Receiver<()>),
+        watch: impl FnOnce(Sender<()>) -> Option<RecommendedWatcher>,
     ) -> Self {
+        let (changes, receiver) = mpsc::channel();
+        let watcher = watch(changes.clone()).map(|watcher| Arc::new(Mutex::new(watcher)));
         let roots: Vec<PathBuf> = roots.iter().map(|root| resolve(root)).collect();
         let history = history_folder
             .as_deref()
@@ -265,11 +262,8 @@ impl Plugin for Apps {
     }
 }
 
-/// The contents of the history's files.
-struct Saved {
-    opened: String,
-    picked: String,
-}
+/// The history's files: their names and contents.
+type Saved = [(&'static str, String); 2];
 
 /// Writes the history on its own thread, in order, so a later save can't land before an earlier
 /// one. Dropping it waits for the saves queued, so a plugin started next, as when settings turn
@@ -287,7 +281,7 @@ impl Saver {
                 // Each save is the whole history, so only the newest queued one needs writing;
                 // a drop then waits for one write at most.
                 let saved = receiver.try_iter().last().unwrap_or(saved);
-                for (file, contents) in [(OPENED, saved.opened), (PICKED, saved.picked)] {
+                for (file, contents) in saved {
                     let path = folder.join(file);
                     if let Err(error) = write_whole(&path, &contents) {
                         log!("can't save {}: {error}", path.display());
@@ -558,10 +552,10 @@ fn rank<'a>(apps: &'a [App], history: &History, query: &str, now: u64) -> Vec<(&
         .iter()
         .filter_map(|app| {
             let score = matcher.score(&app.name)?;
-            let frecency = history.opened.get(&app.path);
-            let picks = picked.get(app.path.as_path());
-            let bonus = frecency.map_or(0, |usage| usage.bonus(8.0, MAX_FRECENCY_BONUS, now))
-                + picks.map_or(0, |usage| usage.bonus(16.0, MAX_PICKED_BONUS, now));
+            let bonus = |usage: Option<&Usage>| usage.map_or(0, |usage| usage.bonus(now));
+            // Twice, so one recent pick for the query beats an app opened more.
+            let bonus =
+                bonus(history.opened.get(&app.path)) + 2 * bonus(picked.get(app.path.as_path()));
             // History orders apps among themselves, but says nothing of how well the name
             // matches, which other plugins' results are weighed against.
             Some((score + bonus, app, matcher.relevance(score)))
@@ -581,11 +575,10 @@ fn now() -> u64 {
 }
 
 fn load_usage<Key: Remembered>(path: &Path) -> HashMap<Key, Usage> {
-    match fs::read_to_string(path) {
-        Ok(contents) => parse_usage(&contents),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => HashMap::new(),
+    match read_if_there(path) {
+        Ok(contents) => parse_usage(&contents.unwrap_or_default()),
         Err(error) => {
-            log!("can't read {}: {error}", path.display());
+            log!("{error}");
             HashMap::new()
         }
     }
@@ -722,16 +715,8 @@ mod tests {
     /// reports one. fseventsd delivers anywhere from a fraction of a second to tens of seconds
     /// after a change under load, as while other tests create thousands of folders, so only
     /// `app_folders_created_later_are_watched` goes through it.
-    fn fed(root: &Path, changed: ResultsChanged) -> (Apps, Sender<()>) {
-        let (changes, receiver) = mpsc::channel();
-        let plugin = Apps::indexing(
-            vec![root.to_path_buf()],
-            None,
-            changed,
-            None,
-            (changes.clone(), receiver),
-        );
-        (plugin, changes)
+    fn fed(root: &Path, changed: ResultsChanged) -> Apps {
+        Apps::indexing(vec![root.to_path_buf()], None, changed, |_| None)
     }
 
     fn eventually_within(timeout: Duration, mut condition: impl FnMut() -> bool) -> bool {
@@ -1051,14 +1036,14 @@ mod tests {
                 log!("the test stopped listening");
             }
         });
-        let (mut plugin, changes) = fed(root.path(), changed);
+        let mut plugin = fed(root.path(), changed);
         receiver.recv_timeout(Duration::from_secs(5))?;
         assert_eq!(titles(&mut plugin, "saf"), ["Safari"]);
         assert!(plugin.query("saf").iter().all(
             |item| matches!((&item.icon, &item.action), (Icon::File(icon), Action::Open(app)) if icon == app)
         ), "an app shows its own icon");
         fs::create_dir(root.path().join("Zed.app"))?;
-        changes.send(())?;
+        plugin.changes.send(())?;
         receiver.recv_timeout(Duration::from_secs(5))?;
         assert_eq!(titles(&mut plugin, "zed"), ["Zed"]);
         Ok(())
@@ -1068,7 +1053,7 @@ mod tests {
     fn opening_the_panel_finds_an_app_the_watcher_missed() -> io::Result<()> {
         let root = tempfile::tempdir()?;
         fs::create_dir(root.path().join("Safari.app"))?;
-        let (mut plugin, _changes) = fed(root.path(), quiet());
+        let mut plugin = fed(root.path(), quiet());
         assert!(eventually(|| titles(&mut plugin, "saf") == ["Safari"]));
         fs::create_dir(root.path().join("Zed.app"))?;
         plugin.shown();
@@ -1080,7 +1065,7 @@ mod tests {
     fn a_panic_holding_the_index_loses_no_apps() -> io::Result<()> {
         let root = tempfile::tempdir()?;
         fs::create_dir(root.path().join("Safari.app"))?;
-        let (mut plugin, changes) = fed(root.path(), quiet());
+        let mut plugin = fed(root.path(), quiet());
         assert!(eventually(|| titles(&mut plugin, "saf") == ["Safari"]));
         let held = std::panic::catch_unwind(|| {
             let _held = plugin.index.lock();
@@ -1089,7 +1074,7 @@ mod tests {
         assert!(held.is_err() && plugin.index.is_poisoned());
         assert_eq!(titles(&mut plugin, "saf"), ["Safari"]);
         fs::create_dir(root.path().join("Zed.app"))?;
-        changes.send(()).map_err(io::Error::other)?;
+        plugin.changes.send(()).map_err(io::Error::other)?;
         assert!(
             eventually(|| titles(&mut plugin, "zed") == ["Zed"]),
             "rescans still replace the index"
@@ -1149,12 +1134,13 @@ mod tests {
     fn constant_writes_dont_hold_off_rescans() -> io::Result<()> {
         let root = tempfile::tempdir()?;
         fs::create_dir(root.path().join("Safari.app"))?;
-        let (mut plugin, changes) = fed(root.path(), quiet());
+        let mut plugin = fed(root.path(), quiet());
         assert!(eventually(|| titles(&mut plugin, "saf") == ["Safari"]));
         let stop = Arc::new(AtomicBool::new(false));
         // A change every 100 ms, as an app writing a log inside the folder makes.
         let writer = thread::spawn({
             let stop = stop.clone();
+            let changes = plugin.changes.clone();
             move || {
                 while !stop.load(Ordering::Relaxed) && changes.send(()).is_ok() {
                     thread::sleep(Duration::from_millis(100));

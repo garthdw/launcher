@@ -1030,7 +1030,7 @@ impl Launcher {
     /// The shell is opening the panel, so plugins can catch up with what changed meanwhile.
     pub fn shown(&self) {
         if let Some(mut launcher) = self.lock() {
-            launcher.shown();
+            launcher.plugins().shown();
         }
     }
 
