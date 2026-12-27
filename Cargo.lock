@@ -798,6 +798,7 @@ dependencies = [
 name = "launcher-core"
 version = "0.2.0"
 dependencies = [
+ "icu_normalizer",
  "pulldown-cmark",
  "tempfile",
 ]

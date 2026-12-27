@@ -23,7 +23,7 @@ Apps show under the names Finder gives them, in your Mac's language. When you in
 
 ### Matching
 
-The letters you type must appear in the app's name in order, but not next to each other: `vsc` finds Visual Studio Code. Letters at the start of a word, and letters next to each other, count for more. Case doesn't matter.
+The letters you type must appear in the app's name in order, but not next to each other: `vsc` finds Visual Studio Code. Letters at the start of a word, and letters next to each other, count for more. Case and accents don't matter: `cafe` finds Café.
 
 The panel lists up to 8 apps.
 

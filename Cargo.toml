@@ -27,6 +27,8 @@ attohttpc = { version = "0.32.0", default-features = false, features = ["tls-rus
 base64 = "0.23.1"
 croner = { version = "5.0.2", default-features = false, features = ["std", "jiff"] }
 flate2 = "1.1.11"
+# The version url uses.
+icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 jiff = "1.1.1"
 libc = "0.2.191"
 md-5 = { version = "0.11.0", default-features = false }

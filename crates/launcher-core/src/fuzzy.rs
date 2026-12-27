@@ -1,5 +1,7 @@
 //! Finds names by their letters, for every plugin that searches by name.
 
+use icu_normalizer::properties::{CanonicalCombiningClassMap, CanonicalDecomposition, Decomposed};
+
 const MATCH: i32 = 16;
 const WORD_START: i32 = 12;
 /// Below `WORD_START`, so "ss" prefers System Settings to Chess.
@@ -9,7 +11,7 @@ const GAP_EXTEND: i32 = 1;
 
 /// One query, matched against many names.
 pub struct Matcher {
-    /// Case-folded and without spaces.
+    /// Folded and without spaces.
     query: Vec<char>,
     scratch: Scratch,
 }
@@ -18,10 +20,9 @@ impl Matcher {
     /// Spaces in `query` are ignored, so "studio code" matches as well.
     pub fn new(query: &str) -> Self {
         Self {
-            query: query
-                .chars()
+            query: letters(query)
                 .filter(|character| !character.is_whitespace())
-                .map(fold_case)
+                .map(fold)
                 .collect(),
             scratch: Scratch::default(),
         }
@@ -45,11 +46,11 @@ impl Matcher {
         folded.clear();
         bonuses.clear();
         let mut previous: Option<char> = None;
-        for current in name.chars() {
+        for current in letters(name) {
             let word_start = previous.is_none_or(|previous| {
                 !previous.is_alphanumeric() || (previous.is_lowercase() && current.is_uppercase())
             });
-            folded.push(fold_case(current));
+            folded.push(fold(current));
             bonuses.push(if word_start { WORD_START } else { 0 });
             previous = Some(current);
         }
@@ -118,14 +119,35 @@ struct Scratch {
 /// Whether the folded `query`'s letters appear in `name` in order, the condition for `score`
 /// to find a match.
 fn contains_in_order(name: &str, query: &[char]) -> bool {
-    let mut letters = name.chars().map(fold_case);
+    let mut letters = letters(name).map(fold);
     query
         .iter()
         .all(|letter| letters.any(|character| character == *letter))
 }
 
-fn fold_case(character: char) -> char {
-    character.to_lowercase().next().unwrap_or(character)
+/// The characters of `text`, less accents written as characters of their own.
+fn letters(text: &str) -> impl Iterator<Item = char> {
+    text.chars().filter(|character| !is_accent(*character))
+}
+
+/// In lower case and without accents, so "cafe" finds Café.
+fn fold(character: char) -> char {
+    if character.is_ascii() {
+        return character.to_ascii_lowercase();
+    }
+    let mut letter = character.to_lowercase().next().unwrap_or(character);
+    // Each step takes off one accent. Other characters come apart too, such as Hangul syllables
+    // into their letters, and stay whole.
+    while let Decomposed::Expansion(base, accent) = CanonicalDecomposition::new().decompose(letter)
+        && is_accent(accent)
+    {
+        letter = base;
+    }
+    letter
+}
+
+fn is_accent(character: char) -> bool {
+    !character.is_ascii() && CanonicalCombiningClassMap::new().get_u8(character) != 0
 }
 
 #[cfg(test)]
@@ -161,6 +183,19 @@ mod tests {
     fn non_ascii_names_dont_panic() {
         assert!(matches("Ünïcødé Äpp", "üä").is_some());
         assert!(matches("İstanbul", "i").is_some());
+    }
+
+    #[test]
+    fn accents_dont_matter() {
+        let plain = matches("Cafe Bar", "cafeb");
+        assert!(plain.is_some());
+        for name in ["Café Bar", "Cafe\u{301} Bar", "CAFÉ Bar"] {
+            for query in ["cafeb", "caféb", "cafe\u{301}b"] {
+                assert_eq!(matches(name, query), plain, "{query:?} in {name:?}");
+            }
+        }
+        assert!(matches("Việt", "viet").is_some(), "two accents on a letter");
+        assert_eq!(matches("한글", "하"), None, "a syllable isn't an accent");
     }
 
     #[test]
