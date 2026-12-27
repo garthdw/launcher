@@ -21,7 +21,7 @@ Launcher finds apps in these folders, and in the folders one level inside them:
 
 It also finds the apps that come inside another, such as Instruments in Xcode.
 
-Apps show under the names Finder gives them, in your Mac's language. When you install or remove an app, the list catches up within a few seconds.
+Apps show under the names Finder gives them, in your Mac's language. When you install or remove an app, the list catches up within a few seconds. Launcher also checks the folders each time you open the panel.
 
 ### Matching
 

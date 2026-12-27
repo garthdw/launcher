@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -21,8 +21,6 @@ const MAX_REMEMBERED: usize = 500;
 const SETTLE: Duration = Duration::from_millis(500);
 /// A folder that never goes quiet (a helper logging next to its app) still gets rescanned.
 const MAX_SETTLE: Duration = Duration::from_secs(3);
-/// How often an app folder that doesn't exist yet is looked for.
-const CHECK_MISSING: Duration = Duration::from_secs(5);
 
 /// Two word starts' worth: frecency reorders close matches but can't overturn a much better one.
 const MAX_FRECENCY_BONUS: i32 = 24;
@@ -62,7 +60,9 @@ pub struct Apps {
     index: Arc<Mutex<Vec<App>>>,
     usage: HashMap<PathBuf, Usage>,
     saver: Option<Saver>,
-    // Watching stops when this drops, which wakes the index thread waiting for changes.
+    /// Has the index thread rescan. It wakes and ends once this and the watcher's are dropped.
+    changes: Sender<()>,
+    // Watching stops when this drops.
     _watcher: Option<Arc<Mutex<RecommendedWatcher>>>,
 }
 
@@ -84,18 +84,18 @@ impl Apps {
         changed: ResultsChanged,
     ) -> Self {
         let (sender, receiver) = mpsc::channel();
-        let watcher = watch(sender).map(|watcher| Arc::new(Mutex::new(watcher)));
-        Self::indexing(roots, frecency_path, changed, watcher, receiver)
+        let watcher = watch(sender.clone()).map(|watcher| Arc::new(Mutex::new(watcher)));
+        Self::indexing(roots, frecency_path, changed, watcher, (sender, receiver))
     }
 
-    /// Rescans after each burst of `changes`, which `watcher`, if any, sends once `keep_index`
-    /// has it watch the roots.
+    /// Rescans after each burst of `changes`, which the plugin sends when the panel opens, and
+    /// `watcher`, if any, once `keep_index` has it watch the roots.
     fn indexing(
         roots: Vec<PathBuf>,
         frecency_path: Option<PathBuf>,
         changed: ResultsChanged,
         watcher: Option<Arc<Mutex<RecommendedWatcher>>>,
-        receiver: Receiver<()>,
+        (changes, receiver): (Sender<()>, Receiver<()>),
     ) -> Self {
         let roots: Vec<PathBuf> = roots.iter().map(|root| resolve(root)).collect();
         let usage = frecency_path.as_deref().map(load_usage).unwrap_or_default();
@@ -113,6 +113,7 @@ impl Apps {
             index,
             usage,
             saver,
+            changes,
             _watcher: watcher,
         }
     }
@@ -141,6 +142,13 @@ impl Plugin for Apps {
                 relevance,
             })
             .collect()
+    }
+
+    /// FSEvents sometimes reports nothing, so an app could otherwise stay unlisted until a restart.
+    fn shown(&mut self) {
+        if self.changes.send(()).is_err() {
+            log!("the app index thread stopped; not rescanning");
+        }
     }
 
     fn ran(&mut self, action: &Action) {
@@ -231,9 +239,9 @@ fn app_folders() -> Vec<PathBuf> {
     roots
 }
 
-/// Rescans after each burst of changes, until `index` or the watcher is dropped, when it returns
-/// `None`. Each root is watched once it exists, before the scan, so an app added in between is
-/// still caught.
+/// Rescans after each burst of changes, until `index` or every sender is dropped, when it returns
+/// `None`. Each root is watched from the first scan that finds it (`~/Applications` often doesn't
+/// exist), before that scan, so an app added in between is still caught.
 fn keep_index(
     index: &Weak<Mutex<Vec<App>>>,
     roots: &[PathBuf],
@@ -272,34 +280,11 @@ fn keep_index(
         changed();
         Some(())
     };
-    let missing = || -> Vec<bool> { roots.iter().map(|root| !root.is_dir()).collect() };
-    let mut was_missing = missing();
     refresh()?;
     loop {
-        // A root that doesn't exist yet (`~/Applications` often doesn't) is looked for now and
-        // then. Watching its parent instead would wake for every write anywhere under home.
-        let change = if was_missing.contains(&true) {
-            changes.recv_timeout(CHECK_MISSING)
-        } else {
-            changes.recv().map_err(RecvTimeoutError::from)
-        };
-        match change {
-            Ok(()) => {
-                let deadline = Instant::now() + MAX_SETTLE;
-                while Instant::now() < deadline && changes.recv_timeout(SETTLE).is_ok() {}
-            }
-            Err(RecvTimeoutError::Timeout) => {
-                let appeared = was_missing
-                    .iter()
-                    .zip(roots)
-                    .any(|(was_missing, root)| *was_missing && root.is_dir());
-                if !appeared {
-                    continue;
-                }
-            }
-            Err(RecvTimeoutError::Disconnected) => return None,
-        }
-        was_missing = missing();
+        changes.recv().ok()?;
+        let deadline = Instant::now() + MAX_SETTLE;
+        while Instant::now() < deadline && changes.recv_timeout(SETTLE).is_ok() {}
         refresh()?;
     }
 }
@@ -316,7 +301,9 @@ fn watch(changes: Sender<()>) -> Option<RecommendedWatcher> {
         Err(error) => log!("app folder watcher: {error}"),
     };
     notify::recommended_watcher(handler)
-        .inspect_err(|error| log!("can't watch app folders, so new apps need a restart: {error}"))
+        .inspect_err(|error| {
+            log!("can't watch app folders, so new apps show once the panel opens: {error}")
+        })
         .ok()
 }
 
@@ -631,7 +618,13 @@ mod tests {
     /// `app_folders_created_later_are_watched` goes through it.
     fn fed(root: &Path, changed: ResultsChanged) -> (Apps, Sender<()>) {
         let (changes, receiver) = mpsc::channel();
-        let plugin = Apps::indexing(vec![root.to_path_buf()], None, changed, None, receiver);
+        let plugin = Apps::indexing(
+            vec![root.to_path_buf()],
+            None,
+            changed,
+            None,
+            (changes.clone(), receiver),
+        );
         (plugin, changes)
     }
 
@@ -907,6 +900,18 @@ mod tests {
     }
 
     #[test]
+    fn opening_the_panel_finds_an_app_the_watcher_missed() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        fs::create_dir(root.path().join("Safari.app"))?;
+        let (mut plugin, _changes) = fed(root.path(), quiet());
+        assert!(eventually(|| titles(&mut plugin, "saf") == ["Safari"]));
+        fs::create_dir(root.path().join("Zed.app"))?;
+        plugin.shown();
+        assert!(eventually(|| titles(&mut plugin, "zed") == ["Zed"]));
+        Ok(())
+    }
+
+    #[test]
     fn a_panic_holding_the_index_loses_no_apps() -> io::Result<()> {
         let root = tempfile::tempdir()?;
         fs::create_dir(root.path().join("Safari.app"))?;
@@ -960,8 +965,8 @@ mod tests {
         let applications = home.path().join("Applications");
         let mut plugin = Apps::watching(vec![applications.clone()], None, quiet());
         fs::create_dir_all(applications.join("Zed.app"))?;
-        let found = eventually_within(CHECK_MISSING * 2, || titles(&mut plugin, "zed") == ["Zed"]);
-        assert!(found);
+        plugin.shown();
+        assert!(eventually(|| titles(&mut plugin, "zed") == ["Zed"]));
         // Through FSEvents, so it waits as long as a loaded machine can take. A create has once
         // gone unreported while later changes came, so a second app gets a second chance.
         let delivery = Duration::from_secs(60);

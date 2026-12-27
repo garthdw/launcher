@@ -657,6 +657,9 @@ pub trait Plugin {
     /// The shell ran `action` from one of this plugin's items, or from one's menu.
     fn ran(&mut self, _action: &Action) {}
 
+    /// The panel is opening. Must return immediately, as `invoke` does.
+    fn shown(&mut self) {}
+
     /// The panel hid, so work for the query it showed would go unseen and can be dropped: the
     /// shell asks again for the query when the panel comes back.
     fn hidden(&mut self) {}
@@ -829,6 +832,13 @@ impl Plugins {
             }
         }
         groups
+    }
+
+    /// The shell is opening the panel; every plugin hears of it.
+    pub fn shown(&mut self) {
+        for place in 0..self.0.len() {
+            self.ask(place, |plugin| plugin.shown());
+        }
     }
 
     /// The shell hid the panel, or is about to run an item's action; every plugin hears of it.
@@ -1409,6 +1419,12 @@ mod tests {
             vec![Item::notice(query, "", Icon::Calculator, 50)]
         }
 
+        fn shown(&mut self) {
+            if let Ok(mut heard) = self.0.lock() {
+                heard.push("shown".into());
+            }
+        }
+
         fn hidden(&mut self) {
             if let Ok(mut heard) = self.0.lock() {
                 heard.push("hidden".into());
@@ -1421,12 +1437,13 @@ mod tests {
         let listener = Listener::default();
         let heard = listener.0.clone();
         let mut plugins = Plugins::new(vec![Box::new(listener)]);
+        plugins.shown();
         assert!(plugins.query("  ").is_empty());
         plugins.hidden();
         assert!(
             heard
                 .lock()
-                .is_ok_and(|heard| *heard == ["query \"\"", "hidden"])
+                .is_ok_and(|heard| *heard == ["shown", "query \"\"", "hidden"])
         );
     }
 

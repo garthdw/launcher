@@ -920,6 +920,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         summoned = time
         // ⌥Space while the panel is still key comes here without hiding it first.
         closeDetail()
+        launcher.shown()
         refreshIfStale()
         if let screen = NSScreen.main {
             let frame = screen.visibleFrame
