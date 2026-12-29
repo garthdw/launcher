@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 #[cfg(target_os = "linux")]
 pub mod desktop;
 pub mod fuzzy;
+pub mod html;
 pub mod markdown;
 mod setting;
 

@@ -8,6 +8,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use launcher_core::html::{Piece, pieces};
 use launcher_core::markdown::escape;
 use launcher_core::{
     Action, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, SettingsPage,
@@ -483,41 +484,17 @@ fn result_row(result: ApiResult) -> Option<Row> {
 /// go, and the text is escaped.
 fn snippet_markdown(html: &str) -> String {
     let mut snippet = Snippet::default();
-    let mut rest = html;
-    while let Some((before, from)) = rest
-        .find(['<', '&'])
-        .and_then(|index| rest.split_at_checked(index))
-    {
-        snippet.push(before);
-        let tag = from
-            .strip_prefix('<')
-            // A tag starts `<b`, `</b` or `<!--`; `a < b` isn't one.
-            .filter(|tag| {
-                tag.starts_with(|first: char| first.is_ascii_alphabetic() || "/!".contains(first))
-            })
-            .and_then(|tag| tag.split_once('>'));
-        rest = if let Some((tag, after)) = tag {
-            let name = tag.split_whitespace().next().unwrap_or_default();
-            match name.to_ascii_lowercase().as_str() {
+    for piece in pieces(html) {
+        match piece {
+            Piece::Text(text) => snippet.push(text),
+            Piece::Character(character) => snippet.push(character.encode_utf8(&mut [0; 4])),
+            Piece::Tag(name) => match name.to_ascii_lowercase().as_str() {
                 "b" | "strong" => snippet.start_bold(),
                 "/b" | "/strong" => snippet.bold_closed = snippet.bold_from.is_some(),
                 _ => {}
-            }
-            after
-        } else if let Some((name, after)) =
-            from.strip_prefix('&').and_then(|rest| rest.split_once(';'))
-            && let Some(character) = entity(name)
-        {
-            snippet.push(character.encode_utf8(&mut [0; 4]));
-            after
-        } else {
-            // Not markup, such as a lone `<` or `&`.
-            let (character, after) = from.split_at_checked(1).unwrap_or((from, ""));
-            snippet.push(character);
-            after
-        };
+            },
+        }
     }
-    snippet.push(rest);
     snippet.end_bold();
     // Leading spaces could make it a code block.
     snippet.markdown.trim().into()
@@ -567,27 +544,6 @@ impl Snippet {
         self.markdown
             .push_str(run.strip_prefix(run.trim_end()).unwrap_or_default());
     }
-}
-
-/// The character an HTML entity such as `amp` or `#39` stands for.
-fn entity(name: &str) -> Option<char> {
-    let named = match name {
-        "amp" => '&',
-        "lt" => '<',
-        "gt" => '>',
-        "quot" => '"',
-        "apos" => '\'',
-        "nbsp" => ' ',
-        _ => {
-            let number = name.strip_prefix('#')?;
-            let code = match number.strip_prefix(['x', 'X']) {
-                Some(hex) => u32::from_str_radix(hex, 16),
-                None => number.parse(),
-            };
-            return char::from_u32(code.ok()?);
-        }
-    };
-    Some(named)
 }
 
 #[cfg(test)]
