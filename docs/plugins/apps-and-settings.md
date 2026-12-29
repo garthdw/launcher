@@ -11,7 +11,7 @@ Type part of an app's name and press ↵ to open it. The same goes for the panes
 
 ## Apps
 
-Launcher finds apps in these folders, and in the folders one level inside them:
+On a Mac, Launcher finds apps in these folders, and in the folders one level inside them:
 
 - `/Applications`
 - `/System/Applications`
@@ -22,6 +22,8 @@ Launcher finds apps in these folders, and in the folders one level inside them:
 It also finds the apps that come inside another, such as Instruments in Xcode.
 
 Apps show under the names Finder gives them, in your Mac's language. When you install or remove an app, the list catches up within a few seconds. Launcher also checks the folders each time you open the panel.
+
+On Linux, Launcher finds the apps your desktop's menu lists: the `.desktop` files in `~/.local/share/applications` and in the `applications` folder of each folder in `XDG_DATA_DIRS`. That includes apps from Flatpak and Snap. Launcher leaves out those that ask to be hidden, or are for another desktop. Names are in your language, and two apps with the same name show the names of their files instead.
 
 ### Matching
 
@@ -37,11 +39,11 @@ It also remembers what you typed when you opened an app. Open Calendar from `cal
 
 Opening an app never lifts it above a better answer from another plugin, such as the calculator's.
 
-Launcher keeps the counts in `~/.config/launcher/frecency`, and what you typed in `~/.config/launcher/picks`, each for up to 500 entries. They stay on your Mac. To start again, quit Launcher and delete the files.
+Launcher keeps the counts in `~/.config/launcher/frecency`, and what you typed in `~/.config/launcher/picks`, each for up to 500 entries. They stay on your computer. To start again, quit Launcher and delete the files.
 
 ## System Settings
 
-Type the name of a pane, such as `displays` or `disp`, to open it. Type the words of a setting, such as `night shift`, to open its pane at that setting.
+These are on a Mac only. Type the name of a pane, such as `displays` or `disp`, to open it. Type the words of a setting, such as `night shift`, to open its pane at that setting.
 
 ![Searching bluetooth lists System Settings panes and an app](../screenshots/search.png)
 

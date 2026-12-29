@@ -73,6 +73,9 @@ impl View for Recorder {
         self.add(format!("open {address}"));
         !address.contains("nowhere")
     }
+    fn launch(&self, app: &str) {
+        self.add(format!("launch {app}"));
+    }
     fn reveal(&self, path: &Path) {
         self.add(format!("reveal {}", path.display()));
     }
@@ -196,6 +199,18 @@ fn only_what_opened_counts_as_run() {
         "{calls:?}"
     );
     assert_eq!(fixture.ran(), []);
+}
+
+#[test]
+fn an_app_is_launched_rather_than_opened() {
+    let mut fixture = Fixture::new();
+    fixture.panel.items[1].item.action = Action::Open("/apps/kate.desktop".into());
+    let calls = fixture.after([Event::Clicked(1)]);
+    assert!(
+        calls.contains(&"launch /apps/kate.desktop".to_owned()),
+        "{calls:?}"
+    );
+    assert_eq!(fixture.ran(), [Action::Open("/apps/kate.desktop".into())]);
 }
 
 #[test]

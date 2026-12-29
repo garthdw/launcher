@@ -1,5 +1,7 @@
 #include "view.h"
 
+#include <KIO/ApplicationLauncherJob>
+#include <KService>
 #include <KWindowEffects>
 #include <LayerShellQt/Window>
 
@@ -977,6 +979,17 @@ private:
 
 Panel *panel = nullptr;
 
+void alert(const QString &title, const QString &detail)
+{
+    auto *box = new QMessageBox(QMessageBox::Warning, QStringLiteral("Launcher"), title, QMessageBox::Ok);
+    box->setInformativeText(detail);
+    box->setTextFormat(Qt::PlainText);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    // The panel still opens while it shows, and has to take keys.
+    box->setModal(false);
+    box->show();
+}
+
 } // namespace
 
 void view_create(Handlers handlers)
@@ -1000,6 +1013,8 @@ void view_create(Handlers handlers)
     application->setApplicationDisplayName(QStringLiteral("Launcher"));
     application->setDesktopFileName(QStringLiteral("dev.dewet.launcher"));
     application->setQuitOnLastWindowClosed(false);
+    // Else a KDE job that ends, such as one that opened a file, ends the launcher.
+    application->setQuitLockEnabled(false);
     panel = new Panel(handlers);
 }
 
@@ -1085,13 +1100,19 @@ void view_copy(Text text)
 
 void view_alert(Text title, Text detail)
 {
-    auto *alert = new QMessageBox(QMessageBox::Warning, QStringLiteral("Launcher"), string(title), QMessageBox::Ok);
-    alert->setInformativeText(string(detail));
-    alert->setTextFormat(Qt::PlainText);
-    alert->setAttribute(Qt::WA_DeleteOnClose);
-    // The panel still opens while it shows, and has to take keys.
-    alert->setModal(false);
-    alert->show();
+    alert(string(title), string(detail));
+}
+
+void view_launch(Text app)
+{
+    const KService::Ptr service(new KService(string(app)));
+    auto *job = new KIO::ApplicationLauncherJob(service);
+    QObject::connect(job, &KJob::result, qApp, [name = service->name()](KJob *job) {
+        if (job->error()) {
+            alert(QStringLiteral("Can't open %1").arg(name), job->errorString());
+        }
+    });
+    job->start();
 }
 
 bool view_open(Text address)

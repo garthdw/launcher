@@ -40,6 +40,13 @@ impl Source for Bundles {
         Some(distinguish(apps))
     }
 
+    fn subtitle(app: &App) -> String {
+        app.path
+            .parent()
+            .map(|folder| folder.display().to_string())
+            .unwrap_or_default()
+    }
+
     /// Apps write inside their own bundles (updates, caches), which changes nothing here, unless
     /// it's where they offer apps of their own.
     fn matters(path: &Path) -> bool {

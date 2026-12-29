@@ -13,9 +13,17 @@ use launcher_core::{
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
+#[cfg(any(target_os = "macos", test))]
 mod bundles;
+#[cfg(not(target_os = "macos"))]
+mod desktop_entries;
 
-use bundles::Bundles;
+#[cfg(target_os = "macos")]
+use bundles::Bundles as Platform;
+#[cfg(not(target_os = "macos"))]
+use desktop_entries::DesktopEntries as Platform;
+#[cfg(not(target_os = "macos"))]
+pub use desktop_entries::icon as desktop_entry_icon;
 
 pub const NAME: &str = "Apps";
 const MAX_RESULTS: usize = 8;
@@ -50,6 +58,9 @@ trait Source {
     /// The apps in `folders`, as `distinguish` gives them; `None` if `cancelled` says so between
     /// apps.
     fn scan(folders: &[PathBuf], cancelled: &dyn Fn() -> bool) -> Option<Vec<App>>;
+
+    /// What tells `app` from another of its name, if anything still does.
+    fn subtitle(app: &App) -> String;
 
     /// Whether a change at `path`, inside one of the folders, can change what `scan` finds.
     fn matters(path: &Path) -> bool;
@@ -168,7 +179,7 @@ fn record<Key: Remembered>(usage: &mut HashMap<Key, Usage>, key: Key, now: u64) 
     }
 }
 
-/// Searches application bundles by name, ranked by match quality and frecency.
+/// Searches installed apps by name, ranked by match quality and frecency.
 pub struct Apps {
     /// The index thread holds it weakly, and stops once it's dropped. Each scan replaces it
     /// whole, so a panic while it's locked can't leave it half-written: it's used even poisoned.
@@ -189,7 +200,7 @@ impl Apps {
         if history_folder.is_none() {
             log!("no home folder, so apps are ranked without frecency");
         }
-        Self::watching::<Bundles>(Bundles::folders(), history_folder, changed)
+        Self::watching::<Platform>(Platform::folders(), history_folder, changed)
     }
 
     /// Without a `history_folder`, apps are ranked by match alone.
@@ -247,11 +258,7 @@ impl Plugin for Apps {
             .take(MAX_RESULTS)
             .map(|(app, relevance)| Item {
                 title: app.name.clone(),
-                subtitle: app
-                    .path
-                    .parent()
-                    .map(|folder| folder.display().to_string())
-                    .unwrap_or_default(),
+                subtitle: Platform::subtitle(app),
                 icon: Icon::File(app.path.clone()),
                 action: Action::Open(app.path.clone()),
                 has_detail: false,
@@ -382,6 +389,8 @@ fn keep_index<Installed: Source>(
 /// A watcher that tells `changes` of apps appearing or going away; `keep_index` adds the roots.
 fn watch<Installed: Source>(changes: Sender<()>) -> Option<RecommendedWatcher> {
     let handler = move |result: notify::Result<notify::Event>| match result {
+        // Linux reports even files being read, as a scan does, which would lead to another.
+        Ok(event) if event.kind.is_access() => {}
         Ok(event) if event.paths.iter().any(|path| Installed::matters(path)) => {
             if changes.send(()).is_err() {
                 log!("the app index thread stopped; ignoring folder changes");
@@ -501,6 +510,7 @@ fn serialize_usage<Key: Remembered>(usage: &HashMap<Key, Usage>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bundles::Bundles;
     use std::fs;
     use std::io;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -923,6 +933,22 @@ mod tests {
             found = eventually_within(delivery, || titles(&mut plugin, "kiwi") == ["Kiwi"]);
         }
         assert!(found, "a folder that appears is watched");
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn reading_an_entry_doesnt_cause_a_rescan() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let entry = folder.path().join("kate.desktop");
+        fs::write(&entry, "")?;
+        let (sender, changes) = mpsc::channel();
+        let mut watcher = watch::<Platform>(sender).ok_or("no watcher")?;
+        watcher.watch(folder.path(), RecursiveMode::Recursive)?;
+        fs::read(&entry)?;
+        assert!(changes.recv_timeout(Duration::from_millis(300)).is_err());
+        fs::write(&entry, "[Desktop Entry]")?;
+        changes.recv_timeout(Duration::from_secs(5))?;
         Ok(())
     }
 

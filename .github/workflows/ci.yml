@@ -63,7 +63,8 @@ jobs:
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -qq --no-install-recommends \
-            qt6-base-dev libkf6windowsystem-dev liblayershellqtinterface-dev libdbus-1-dev \
+            qt6-base-dev libkf6kio-dev libkf6windowsystem-dev liblayershellqtinterface-dev \
+            libdbus-1-dev \
             kwin-wayland dbus-daemon plasma-integration kde-style-breeze breeze-icon-theme
 
       - run: cargo fmt --check

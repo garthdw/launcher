@@ -10,7 +10,7 @@ use launcher_plugins::Launcher;
 use crate::bus::Request;
 use crate::hotkeys::{Binding, Hotkeys};
 use crate::html;
-use crate::view::{Command, Event, Row, View};
+use crate::view::{Command, Event, Row, View, is_desktop_entry};
 
 /// The id of the hotkey that opens the panel.
 const OPEN: &str = "open";
@@ -434,6 +434,16 @@ impl<V: View> Panel<V> {
                 self.view.copy(text);
                 true
             }
+            Action::Open(path) if is_desktop_entry(path) => match path.to_str() {
+                Some(app) => {
+                    self.view.launch(app);
+                    true
+                }
+                None => {
+                    log!("can't launch {}, whose name isn't UTF-8", path.display());
+                    false
+                }
+            },
             Action::Open(path) => self.open_file(path),
             Action::Reveal(path) => {
                 self.view.reveal(path);
