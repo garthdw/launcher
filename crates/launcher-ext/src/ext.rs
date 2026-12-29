@@ -307,7 +307,29 @@ struct Answered {
 #[derive(Clone)]
 enum Answer {
     Rows(Vec<Row>),
-    Failed(String),
+    Failed(Failure),
+}
+
+/// Why a request has no answer, as the muted row that says so.
+#[derive(Clone)]
+struct Failure {
+    title: String,
+    subtitle: String,
+}
+
+impl Failure {
+    fn notice(&self, relevance: u8) -> Item {
+        Item::notice(&self.title, &self.subtitle, Icon::Warning, relevance)
+    }
+}
+
+impl From<String> for Failure {
+    fn from(title: String) -> Self {
+        Self {
+            title,
+            subtitle: String::new(),
+        }
+    }
 }
 
 /// What a query can show of the latest answer.
@@ -341,20 +363,17 @@ enum InvokedDetail {
 impl Invoked {
     /// Says why it failed: below its rows, or at the end of the detail it answered with, which
     /// shows in place of the rows. With no answer yet, in place of the busy row.
-    fn fail(&mut self, message: &str) {
+    fn fail(&mut self, failure: &Failure) {
+        let row = ShownRow::bare(failure.notice(100));
         if !self.answered {
-            self.rows = vec![failed_row(message)];
+            self.rows = vec![row];
             return;
         }
         match (self.detail, self.rows.first_mut()) {
-            (InvokedDetail::None, _) | (_, None) => self.rows.push(failed_row(message)),
-            (_, Some(row)) => row.detail.push(Section::mono("Stopped", message)),
+            (InvokedDetail::None, _) | (_, None) => self.rows.push(row),
+            (_, Some(row)) => row.detail.push(Section::mono("Stopped", &failure.title)),
         }
     }
-}
-
-fn failed_row(message: &str) -> ShownRow {
-    ShownRow::bare(Item::notice(message, "", Icon::Warning, 100))
 }
 
 /// What an answer to an `invoke` does.
@@ -364,7 +383,7 @@ enum InvokeAnswer {
         rows: Vec<ShownRow>,
         detail: bool,
     },
-    Failed(String),
+    Failed(Failure),
     Run(Action),
 }
 
@@ -376,7 +395,7 @@ impl InvokeAnswer {
             Response {
                 error: Some(message),
                 ..
-            } => Self::Failed(message),
+            } => Self::Failed(message.into()),
             Response {
                 detail: Some(sections),
                 action,
@@ -748,13 +767,8 @@ impl Plugin for ExternalPlugin {
                         .map(|row| ShownRow::answered(row, timeout)),
                 );
             }
-            Some(Latest::Answer(Answer::Failed(message))) => {
-                rows.push(ShownRow::bare(Item::notice(
-                    &message,
-                    "",
-                    Icon::Warning,
-                    40,
-                )));
+            Some(Latest::Answer(Answer::Failed(failure))) => {
+                rows.push(ShownRow::bare(failure.notice(40)));
             }
             None => {}
         }
@@ -885,7 +899,7 @@ impl Plugin for ExternalPlugin {
                     &directory,
                     &path_env,
                     &runner,
-                    &request,
+                    request,
                     timeout,
                     &cancel,
                     &mut |response| answer_invoke(&shared, &cancel, answer(response), false),
@@ -899,7 +913,7 @@ impl Plugin for ExternalPlugin {
                 self.manifest.name
             );
             if let Some(invoked) = &mut lock(&self.shared.state).invoked {
-                invoked.fail(&format!("Can't start plugin: {error}"));
+                invoked.fail(&format!("Can't start plugin: {error}").into());
                 invoked.running = None;
             }
         }
@@ -955,11 +969,11 @@ fn answer_invoke(shared: &Shared, cancel: &Cancel, answer: InvokeAnswer, last: b
                 invoked.detail = InvokedDetail::ToOpen;
             }
         }
-        InvokeAnswer::Failed(message) => {
+        InvokeAnswer::Failed(failure) => {
             let Some(invoked) = state.invoked.as_mut() else {
                 return;
             };
-            invoked.fail(&message);
+            invoked.fail(&failure);
             if last {
                 invoked.running = None;
             }
@@ -1019,7 +1033,7 @@ fn query_worker(
                 Response {
                     error: Some(message),
                     ..
-                } => Answer::Failed(message),
+                } => Answer::Failed(message.into()),
                 Response {
                     items: Some(items), ..
                 } => Answer::Rows(
@@ -1037,7 +1051,7 @@ fn query_worker(
                 directory,
                 path_env,
                 runner,
-                &request,
+                request,
                 job.timeout,
                 &cancel,
                 &mut |response| stream_query(shared, &job.key, answer(response)),
@@ -1059,23 +1073,23 @@ fn send(
     directory: &Path,
     path_env: &OsStr,
     runner: &PersistentRunner,
-    request: &Request,
+    request: Request,
     timeout: Duration,
     cancel: &Cancel,
     partial: &mut dyn FnMut(Response),
-) -> Result<Response, String> {
+) -> Result<Response, Failure> {
     let executable = find_executable(&manifest.exec, directory, path_env)
         .ok_or_else(|| format!("Executable `{}` not found", manifest.exec))?;
     if let Some(Context { data_directory, .. }) = &request.context {
         fs::create_dir_all(data_directory)
             .map_err(|error| format!("Can't create {}: {error}", data_directory.display()))?;
     }
-    match manifest.mode {
+    let answer = match manifest.mode {
         Mode::Oneshot => call_oneshot(
             &executable,
             directory,
             path_env,
-            request,
+            &request,
             timeout,
             cancel,
             partial,
@@ -1084,12 +1098,13 @@ fn send(
             &executable,
             directory,
             path_env,
-            request,
+            &request,
             timeout,
             cancel,
             partial,
         ),
-    }
+    };
+    Ok(answer?)
 }
 
 /// Waits for typing to pause with a query wanted, and marks it in flight; `None` once nothing
@@ -1135,7 +1150,7 @@ fn finish_query(shared: &Shared, key: QueryKey, answer: Option<Answer>) {
     // A stream that fails keeps what it showed, with why below.
     let answer = match (answer, state.answered.take()) {
         (
-            Answer::Failed(message),
+            Answer::Failed(failure),
             Some(Answered {
                 key: streamed,
                 answer: Answer::Rows(mut rows),
@@ -1143,7 +1158,7 @@ fn finish_query(shared: &Shared, key: QueryKey, answer: Option<Answer>) {
             }),
         ) if streamed == key => {
             rows.push(Row {
-                item: Item::notice(&message, "", Icon::Warning, 40),
+                item: failure.notice(40),
                 detail: Vec::new(),
                 actions: Vec::new(),
                 data: None,
