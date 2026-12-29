@@ -27,6 +27,7 @@
 #include <QTextBlock>
 #include <QTextBrowser>
 #include <QTextDocumentFragment>
+#include <QTextTable>
 #include <QTextFragment>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -601,6 +602,24 @@ private:
         }
     }
 
+    // Where a section's text ends. Qt puts an empty line after a table, such as a list's, which
+    // is part of the gap below the section.
+    qreal bottomOf(const Stop &section)
+    {
+        const auto *layout = document()->documentLayout();
+        const QTextBlock last = document()->findBlock(section.end);
+        const QTextTable *table = last.length() > 1 ? nullptr : QTextCursor(last.previous()).currentTable();
+        if (!table) {
+            return layout->blockBoundingRect(last).bottom();
+        }
+        qreal bottom = 0;
+        for (int column = 0; column < table->columns(); ++column) {
+            const QTextBlock text = table->cellAt(table->rows() - 1, column).lastCursorPosition().block();
+            bottom = std::max(bottom, layout->blockBoundingRect(text).bottom());
+        }
+        return bottom;
+    }
+
     // In the document's coordinates: a section's across the panel, or just around a link's text.
     QRectF areaOf(const Stop &stop)
     {
@@ -610,8 +629,7 @@ private:
         if (stop.link.isEmpty()) {
             const auto *layout = document()->documentLayout();
             const QRectF first = layout->blockBoundingRect(document()->findBlock(stop.start));
-            const QRectF last = layout->blockBoundingRect(document()->findBlock(stop.end));
-            return {qreal(inset), first.top() - inset, qreal(viewport()->width() - inset * 2), last.bottom() - first.top() + inset * 2};
+            return {qreal(inset), first.top() - inset, qreal(viewport()->width() - inset * 2), bottomOf(stop) - first.top() + inset * 2};
         }
         const QRect from = cursorRect(cursor);
         cursor.setPosition(stop.end);
