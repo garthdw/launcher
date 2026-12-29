@@ -12,14 +12,6 @@ pub use store::read;
 /// Removes the secret stored as `name`; returns whether there was one.
 pub use store::remove;
 
-/// The command line that sets the secret `name`, naming this binary, quoted for a shell.
-pub fn set_command(name: &str) -> String {
-    let launcher = std::env::current_exe()
-        .map(|path| format!("'{}'", path.to_string_lossy().replace('\'', r"'\''")))
-        .unwrap_or_else(|_| "Launcher".into());
-    format!("{launcher} secret set {name}")
-}
-
 /// The commands `run_command` runs, each with what it does.
 pub const COMMANDS: [(&str, &str); 2] = [
     (

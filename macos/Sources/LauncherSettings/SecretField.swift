@@ -17,7 +17,7 @@ struct SecretField: View {
         VStack(alignment: .leading, spacing: 4) {
             LabeledContent(title) {
                 HStack {
-                    SecureField(title, text: $draft, prompt: Text(stored ? "Stored in the keychain" : "Not set"))
+                    SecureField(title, text: $draft, prompt: Text(stored ? "Stored" : "Not set"))
                         .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .onSubmit(save)

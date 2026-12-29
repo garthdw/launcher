@@ -71,6 +71,9 @@ pub enum SettingValue {
 }
 
 impl Setting {
+    /// What a row says below a secret that's missing.
+    pub const HOW_TO_STORE: &str = "Set it in settings (⌘,)";
+
     /// The key every table with a toggle has it under, which no plugin's own setting can use.
     pub const ENABLED: &str = "enabled";
 
@@ -98,11 +101,6 @@ impl Setting {
     /// The name of `plugin`'s secret `key` in the secret store.
     pub fn secret_name(plugin: &str, key: &str) -> String {
         format!("{plugin}.{key}")
-    }
-
-    /// How to store the secret `name`, for a row that says it's missing.
-    pub fn how_to_store(name: &str) -> String {
-        format!("In settings (⌘,), or Launcher secret set {name}")
     }
 
     /// `None` for a secret, which has none.

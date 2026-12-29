@@ -58,7 +58,7 @@ Click **Remove** beside **API token** in the settings window, or run:
 
 | The panel says | Because |
 |----------------|---------|
-| Add a Kagi API token to see results here | The keychain holds no token. ↵ copies the command that stores one. |
+| Add a Kagi API token to see results here | The keychain holds no token. ↵ opens the settings window, where you add one. |
 | Kagi rejected the API token | The token is wrong or revoked. Store a new one in the settings window. |
 | Can't reach Kagi | The Mac is offline, or Kagi didn't answer within 10 seconds. |
 | Kagi couldn't search | Kagi answered with an error. The row shows Kagi's message. |
