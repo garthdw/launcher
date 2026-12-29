@@ -1,5 +1,5 @@
 //! The apps of a Linux desktop: `.desktop` files in the `applications` folder of each data folder,
-//! as freedesktop.org's Desktop Entry and Base Directory specifications say.
+//! as freedesktop.org's Desktop Entry specification says.
 
 use std::collections::HashSet;
 use std::env;
@@ -8,7 +8,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use launcher_core::{log, xdg_directory};
+use launcher_core::desktop::{data_directories, localized, user_locales};
+use launcher_core::log;
 
 use crate::{App, Source, distinguish};
 
@@ -18,33 +19,17 @@ const MAX_DEPTH: usize = 4;
 pub struct DesktopEntries;
 
 impl Source for DesktopEntries {
-    /// First those whose entries win over others of the same id. Flatpak and Snap add theirs to
-    /// `XDG_DATA_DIRS`.
     fn folders() -> Vec<PathBuf> {
-        let home = xdg_directory("XDG_DATA_HOME", ".local/share");
-        let shared = env::var_os("XDG_DATA_DIRS")
-            .filter(|folders| !folders.is_empty())
-            .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-        let mut folders: Vec<PathBuf> = Vec::new();
-        for folder in home.into_iter().chain(env::split_paths(&shared)) {
-            let applications = folder.join("applications");
-            if folder.is_absolute() && !folders.contains(&applications) {
-                folders.push(applications);
-            }
-        }
-        folders
+        data_directories()
+            .iter()
+            .map(|folder| folder.join("applications"))
+            .collect()
     }
 
     fn scan(folders: &[PathBuf], cancelled: &dyn Fn() -> bool) -> Option<Vec<App>> {
-        let variable = |name| env::var(name).unwrap_or_default();
-        let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
-            .map(variable)
-            .into_iter()
-            .find(|locale| !locale.is_empty())
-            .unwrap_or_default();
-        let desktops = variable("XDG_CURRENT_DESKTOP");
+        let desktops = env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
         Scan {
-            locales: name_locales(&locale),
+            locales: user_locales(),
             desktops: desktops.split(':').collect(),
             seen: HashSet::new(),
             apps: Vec::new(),
@@ -146,8 +131,6 @@ impl Scan<'_> {
 
     /// The name of the app an entry describes, unless it's not one to show here.
     fn name(&self, text: &str) -> Option<String> {
-        let mut name = None;
-        let mut best = usize::MAX;
         let mut application = false;
         for (key, value) in entry_lines(text) {
             let here = || {
@@ -161,32 +144,12 @@ impl Scan<'_> {
                 "OnlyShowIn" if !here() => return None,
                 "NotShowIn" if here() => return None,
                 "TryExec" if !is_installed(&unescaped(value)) => return None,
-                _ => {
-                    // Without a locale it's the last resort.
-                    let rank = match key.strip_prefix("Name") {
-                        Some("") => self.locales.len(),
-                        Some(locale) => {
-                            let locale =
-                                locale.strip_prefix('[').and_then(|it| it.strip_suffix(']'));
-                            let Some(rank) = self
-                                .locales
-                                .iter()
-                                .position(|it| Some(it.as_str()) == locale)
-                            else {
-                                continue;
-                            };
-                            rank
-                        }
-                        None => continue,
-                    };
-                    if rank < best {
-                        best = rank;
-                        name = Some(value);
-                    }
-                }
+                _ => {}
             }
         }
-        name.filter(|_| application).map(unescaped)
+        localized(entry_lines(text), "Name", &self.locales)
+            .filter(|_| application)
+            .map(unescaped)
     }
 }
 
@@ -222,29 +185,6 @@ fn unescaped(value: &str) -> String {
     text
 }
 
-/// The locales an entry can name an app in for `locale`, such as `sr_RS.UTF-8@latin`, best first.
-fn name_locales(locale: &str) -> Vec<String> {
-    let (rest, modifier) = match locale.split_once('@') {
-        Some((rest, modifier)) => (rest, Some(modifier)),
-        None => (locale, None),
-    };
-    let rest = rest.split('.').next().unwrap_or_default();
-    let (language, country) = match rest.split_once('_') {
-        Some((language, country)) => (language, Some(country)),
-        None => (rest, None),
-    };
-    let mut locales = Vec::new();
-    for place in country
-        .map(|country| format!("{language}_{country}"))
-        .into_iter()
-        .chain([language.to_owned()])
-    {
-        locales.extend(modifier.map(|modifier| format!("{place}@{modifier}")));
-        locales.push(place);
-    }
-    locales
-}
-
 /// Whether `program`, a path or a name to find in `PATH`, is there.
 fn is_installed(program: &str) -> bool {
     let found = |path: &Path| path.is_file();
@@ -258,11 +198,13 @@ fn is_installed(program: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use launcher_core::desktop::locales;
+
     use super::*;
 
     fn scan(desktops: &[&str], locale: &str, folders: &[PathBuf]) -> io::Result<Vec<App>> {
         Scan {
-            locales: name_locales(locale),
+            locales: locales(locale),
             desktops: desktops.to_vec(),
             seen: HashSet::new(),
             apps: Vec::new(),
