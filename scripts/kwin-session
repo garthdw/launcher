@@ -1,0 +1,41 @@
+#!/bin/bash
+# Runs a command in a KWin session of its own, which shows nothing on the screen, touches no
+# settings and takes no focus: scripts/kwin-session target/release/launcher
+#
+# WIDTH, HEIGHT, SCALE and OUTPUTS describe its screens. In it, scripts/press presses keys, and
+# KWIN_LOG names KWin's log.
+set -euo pipefail
+
+[[ $# -gt 0 ]] || { echo "usage: scripts/kwin-session COMMAND..." >&2; exit 64; }
+
+# Short, as a socket's path must fit in 108 bytes.
+session=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/launcher.XXXXXX")
+trap 'rm -rf "$session"' EXIT
+mkdir -m 700 "$session"/{run,config,cache,data,state,launcher}
+
+# KWin passes on neither the command's output nor its exit status.
+exec 3>&1 4>&2
+{
+    printf 'cd %q\n' "$PWD"
+    printf '%q ' "$@"
+    printf '>&3 2>&4 3>&- 4>&-\necho $? >%q\n' "$session/status"
+} >"$session/command"
+
+env -u DISPLAY -u WAYLAND_DISPLAY -u XAUTHORITY -u QT_QPA_PLATFORM \
+    XDG_RUNTIME_DIR="$session/run" XDG_CONFIG_HOME="$session/config" \
+    XDG_CACHE_HOME="$session/cache" XDG_DATA_HOME="$session/data" \
+    XDG_STATE_HOME="$session/state" LAUNCHER_CONFIG_DIR="${LAUNCHER_CONFIG_DIR:-$session/launcher}" \
+    XDG_CURRENT_DESKTOP=KDE KDE_SESSION_VERSION=6 KWIN_LOG="$session/kwin.log" \
+    QT_FORCE_STDERR_LOGGING=1 \
+    KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 \
+    dbus-run-session -- kwin_wayland --virtual --no-lockscreen \
+    --width "${WIDTH:-1280}" --height "${HEIGHT:-800}" --scale "${SCALE:-1}" \
+    --output-count "${OUTPUTS:-1}" --exit-with-session "bash $session/command" \
+    >"$session/kwin.log" 2>&1 || true
+
+[[ -f "$session/status" ]] || {
+    cat "$session/kwin.log" >&2
+    echo "kwin-session: KWin ended before the command did" >&2
+    exit 1
+}
+exit "$(<"$session/status")"

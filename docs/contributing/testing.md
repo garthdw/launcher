@@ -18,7 +18,7 @@ Launcher has three kinds of automatic test, and a change also needs checking by 
 
 To run one Rust test, give part of its name: `cargo test -p launcher-calc units`.
 
-CI runs Clippy and the Rust tests on macOS and Linux, since both shells share the Rust crates. It doesn't build the Linux shell yet. It runs `cargo fmt --check` on Linux, and the Swift tests and `scripts/docs` too.
+CI runs Clippy and the Rust tests on macOS and Linux, since both shells share the Rust crates. The Linux job also builds the Linux shell and [measures it](memory.md#measure-the-linux-shell). It runs `cargo fmt --check` on Linux, and the Swift tests and `scripts/docs` too.
 
 ## Write a test
 
@@ -57,6 +57,24 @@ You need a screen that isn't locked, and the Accessibility permission for your t
    - Read the log in the terminal that runs the app.
 
 4. Quit the app with `pkill -x Launcher`, or Ctrl-C in its terminal.
+
+### Check the Linux shell
+
+`scripts/kwin-session` runs a command in a KWin session of its own, with an empty home for settings. It draws to no screen, so it leaves your desktop alone. `scripts/press` and `scripts/shot` work only inside it, because KWin gives no app that power over your own session. They need Python and Spectacle.
+
+1. Build the shell with `cargo build --release -p launcher-linux`.
+2. Write the steps in a script, such as `check.sh`:
+
+   ```sh
+   LAUNCHER_OPEN='100 N to lbf' target/release/launcher &
+   sleep 2
+   scripts/press right right
+   scripts/shot panel.png
+   ```
+
+3. Run it with `scripts/kwin-session bash check.sh`, and look at `panel.png`.
+
+Keys have the same names as on a Mac, with `meta+` and `alt+` too. `scripts/press --move 640,240 --click` uses the pointer. Set `SCALE=1.5` or `OUTPUTS=2` to try other screens.
 
 ### What looks like a bug but isn't
 
