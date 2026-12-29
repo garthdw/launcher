@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Builds the launcher, installs it as ~/.local/bin/launcher with its menu entry and icon, and starts
+# it. Any running copy is stopped first, since only one can hold the hotkey.
+# scripts/install runs this on Linux.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+name=dev.dewet.launcher
+binary=$HOME/.local/bin/launcher
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+
+cargo build --release --locked -p launcher-linux
+
+if [[ -L $binary ]]; then
+  echo "$binary is a link to $(readlink "$binary"); remove it first" >&2
+  exit 1
+fi
+
+# Whichever copy runs holds this name on the session bus.
+running=$(busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus \
+  GetConnectionUnixProcessID s "$name" 2>/dev/null) || running=
+if [[ -n $running ]]; then
+  pid=${running#u }
+  echo "stopping $(readlink "/proc/$pid/exe") (pid $pid)"
+  kill "$pid"
+  for _ in {1..100}; do
+    [[ -e /proc/$pid ]] || break
+    sleep 0.1
+  done
+  if [[ -e /proc/$pid ]]; then
+    echo "Launcher (pid $pid) didn't stop within 10 s; not installing" >&2
+    exit 1
+  fi
+fi
+
+install -Dm755 target/release/launcher "$binary.new"
+mv "$binary.new" "$binary"
+for size in 192 512; do
+  install -Dm644 "docs-site/static/android-chrome-${size}x$size.png" \
+    "$data/icons/hicolor/${size}x$size/apps/$name.png"
+done
+# The desktop's PATH may lack ~/.local/bin.
+mkdir -p "$data/applications"
+while IFS= read -r line; do
+  if [[ $line == Exec=* ]]; then line="Exec=\"$binary\""; fi
+  printf '%s\n' "$line"
+done <linux/$name.desktop >"$data/applications/$name.desktop"
+
+echo "installed $binary; its log is ${XDG_STATE_HOME:-$HOME/.local/state}/launcher/launcher.log"
+case ":$PATH:" in
+  *":$HOME/.local/bin:"*) ;;
+  *) echo "add ~/.local/bin to your PATH to run launcher" >&2 ;;
+esac
+
+if [[ -z ${WAYLAND_DISPLAY-} ]]; then
+  echo "not starting it, since this isn't a Wayland session" >&2
+  exit
+fi
+# With only the desktop's settings, not this shell's, such as LAUNCHER_OPEN.
+env -u LAUNCHER_OPEN -u LAUNCHER_CONFIG_DIR -u LAUNCHER_REGISTRY \
+  setsid --fork "$binary" </dev/null &>/dev/null

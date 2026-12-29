@@ -1,8 +1,8 @@
 # Launcher
 
-A fast, native keyboard launcher for macOS that stays light on memory. It finds apps and System
+A fast, native keyboard launcher for macOS and Linux that stays light on memory. It finds apps and System
 Settings panes, calculates, converts units and currencies, and moves windows. The built-in plugins
-are Rust and the macOS shell is AppKit; you can add your own
+are Rust, the macOS shell is AppKit and the Linux shell is Qt; you can add your own
 [external plugins](docs/external-plugins/_index.md) in any language. See the
 [docs](https://docs.dewet.dev/launcher/).
 
@@ -56,6 +56,11 @@ This builds the app, installs it as `~/Applications/Launcher.app`, quits any run
 one can hold ⌥Space), links `~/.local/bin/launcher` to it and starts it. Started from Finder, `open` or at login, the app
 logs to `~/Library/Logs/launcher.log`, rotating it to `launcher.log.1` at launch once it passes
 1 MB; started from a terminal, it logs there instead.
+
+On Linux, `scripts/install` builds the Qt shell and installs it as `~/.local/bin/launcher`. It runs
+on Wayland, and on KDE Plasma first; see
+[Install on Linux](docs/installation.md#install-on-linux) for the packages it needs. Meta+Space
+opens the panel, and `launcher login on` opens it at login.
 
 ### Signing
 

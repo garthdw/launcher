@@ -26,7 +26,7 @@ Without a command, the binary starts Launcher. `--help` lists the commands, the 
 | `toggle` | Opens the running Launcher's panel, or hides it. Linux only, for a desktop that gives apps no hotkeys: bind the command to a key in the desktop's settings. |
 | `login on` | Opens this copy of Launcher at login. |
 | `login off` | Stops opening Launcher at login. |
-| `login status` | Prints `enabled`, `not registered`, `requires approval` or `not found`. |
+| `login status` | Prints `enabled`, `not registered`, `requires approval` or `not found`. On Linux, only the first two. |
 | `config init` | Writes the settings file, with every setting commented out at its default. Refuses to replace a file that exists. |
 | `settings` | Opens the settings window, or brings it to the front when it's open. |
 | `plugin search [TEXT]` | Lists the marketplace's plugins, or those whose name, title or description contains the text. |
@@ -41,7 +41,7 @@ Without a command, the binary starts Launcher. `--help` lists the commands, the 
 | `secret set NAME` | Stores a plugin's secret, such as `kagi.token`, in the login keychain, or on Linux in KWallet or GNOME Keyring. Reads it from the first line of standard input, and replaces one already stored. `secret set` alone lists the names. |
 | `secret remove NAME` | Removes a stored secret, even one whose plugin you removed. |
 
-The `login` commands work only for a copy in an Applications folder, such as `~/Applications`, and fail for any other.
+On macOS, the `login` commands work only for a copy in an Applications folder, such as `~/Applications`, and fail for any other.
 
 `login on` prints `requires approval` when macOS wants you to turn Launcher on in System Settings › General › Login Items.
 
@@ -59,7 +59,7 @@ The marketplace's plugins are in [garthdw/launcher-plugins](https://github.com/g
 
 | Variable | Does |
 |----------|------|
-| `LAUNCHER_CONFIG_DIR` | Keeps the settings file, external plugins, their data and frecency in this folder, instead of `~/.config/launcher`. Use it to try settings, or to run Launcher without yours. |
+| `LAUNCHER_CONFIG_DIR` | Keeps the settings file, external plugins, their data and frecency in this folder, instead of `~/.config/launcher`. On Linux, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` also move the folders they name. Use it to try settings, or to run Launcher without yours. |
 | `LAUNCHER_OPEN` | Opens the panel at launch with this query, such as `LAUNCHER_OPEN='100 N to lbf'`. |
 | `LAUNCHER_REGISTRY` | The address of the marketplace's index, to try another. It must start with `https://`, or with `http://127.0.0.1` for one on this Mac. |
 | `RUST_BACKTRACE` | Set to `1` to log a backtrace when a plugin crashes. |

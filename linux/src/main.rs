@@ -12,6 +12,8 @@ use launcher_plugins::{Launcher, Shell};
 mod bus;
 mod hotkeys;
 mod html;
+mod log_file;
+mod login;
 mod panel;
 mod view;
 mod windows;
@@ -41,15 +43,21 @@ fn alert(title: &str, detail: &str) {
 }
 
 /// The commands only this shell has, each with what it does.
-const COMMANDS: [(&str, &str); 1] = [(
-    "toggle",
-    "open the running launcher's panel, or hide it, for binding to a key",
-)];
+const COMMANDS: [(&str, &str); 2] = [
+    (
+        "toggle",
+        "open the running launcher's panel, or hide it, for binding to a key",
+    ),
+    (
+        "login on|off|status",
+        "open this copy at login, or say whether it does",
+    ),
+];
 
 fn shell() -> Shell {
     Shell {
         version: env!("CARGO_PKG_VERSION").into(),
-        log: "the journal".into(),
+        log: log_file::path().map_or_else(|| "nowhere".into(), |path| path.display().to_string()),
         commands: COMMANDS
             .map(|(command, description)| (command.into(), description.into()))
             .to_vec(),
@@ -77,6 +85,26 @@ fn run_command(arguments: &[String]) -> Option<i32> {
             Err(problem) => {
                 eprintln!("{problem}");
                 1
+            }
+        });
+    }
+    if arguments.first().map(String::as_str) == Some("login") {
+        let ran = match arguments {
+            [_, argument] => login::run(argument),
+            _ => None,
+        };
+        return Some(match ran {
+            Some(Ok(status)) => {
+                println!("{status}");
+                0
+            }
+            Some(Err(problem)) => {
+                eprintln!("{problem}");
+                1
+            }
+            None => {
+                eprintln!("usage: login on | login off | login status");
+                64
             }
         });
     }
@@ -109,6 +137,7 @@ fn main() -> ExitCode {
 }
 
 fn run_app(started: Instant, opening_query: Option<String>) -> i32 {
+    log_file::start();
     let connection = bus::connect();
     if let Ok(connection) = &connection {
         match bus::claim(connection) {

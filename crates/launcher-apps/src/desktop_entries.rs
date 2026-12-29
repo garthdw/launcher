@@ -8,7 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use launcher_core::log;
+use launcher_core::{log, xdg_directory};
 
 use crate::{App, Source, distinguish};
 
@@ -21,12 +21,10 @@ impl Source for DesktopEntries {
     /// First those whose entries win over others of the same id. Flatpak and Snap add theirs to
     /// `XDG_DATA_DIRS`.
     fn folders() -> Vec<PathBuf> {
-        let listed = |name| env::var_os(name).filter(|folders| !folders.is_empty());
-        let home = listed("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .or_else(|| Some(env::home_dir()?.join(".local/share")));
-        let shared =
-            listed("XDG_DATA_DIRS").unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+        let home = xdg_directory("XDG_DATA_HOME", ".local/share");
+        let shared = env::var_os("XDG_DATA_DIRS")
+            .filter(|folders| !folders.is_empty())
+            .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
         let mut folders: Vec<PathBuf> = Vec::new();
         for folder in home.into_iter().chain(env::split_paths(&shared)) {
             let applications = folder.join("applications");

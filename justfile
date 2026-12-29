@@ -35,7 +35,7 @@ measure *arguments:
 measure *arguments:
     scripts/measure-linux "$@"
 
-# Bundle the app and install it in ~/Applications
+# Build the app and install it: in ~/Applications, or on Linux in ~/.local
 install:
     scripts/install
 

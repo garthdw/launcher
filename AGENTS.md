@@ -19,7 +19,7 @@ swift test --package-path macos              # the Swift shell's tests, after sc
 cargo test -p launcher-linux                 # the Linux shell's tests; needs Qt, so a plain `cargo test`, which needs only libdbus, leaves it out
 target/release/launcher toggle               # Linux: open the running launcher's panel, or hide it
 scripts/licenses target/release/licenses.json   # the licenses the About page shows, from cargo-about; scripts/bundle runs it
-scripts/install                              # bundle, install as ~/Applications/Launcher.app, quit any running copy, link ~/.local/bin/launcher if absent, and open it
+scripts/install                              # bundle, install as ~/Applications/Launcher.app, quit any running copy, link ~/.local/bin/launcher if absent, and open it; on Linux, install as ~/.local/bin/launcher
 LAUNCHER_OPEN='100 N to lbf' target/release/Launcher.app/Contents/MacOS/Launcher   # open the panel at launch
 target/release/Launcher.app/Contents/MacOS/Launcher config init   # write ~/.config/launcher/config.toml, every setting commented out
 ~/Applications/Launcher.app/Contents/MacOS/Launcher login status   # launch at login: on, off or status; only for a copy in an Applications folder, since even asking points macOS's login item at the copy that asks
@@ -38,7 +38,7 @@ The Linux shell needs the development files of Qt 6.8 or later, KIO, KWindowSyst
 
 `scripts/bundle` signs with the identity in `MAC_APP_SIGN`, or ad hoc without one, in which case macOS asks again for the Accessibility permission after every build, and may ask again for access to the keychain item holding the Kagi token. It writes the UniFFI bindings into `macos/Sources/launcher_ffiFFI` and `macos/Sources/LauncherFFI` (both ignored), so run it before `swift build --package-path macos`.
 
-The app logs to stderr (`log(…)` in Swift, `launcher_core::log!` in Rust). When stderr is `/dev/null`, as it is when launched by Finder or `open`, `Log.swift` points it at `~/Library/Logs/launcher.log`.
+The app logs to stderr (`log(…)` in Swift, `launcher_core::log!` in Rust). When stderr is `/dev/null`, as it is when launched by Finder or `open`, `Log.swift` points it at `~/Library/Logs/launcher.log`; on Linux, `log_file.rs` points it at `~/.local/state/launcher/launcher.log` when stderr is `/dev/null` or the journal.
 
 ## Architecture
 
@@ -64,7 +64,7 @@ Logic belongs in the shared Rust crates; shells stay thin: they draw results, re
 
 Plugins answer `query` synchronously on the UI thread for every keystroke, so they must stay well inside a frame; anything slow (network, disk) runs in the background ahead of time.
 
-Settings and state live in `~/.config/launcher`, or in `LAUNCHER_CONFIG_DIR` when it's set, so a test or measurement can run without the user's settings (`launcher_core::config_directory`). Downloads that can be fetched again, such as exchange rates, live in the platform's cache folder (`launcher_core::cache_directory`).
+Settings and state live in `~/.config/launcher`, or in `LAUNCHER_CONFIG_DIR` when it's set, so a test or measurement can run without the user's settings (`launcher_core::config_directory`). Downloads that can be fetched again, such as exchange rates, live in the platform's cache folder (`launcher_core::cache_directory`). On Linux the XDG variables move them (`launcher_core::xdg_directory`).
 
 ## Memory
 

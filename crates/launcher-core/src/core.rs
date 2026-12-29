@@ -431,15 +431,35 @@ impl fmt::Display for Hotkey {
 pub fn config_directory() -> Option<PathBuf> {
     config_directory_from(
         std::env::var_os("LAUNCHER_CONFIG_DIR"),
-        std::env::home_dir(),
+        user_config_directory(),
     )
 }
 
-fn config_directory_from(moved: Option<OsString>, home: Option<PathBuf>) -> Option<PathBuf> {
+fn config_directory_from(moved: Option<OsString>, config: Option<PathBuf>) -> Option<PathBuf> {
     match moved {
         Some(directory) if !directory.is_empty() => Some(PathBuf::from(directory)),
-        _ => home.map(|home| home.join(".config/launcher")),
+        _ => config.map(|config| config.join("launcher")),
     }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn user_config_directory() -> Option<PathBuf> {
+    std::env::home_dir().map(|home| home.join(".config"))
+}
+
+#[cfg(target_os = "linux")]
+fn user_config_directory() -> Option<PathBuf> {
+    xdg_directory("XDG_CONFIG_HOME", ".config")
+}
+
+/// The folder an environment variable of the XDG Base Directory specification names, or
+/// `default` in the home folder. A path that isn't absolute doesn't count.
+#[cfg(target_os = "linux")]
+pub fn xdg_directory(variable: &str, default: &str) -> Option<PathBuf> {
+    std::env::var_os(variable)
+        .map(PathBuf::from)
+        .filter(|directory| directory.is_absolute())
+        .or_else(|| Some(std::env::home_dir()?.join(default)))
 }
 
 /// The macOS bundle identifier, as `scripts/bundle` sets it, which names the app's cache folder
@@ -448,13 +468,15 @@ pub const BUNDLE_IDENTIFIER: &str = "dev.dewet.launcher";
 
 /// Where downloads that can be fetched again live: the platform's cache folder, which backups
 /// skip. On macOS it is named for the bundle identifier.
+#[cfg(not(target_os = "linux"))]
 pub fn cache_directory() -> Option<PathBuf> {
     let home = std::env::home_dir()?;
-    Some(if cfg!(target_os = "macos") {
-        home.join("Library/Caches").join(BUNDLE_IDENTIFIER)
-    } else {
-        home.join(".cache/launcher")
-    })
+    Some(home.join("Library/Caches").join(BUNDLE_IDENTIFIER))
+}
+
+#[cfg(target_os = "linux")]
+pub fn cache_directory() -> Option<PathBuf> {
+    Some(xdg_directory("XDG_CACHE_HOME", ".cache")?.join("launcher"))
 }
 
 /// Whether the file at `path` was written less than `age` ago.
@@ -1379,18 +1401,18 @@ mod tests {
 
     #[test]
     fn the_environment_can_move_the_config_directory() {
-        let home = Some(PathBuf::from("/Users/someone"));
+        let config = Some(PathBuf::from("/Users/someone/.config"));
         let moved = Some(PathBuf::from("/tmp/measure"));
         assert_eq!(
-            config_directory_from(None, home.clone()),
+            config_directory_from(None, config.clone()),
             Some(PathBuf::from("/Users/someone/.config/launcher"))
         );
         assert_eq!(
-            config_directory_from(Some("/tmp/measure".into()), home.clone()),
+            config_directory_from(Some("/tmp/measure".into()), config.clone()),
             moved
         );
         assert_eq!(
-            config_directory_from(Some("".into()), home),
+            config_directory_from(Some("".into()), config),
             Some(PathBuf::from("/Users/someone/.config/launcher")),
             "set but empty, as `LAUNCHER_CONFIG_DIR= Launcher` leaves it"
         );

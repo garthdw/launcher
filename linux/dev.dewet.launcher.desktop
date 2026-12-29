@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Launcher
+GenericName=Keyboard Launcher
+Comment=Find apps, calculate, convert units and move windows
+Exec=launcher
+Icon=dev.dewet.launcher
+Categories=Utility;
+Keywords=calculator;units;currency;windows;
+StartupNotify=false
