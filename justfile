@@ -15,15 +15,22 @@ run query="":
     {{ if query == "" { "" } else { "LAUNCHER_OPEN=" + quote(query) } }} target/release/launcher
 
 # Bundle the app, then check its memory and launch time against the budget in scripts/measure
+[macos]
 [positional-arguments]
 measure *arguments:
     scripts/measure "$@"
+
+# Build the app, then check its memory and launch time against the budget in scripts/measure-linux
+[linux]
+[positional-arguments]
+measure *arguments:
+    scripts/measure-linux "$@"
 
 # Bundle the app and install it in ~/Applications
 install:
     scripts/install
 
-# Keys by name with cmd+, opt+, ctrl+, shift+, or `--text '2 x 3'`; see scripts/press.swift.
+# Keys by name with cmd+, opt+, ctrl+, shift+, or `--text '2 x 3'`; see scripts/press.swift, or press.py on Linux.
 # Press keys in the open panel: `just press right down cmd+c`
 [positional-arguments]
 press *keys:

@@ -25,13 +25,15 @@ target/release/Launcher.app/Contents/MacOS/Launcher config init   # write ~/.con
 pbpaste | target/release/Launcher.app/Contents/MacOS/Launcher secret set kagi.token   # store the Kagi API token in the keychain; `secret remove kagi.token` removes it
 scripts/screenshots                          # bundle, then retake the README's screenshots in docs/screenshots
 scripts/measure                              # bundle, then check memory and summon time against the budget over 6 launches
+scripts/measure-linux                        # the same for the Linux shell, in a KWin session of its own; CI runs it
+scripts/kwin-session COMMAND                 # Linux: run a command in a private KWin session, where scripts/press and scripts/shot work
 footprint "$(pgrep -x Launcher)"             # memory, as Activity Monitor reports it
 cargo build --profile profiling              # release with full symbols, for samply or xctrace
 scripts/docs                                 # lint the docs with Vale, check links and diagrams, build the site
 scripts/docs serve                           # preview the docs site at http://localhost:1313/launcher/
 ```
 
-The Linux shell needs the development files of Qt 6.8 or later, KWindowSystem, LayerShellQt and libdbus: on Arch, `qt6-base`, `kwindowsystem`, `layer-shell-qt` and `dbus`. Only `--workspace` and `-p launcher-linux` build it. `just` and `just run` work there too.
+The Linux shell needs the development files of Qt 6.8 or later, KWindowSystem, LayerShellQt and libdbus: on Arch, `qt6-base`, `kwindowsystem`, `layer-shell-qt` and `dbus`; on Ubuntu 26.04, those the `linux` job in `.github/workflows/ci.yml` installs. Only `--workspace` and `-p launcher-linux` build it. `just` and `just run` work there too.
 
 `scripts/bundle` signs with the identity in `MAC_APP_SIGN`, or ad hoc without one, in which case macOS asks again for the Accessibility permission after every build, and may ask again for access to the keychain item holding the Kagi token. It writes the UniFFI bindings into `macos/Sources/launcher_ffiFFI` and `macos/Sources/LauncherFFI` (both ignored), so run it before `swift build --package-path macos`.
 
@@ -67,7 +69,7 @@ Settings and state live in `~/.config/launcher`, or in `LAUNCHER_CONFIG_DIR` whe
 
 Memory is the main constraint: prefer work done on demand over state kept resident. Run `scripts/measure` before and after a change that adds a dependency or keeps state; it checks the bundled app against the budget at its top, with the panel open, hidden, and showing a detail long enough that Core Animation draws it on the GPU. `crates/launcher-plugins/tests/memory.rs` checks the plugins' live heap in CI. Raise either budget only deliberately, in the commit that needs it, and record what was measured in the PR.
 
-`scripts/measure` needs a screen and its numbers depend on the Mac, so compare builds side by side in one session rather than against old figures. It leaves out LaunchServices' `CoreServices` region, which swings by several MB in every app with the system's state.
+`scripts/measure` needs a screen and its numbers depend on the Mac, so compare builds side by side in one session rather than against old figures. It leaves out LaunchServices' `CoreServices` region, which swings by several MB in every app with the system's state. `scripts/measure-linux` needs no screen, and its budget is lower.
 
 ## Rust coding guidelines
 
@@ -84,7 +86,7 @@ Memory is the main constraint: prefer work done on demand over state kept reside
 
 ## Verifying changes
 
-A change is done when it works in the real app, not just when tests pass. Run it with `just run '<query>'`, check the `summon to focus` line it logs, then drive the panel with `scripts/press` (real key presses, including ⌥Space) and check the screen (`scripts/shot panel.png` saves the open panel) and clipboard. A PR with a visible change includes screenshots: see the `pr` skill (`.agents/skills/pr/SKILL.md`). The `drive-app` skill (`.agents/skills/drive-app/SKILL.md`) walks through it and the traps that look like app bugs. `scripts/press` needs the Accessibility permission for the terminal.
+A change is done when it works in the real app, not just when tests pass. Run it with `just run '<query>'`, check the `summon to focus` line it logs, then drive the panel with `scripts/press` (real key presses, including ⌥Space) and check the screen (`scripts/shot panel.png` saves the open panel) and clipboard. A PR with a visible change includes screenshots: see the `pr` skill (`.agents/skills/pr/SKILL.md`). The `drive-app` skill (`.agents/skills/drive-app/SKILL.md`) walks through it and the traps that look like app bugs. `scripts/press` needs the Accessibility permission for the terminal. On Linux, do this in `scripts/kwin-session`, which leaves the user's own session alone.
 
 ## Docs
 

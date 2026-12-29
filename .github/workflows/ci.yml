@@ -48,8 +48,8 @@ jobs:
       - run: scripts/bundle
       - run: swift test --package-path macos
 
-  # The core is shared with the Linux shell to come. rustfmt checks every file whatever the cfg,
-  # so `cargo fmt --check` runs only here.
+  # The Rust core and the Linux shell, which is also measured in a KWin that draws to no screen.
+  # rustfmt checks every file whatever the cfg, so `cargo fmt --check` runs only here.
   linux:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -58,9 +58,18 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
+      # The shell's libraries, then the parts of Plasma it runs in: KWin, and what gives Qt apps
+      # Plasma's look.
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq --no-install-recommends \
+            qt6-base-dev libkf6windowsystem-dev liblayershellqtinterface-dev libdbus-1-dev \
+            kwin-wayland dbus-daemon plasma-integration kde-style-breeze breeze-icon-theme
+
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - run: scripts/measure-linux
 
   docs:
     needs: changes
