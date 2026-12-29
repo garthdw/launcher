@@ -69,6 +69,7 @@ A panic in a plugin turns that plugin off and shows a notice, without taking dow
    - Add the plugin to `Place` and `PLACES`. Its place in `PLACES` decides where its results go when their relevance ties with another plugin's.
    - Add it to `PluginSettings`, with any settings of its own, as `Kagi` has. A change to those settings restarts the plugin.
    - Add an arm for it to `Place::name`, `Place::settings` and `PluginSettings::start`.
+   - If queries for it start with a keyword, return the keyword from `Plugin::keyword`, so the panel colours it.
    - If it offers a row when nothing else answers, return the row from `Plugin::fallback`, and name it in `Place::fallback`. The user lists that name in `fallbacks`.
    - If it reads a secret with `launcher_secret::read`, describe it in `Plugin::settings` as a `SettingKind::Secret`, so `secret set <plugin>.<key>` can store it.
 
