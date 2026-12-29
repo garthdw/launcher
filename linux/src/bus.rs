@@ -1,0 +1,112 @@
+//! The session bus: the name that keeps one launcher running, what other processes ask of it,
+//! and what it asks of the desktop.
+
+use std::path::Path;
+use std::time::Duration;
+
+use dbus::blocking::Connection;
+use dbus::blocking::stdintf::org_freedesktop_dbus::RequestNameReply;
+use dbus::channel::Sender;
+use dbus::message::MatchRule;
+use launcher_core::{BUNDLE_IDENTIFIER, log};
+
+const PATH: &str = "/dev/dewet/launcher";
+/// The desktop's services answer at once; one that doesn't mustn't stall the panel.
+pub const TIMEOUT: Duration = Duration::from_secs(1);
+
+/// What another process asks the running launcher to do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Request {
+    Open,
+    /// Opens the panel, or hides it.
+    Toggle,
+    /// Reads the settings again, after another process changed them.
+    Reload,
+}
+
+impl Request {
+    const ALL: [Self; 3] = [Self::Open, Self::Toggle, Self::Reload];
+
+    fn method(self) -> &'static str {
+        match self {
+            Self::Open => "Open",
+            Self::Toggle => "Toggle",
+            Self::Reload => "Reload",
+        }
+    }
+}
+
+pub fn connect() -> Result<Connection, String> {
+    Connection::new_session().map_err(|error| format!("no session bus: {}", describe(&error)))
+}
+
+pub fn describe(error: &dbus::Error) -> String {
+    error.message().unwrap_or("unknown error").to_owned()
+}
+
+/// Makes this process the launcher that `ask` reaches; false when another already is.
+pub fn claim(connection: &Connection) -> Result<bool, String> {
+    connection
+        .request_name(BUNDLE_IDENTIFIER, false, false, true)
+        .map(|reply| reply == RequestNameReply::PrimaryOwner)
+        .map_err(|error| describe(&error))
+}
+
+/// Hands each request that arrives to `asked`, on the thread `listen` starts.
+pub fn serve(connection: &Connection, asked: fn(Request)) {
+    for request in Request::ALL {
+        let rule = MatchRule::new_method_call()
+            .with_path(PATH)
+            .with_interface(BUNDLE_IDENTIFIER)
+            .with_member(request.method());
+        dbus::channel::MatchingReceiver::start_receive(
+            connection,
+            rule,
+            Box::new(move |message, connection| {
+                asked(request);
+                if connection.send(message.method_return()).is_err() {
+                    log!("can't answer {} on the session bus", request.method());
+                }
+                true
+            }),
+        );
+    }
+}
+
+/// Takes the connection's messages for the life of the process, on a thread of its own. The
+/// thread owns it, as it would also take the answers to calls another thread made on it.
+pub fn listen(connection: Connection) {
+    std::thread::spawn(move || {
+        while let Ok(_handled) = connection.process(Duration::from_secs(60 * 60)) {}
+        log!("the session bus is gone, so hotkeys and `launcher toggle` stop working");
+    });
+}
+
+/// Asks the running launcher; fails when there's none.
+pub fn ask(connection: &Connection, request: Request) -> Result<(), String> {
+    connection
+        .with_proxy(BUNDLE_IDENTIFIER, PATH, Duration::from_secs(5))
+        .method_call(BUNDLE_IDENTIFIER, request.method(), ())
+        .map_err(|error| match error.name() {
+            Some("org.freedesktop.DBus.Error.ServiceUnknown") => "launcher isn't running".into(),
+            _ => describe(&error),
+        })
+}
+
+/// Selects the file at `path` in the file manager.
+pub fn reveal(path: &Path) -> Result<(), String> {
+    let address = url::Url::from_file_path(path)
+        .map_err(|()| format!("{} isn't a full path", path.display()))?;
+    connect()?
+        .with_proxy(
+            "org.freedesktop.FileManager1",
+            "/org/freedesktop/FileManager1",
+            Duration::from_secs(20),
+        )
+        .method_call(
+            "org.freedesktop.FileManager1",
+            "ShowItems",
+            (vec![address.as_str()], ""),
+        )
+        .map_err(|error| describe(&error))
+}

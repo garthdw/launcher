@@ -2,7 +2,7 @@
 
 This file provides guidance to AI coding agents when working with code in this repository.
 
-Launcher is a keyboard launcher (calculator, unit and currency conversion, window management) built to use as little memory as possible. The plugins are Rust and shared; each platform gets a native shell. macOS, the main target, is Swift/AppKit. A Linux shell (GTK or Qt) will follow and use the core directly in Rust.
+Launcher is a keyboard launcher (calculator, unit and currency conversion, window management) built to use as little memory as possible. The plugins are Rust and shared; each platform gets a native shell. macOS, the main target, is Swift/AppKit. Linux, for KDE Plasma first, is Qt on Wayland, and its shell uses the core directly in Rust.
 
 ## Commands
 
@@ -15,6 +15,8 @@ just                                         # bundle, stop any running copy, ru
 just run '100 N to lbf'                      # the same, opening the panel with this query
 scripts/bundle                               # macOS: Rust core, Swift bindings, signed target/release/Launcher.app
 swift test --package-path macos              # the Swift shell's tests, after scripts/bundle
+cargo test -p launcher-linux                 # the Linux shell's tests; needs Qt, so a plain `cargo test` leaves it out
+target/release/launcher toggle               # Linux: open the running launcher's panel, or hide it
 scripts/licenses target/release/licenses.json   # the licenses the About page shows, from cargo-about; scripts/bundle runs it
 scripts/install                              # bundle, install as ~/Applications/Launcher.app, quit any running copy, link ~/.local/bin/launcher if absent, and open it
 LAUNCHER_OPEN='100 N to lbf' target/release/Launcher.app/Contents/MacOS/Launcher   # open the panel at launch
@@ -28,6 +30,8 @@ cargo build --profile profiling              # release with full symbols, for sa
 scripts/docs                                 # lint the docs with Vale, check links and diagrams, build the site
 scripts/docs serve                           # preview the docs site at http://localhost:1313/launcher/
 ```
+
+The Linux shell needs the development files of Qt 6.8 or later, KWindowSystem, LayerShellQt and libdbus: on Arch, `qt6-base`, `kwindowsystem`, `layer-shell-qt` and `dbus`. Only `--workspace` and `-p launcher-linux` build it. `just` and `just run` work there too.
 
 `scripts/bundle` signs with the identity in `MAC_APP_SIGN`, or ad hoc without one, in which case macOS asks again for the Accessibility permission after every build, and may ask again for access to the keychain item holding the Kagi token. It writes the UniFFI bindings into `macos/Sources/launcher_ffiFFI` and `macos/Sources/LauncherFFI` (both ignored), so run it before `swift build --package-path macos`.
 
@@ -50,6 +54,8 @@ The app logs to stderr (`log(…)` in Swift, `launcher_core::log!` in Rust). Whe
 - `crates/launcher-window`: window layouts and moves between displays as pure geometry, and their default hotkeys. Shells only read and move windows.
 - `crates/launcher-ffi`: the UniFFI boundary the Swift shell calls, mirroring the core's types so the core stays free of FFI derives. Built as a static library linked into the app. `crates/uniffi-bindgen` is the matching bindgen CLI.
 - `macos/`: the AppKit shell. A non-activating `NSPanel`, so the app the user was in stays frontmost for window management; global hotkeys through Carbon's `RegisterEventHotKey`; no Dock icon or main menu, so the panel handles ⌘Q, ⌘,, ⌘R and ⌘U itself; an optional menu bar item; launch at login through `SMAppService`. The settings window is an app nested in the bundle, `Contents/Helpers/Launcher Settings.app` (SwiftUI, the `LauncherSettings` target, sharing the `SettingsFile` target, and `IconImage`, which draws the core's icons, with the launcher), opened on ⌘, and gone when closed, so the launcher never loads SwiftUI; its About page shows the licenses `scripts/licenses` collects from the linked crates, accepting only those in `about.toml`; launch at login, which isn't in the file, it changes by running the launcher's own `login` command, since `SMAppService.mainApp` there would be the window; secrets it stores and removes with the launcher's `secret` command, since macOS asks before another app reads a keychain item; after writing a setting it posts the `dev.dewet.launcher.reload` distributed notification. Given arguments, the binary runs the `login`, `settings`, `config` and `secret` commands before starting AppKit. `Windows.swift` moves windows through the Accessibility API. `PanelLayout` holds arithmetic the shell can't leave to the core, such as how a row shares its width, free of AppKit so `swift test` covers it.
+
+- `linux/`: the Linux shell, in Rust but for what draws. `view.cpp` is a small C++ layer over Qt Widgets, drawn on the CPU, behind the C interface in `view.h`; it takes its look from Plasma's style, palette, font and icons, and asks KWin to blur what's behind it. `view.rs` is its Rust side, with a `View` trait that `panel.rs`, which decides what the panel does, is tested through. The panel is a Wayland layer-shell surface. `hotkeys.rs` registers global hotkeys with KDE's KGlobalAccel, or with the GlobalShortcuts portal on other desktops; `bus.rs` holds the launcher's D-Bus name, which keeps to one copy and hears `launcher toggle` and requests to reload. Wayland can't type into another app without asking the user, so an action that pastes copies there.
 
 Logic belongs in the shared Rust crates; shells stay thin: they draw results, register hotkeys, name the keys and run actions.
 

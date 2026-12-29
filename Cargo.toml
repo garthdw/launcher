@@ -1,5 +1,7 @@
 [workspace]
-members = ["crates/*"]
+members = ["crates/*", "linux"]
+# The shell needs Qt, so only `--workspace` or `-p launcher-linux` builds it.
+default-members = ["crates/*"]
 resolver = "3"
 
 [workspace.package]
@@ -25,7 +27,10 @@ launcher-system-settings = { path = "crates/launcher-system-settings" }
 launcher-window = { path = "crates/launcher-window" }
 attohttpc = { version = "0.32.0", default-features = false, features = ["tls-rustls-webpki-roots"] }
 base64 = "0.23.1"
+cc = "1.16.0"
 croner = { version = "5.0.2", default-features = false, features = ["std", "jiff"] }
+# libdbus, which Qt loads too.
+dbus = "0.9.12"
 flate2 = "1.1.11"
 # The version url uses.
 icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
@@ -37,6 +42,7 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 objc2-security = { version = "0.3.2", default-features = false, features = ["SecBase", "SecItem"] }
 # The version url uses.
 percent-encoding = "2.3.2"
+pkg-config = "0.3.34"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 # `preserve_order`, so a decoded JWT shows its claims in the token's order.

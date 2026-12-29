@@ -38,6 +38,8 @@ At launch, a file with a mistake gives the defaults, with the same alert.
 
 Launcher also says when another app holds one of its hotkeys exclusively. It can't detect a clash with a macOS shortcut, such as Spotlight's ⌘Space: turn the macOS shortcut off in System Settings › Keyboard › Keyboard Shortcuts first. An app that holds a hotkey without exclusivity loses it to Launcher while Launcher runs.
 
+On KDE Plasma, Launcher says which app or desktop shortcut has the hotkey, and leaves it alone. Choose another hotkey, or free it in System Settings › Keyboard › Shortcuts. A digit with `shift` doesn't work there.
+
 The file starts with a `#:schema` line. Editors that read it, such as those using Taplo or the Even Better TOML extension, check and complete the file as you type.
 
 ## Top level
