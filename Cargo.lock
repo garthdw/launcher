@@ -883,6 +883,7 @@ dependencies = [
  "launcher-config",
  "launcher-core",
  "launcher-ext",
+ "launcher-secret",
  "serde",
  "serde_json",
  "sha2",

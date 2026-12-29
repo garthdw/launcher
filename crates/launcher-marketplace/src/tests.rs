@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::error::Error;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -21,6 +22,15 @@ const MANIFEST: &str = "name = \"ping\"\nexec = \"ping.sh\"\n[[provider]]\nid = 
 enum Answer {
     Body(Vec<u8>),
     Redirect(String),
+}
+
+thread_local! {
+    static REMOVED_SECRETS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+fn remove_secret(name: &str) -> Result<bool, String> {
+    REMOVED_SECRETS.with_borrow_mut(|removed| removed.push(name.to_owned()));
+    Ok(true)
 }
 
 /// A registry on this machine, with what it answers by path, and a config folder.
@@ -106,6 +116,7 @@ impl Registry {
                 index_url: format!("{address}/index.json"),
                 directory: folder.path().to_owned(),
                 cache: folder.path().join("cache"),
+                remove_secret,
             },
             address,
             answers,
@@ -195,6 +206,27 @@ fn installs_updates_and_removes() -> Tested {
     assert_eq!(marketplace.installed("ping")?, Installed::Missing);
     assert_eq!(marketplace.locked()?, []);
     assert!(marketplace.remove("ping").is_err());
+    Ok(())
+}
+
+#[test]
+fn removing_a_plugin_removes_the_secrets_it_declares() -> Tested {
+    let registry = Registry::start()?;
+    let manifest = format!(
+        "{MANIFEST}[[setting]]\nkey = \"token\"\ntitle = \"Token\"\ntype = \"secret\"\n\
+         [[setting]]\nkey = \"site\"\ntitle = \"Site\"\ntype = \"string\"\ndefault = \"\"\n"
+    );
+    let pin = registry.publish(&manifest, "one")?;
+    registry.marketplace.install_pin(&pin)?;
+    registry
+        .marketplace
+        .install_pin(&registry.publish(&manifest, "two")?)?;
+    assert!(
+        REMOVED_SECRETS.with_borrow(Vec::is_empty),
+        "an update keeps them"
+    );
+    registry.marketplace.remove("ping")?;
+    assert_eq!(REMOVED_SECRETS.take(), ["ping.token"]);
     Ok(())
 }
 
@@ -800,6 +832,7 @@ fn a_check_is_due_after_three_hours_or_for_another_config_folder() -> Tested {
         index_url: marketplace.index_url.clone(),
         directory: elsewhere.path().to_owned(),
         cache: marketplace.cache.clone(),
+        remove_secret,
     };
     assert!(other.is_check_due());
     Ok(())
@@ -834,6 +867,7 @@ fn an_index_that_hasnt_changed_isnt_downloaded_again() -> Tested {
         index_url: format!("{}/other.json", registry.address),
         directory: marketplace.directory.clone(),
         cache: marketplace.cache.clone(),
+        remove_secret,
     };
     registry.serve("/other.json", Answer::Body(index_of(&pin, &[])));
     assert_eq!(other.index()?.plugins, []);

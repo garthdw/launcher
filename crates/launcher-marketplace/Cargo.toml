@@ -14,6 +14,7 @@ flate2.workspace = true
 launcher-config.workspace = true
 launcher-core.workspace = true
 launcher-ext.workspace = true
+launcher-secret.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

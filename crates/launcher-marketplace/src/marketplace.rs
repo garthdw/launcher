@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use launcher_config::Migrated;
-use launcher_core::{log, read_if_there, write_whole};
+use launcher_core::{Setting, log, read_if_there, write_whole};
 use launcher_ext::manifest::{MANIFEST_FILE, Manifest};
 use launcher_ext::{Discovered, RECEIPT_FILE};
 use serde::{Deserialize, Serialize};
@@ -237,6 +237,8 @@ pub struct Marketplace {
     directory: PathBuf,
     /// Holds what can be fetched again: the last index, and what the last check for updates found.
     cache: PathBuf,
+    /// Removes a secret from the platform's store; returns whether there was one.
+    remove_secret: fn(&str) -> Result<bool, String>,
 }
 
 /// The last index fetched, which the registry needn't send again while it's the latest.
@@ -260,6 +262,7 @@ impl Marketplace {
             index_url: std::env::var("LAUNCHER_REGISTRY").unwrap_or(INDEX_URL.to_owned()),
             directory: launcher_core::config_directory().ok_or("no home folder")?,
             cache: launcher_core::cache_directory().ok_or("no home folder")?,
+            remove_secret: launcher_secret::remove,
         })
     }
 
@@ -458,8 +461,9 @@ impl Marketplace {
         self.check_manifest(&pin.name, folder)
     }
 
-    /// Removes a plugin the marketplace installed. Its table in `config.toml` and its data stay,
-    /// for installing it again.
+    /// Removes a plugin the marketplace installed, and its secrets, which another plugin of its
+    /// name would otherwise be sent. Its table in `config.toml` and its data stay, for
+    /// installing it again.
     pub fn remove(&self, name: &str) -> Result<(), String> {
         check_name(name)?;
         let _guard = self.lock_folder()?;
@@ -471,12 +475,27 @@ impl Marketplace {
                 return Err(format!("`{name}` isn't installed"));
             }
             Installed::Missing => {}
-            Installed::Managed(_) => fs::remove_dir_all(self.plugins().join(name))
-                .map_err(|error| format!("can't remove `{name}`: {error}"))?,
+            Installed::Managed(_) => {
+                // First, since they're found through the manifest.
+                self.remove_secrets(name)?;
+                fs::remove_dir_all(self.plugins().join(name))
+                    .map_err(|error| format!("can't remove `{name}`: {error}"))?;
+            }
         }
         lock.plugins.retain(|pin| pin.name != name);
         lock.revoked.retain(|revoked| revoked.version.name != name);
         self.write_lock(lock)
+    }
+
+    fn remove_secrets(&self, name: &str) -> Result<(), String> {
+        let (plugins, _) = launcher_ext::discover(&self.plugins());
+        let settings = launcher_ext::declared(&plugins)
+            .remove(name)
+            .unwrap_or_default();
+        for secret in settings.iter().filter(|setting| setting.is_secret()) {
+            (self.remove_secret)(&Setting::secret_name(name, &secret.key))?;
+        }
+        Ok(())
     }
 
     /// The fallbacks in `config.toml` that name the plugin's, which are mistakes once it's gone.

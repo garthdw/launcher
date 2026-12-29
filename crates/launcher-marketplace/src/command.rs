@@ -22,7 +22,7 @@ pub const COMMANDS: [(&str, &str); 9] = [
     ),
     (
         "plugin remove NAME [--yes]",
-        "remove a plugin, keeping its settings and data",
+        "remove a plugin and its secrets, keeping its settings and data",
     ),
     ("plugin list", "list the plugins in plugins.lock"),
     (
