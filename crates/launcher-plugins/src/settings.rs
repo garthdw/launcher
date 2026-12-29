@@ -102,7 +102,7 @@ pub(crate) fn secret_names() -> Vec<String> {
 const UNUSED: &[&str] = if cfg!(target_os = "linux") {
     &["menu_bar"]
 } else {
-    &[]
+    &["opacity"]
 };
 
 /// What the settings window shows.

@@ -96,6 +96,7 @@ void view_post(void (*call)(void *), void *context);
 void view_after(int milliseconds, void (*call)(void *), void *context);
 
 void view_set_compact(bool compact);
+void view_set_opacity(uint8_t percent);
 // Opens the panel on the active screen with the keyboard's focus.
 void view_show();
 void view_hide();

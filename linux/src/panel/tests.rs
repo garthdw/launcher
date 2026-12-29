@@ -21,6 +21,7 @@ impl Recorder {
 
 impl View for Recorder {
     fn set_compact(&self, _compact: bool) {}
+    fn set_opacity(&self, _percent: u8) {}
     fn show(&self) {
         self.add("show");
     }

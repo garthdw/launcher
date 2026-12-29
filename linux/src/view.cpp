@@ -639,6 +639,13 @@ public:
         fit();
     }
 
+    void setOpacity(int percent)
+    {
+        m_opacity = percent / 100.0;
+        updateBlur();
+        update();
+    }
+
     void present()
     {
         if (!windowHandle()) {
@@ -772,7 +779,7 @@ protected:
         const QColor text = palette().color(QPalette::WindowText);
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setBrush(m_blurred ? faded(window, 0.85) : window);
+        painter.setBrush(m_blurred ? faded(window, m_opacity) : window);
         painter.setPen(faded(text, 0.2));
         painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), panelRadius, panelRadius);
     }
@@ -818,12 +825,11 @@ private:
         if (!windowHandle() || !isVisible()) {
             return;
         }
-        const bool blurred = KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind);
-        if (blurred) {
-            QPainterPath outline;
-            outline.addRoundedRect(rect(), panelRadius, panelRadius);
-            KWindowEffects::enableBlurBehind(windowHandle(), true, QRegion(outline.toFillPolygon().toPolygon()));
-        }
+        // A solid panel hides the blur, which would still cost the GPU its drawing.
+        const bool blurred = m_opacity < 1 && KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind);
+        QPainterPath outline;
+        outline.addRoundedRect(rect(), panelRadius, panelRadius);
+        KWindowEffects::enableBlurBehind(windowHandle(), blurred, QRegion(outline.toFillPolygon().toPolygon()));
         if (blurred != m_blurred) {
             m_blurred = blurred;
             update();
@@ -915,6 +921,7 @@ private:
     DetailText *m_detail = nullptr;
     QLabel *m_title = nullptr;
     QLabel *m_hint = nullptr;
+    qreal m_opacity = 1;
     bool m_blurred = false;
     bool m_focused = false;
 };
@@ -983,6 +990,11 @@ void view_after(int milliseconds, void (*call)(void *), void *context)
 void view_set_compact(bool compact)
 {
     panel->setCompact(compact);
+}
+
+void view_set_opacity(uint8_t percent)
+{
+    panel->setOpacity(percent);
 }
 
 void view_show()
