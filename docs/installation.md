@@ -100,19 +100,19 @@ You need Qt 6.8 or later, [rustup](https://rustup.rs), and the development files
 1. Install the libraries. On Arch Linux:
 
    ```sh
-   sudo pacman -S --needed base-devel git qt6-base kguiaddons kio kwindowsystem layer-shell-qt dbus
+   sudo pacman -S --needed base-devel git qt6-base kguiaddons kio kwindowsystem layer-shell-qt wayland dbus
    ```
 
    On Fedora:
 
    ```sh
-   sudo dnf install gcc-c++ git qt6-qtbase-devel kf6-kguiaddons-devel kf6-kio-devel kf6-kwindowsystem-devel layer-shell-qt-devel dbus-devel
+   sudo dnf install gcc-c++ git qt6-qtbase-devel kf6-kguiaddons-devel kf6-kio-devel kf6-kwindowsystem-devel layer-shell-qt-devel wayland-devel dbus-devel
    ```
 
    On Ubuntu 26.04 or later:
 
    ```sh
-   sudo apt install build-essential pkg-config git qt6-base-dev libkf6guiaddons-dev libkf6kio-dev libkf6windowsystem-dev liblayershellqtinterface-dev libdbus-1-dev
+   sudo apt install build-essential pkg-config git qt6-base-dev libkf6guiaddons-dev libkf6kio-dev libkf6windowsystem-dev liblayershellqtinterface-dev libwayland-dev libdbus-1-dev
    ```
 
 2. Clone the repository, then build and install Launcher:
