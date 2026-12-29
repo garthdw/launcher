@@ -46,7 +46,7 @@ flowchart TB
 | `launcher-system-settings` | The panes of System Settings and the settings in them. |
 | `launcher-cron`, `launcher-jwt`, `launcher-kagi` | Cron schedules, JSON Web Tokens and Kagi search. |
 | `launcher-devtools` | Developer tools: base64, URL encoding, JSON, hashes, UUIDs and colours. |
-| `launcher-dictionary` | Definitions, from macOS's own dictionaries or, on Linux, a downloaded WordNet. |
+| `launcher-dictionary` | Definitions, from macOS's own dictionaries or, on Linux, a downloaded copy of Wiktionary. |
 | `launcher-ext` | External plugins under `~/.config/launcher/plugins/`: manifest parsing, login-shell `PATH` resolution and JSON Lines process host. |
 | `launcher-marketplace` | Installs external plugins from the marketplace, checked against the hash of the version reviewed, and the `plugin` command. |
 | `launcher-secret` | Secrets in the platform's secret store, and the `secret` command. |

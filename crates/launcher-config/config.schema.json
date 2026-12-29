@@ -196,7 +196,7 @@
         },
         "dictionary": {
           "title": "Dictionary",
-          "description": "Defines words, looked up on this computer:\n- `define serendipity` shows its definition; ↵ copies it, and its detail has every sense, with examples\n- a word that nothing else answers shows its definition too, while `fallbacks` lists `dictionary`\n- macOS uses the dictionaries turned on in its Dictionary app; Linux offers to download an English one, 8 MB, the first time",
+          "description": "Defines words, looked up on this computer:\n- `define serendipity` shows its definition; ↵ copies it, and its detail has every sense, with examples\n- a word that nothing else answers shows its definition too, while `fallbacks` lists `dictionary`\n- macOS uses the dictionaries turned on in its Dictionary app; Linux offers to download Wiktionary in English, 53 MB, the first time",
           "type": "object",
           "additionalProperties": false,
           "properties": {

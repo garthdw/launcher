@@ -1,6 +1,6 @@
 //! Defines words, for queries that start with a prefix such as `define `, or that are a word
 //! nothing else answers. Each platform has its own source: the dictionaries macOS comes with, or
-//! on Linux, WordNet, once the user downloads it.
+//! on Linux, Wiktionary, once the user downloads it.
 
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -13,7 +13,9 @@ use launcher_core::{
 #[cfg(any(target_os = "macos", test))]
 mod apple;
 #[cfg(target_os = "linux")]
-mod wordnet;
+mod stardict;
+#[cfg(target_os = "linux")]
+mod wiktionary;
 
 pub const NAME: &str = "Dictionary";
 /// The prefix says the query is for the dictionary.
@@ -34,24 +36,27 @@ trait Source: Send + Sync {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 #[cfg_attr(
     target_os = "macos",
     allow(dead_code, reason = "macOS comes with its dictionaries")
 )]
 enum LookedUp {
-    Entry(Entry),
+    /// At least one, the likeliest meant first.
+    Entries(Vec<Entry>),
     NoEntry,
     /// Says what the download is, such as its name and size.
     NotDownloaded(&'static str),
     Problem(String),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 struct Entry {
+    /// The word as the dictionary has it, such as "run" for "ran".
+    headword: String,
     /// The first definition, which ↵ copies.
     definition: String,
-    /// The word as the dictionary has it, and how it's used, such as "run · verb".
+    /// How the word is said and used, such as "/ɹʌn/ · verb".
     about: String,
     sections: Vec<Section>,
 }
@@ -59,7 +64,7 @@ struct Entry {
 impl Entry {
     fn item(&self) -> Item {
         Item {
-            title: self.definition.clone(),
+            title: format!("{}: {}", self.headword, self.definition),
             subtitle: self.about.clone(),
             icon: Icon::Search,
             action: Action::Copy(self.definition.clone()),
@@ -88,7 +93,7 @@ struct State {
     /// The word to look up, until it's answered.
     wanted: Option<String>,
     /// Only the latest, so nothing is kept of the words before.
-    answered: Option<(String, LookedUp)>,
+    answered: Option<(String, Arc<LookedUp>)>,
     /// A thread is looking up words. It exits once none is wanted, so an idle plugin keeps none.
     working: bool,
     downloading: bool,
@@ -122,7 +127,7 @@ impl Shared {
                     continue;
                 }
                 state.wanted = None;
-                state.answered = Some((word, found));
+                state.answered = Some((word, Arc::new(found)));
             }
             (self.changed)();
         }
@@ -149,7 +154,7 @@ impl Dictionary {
         #[cfg(target_os = "macos")]
         let source = apple::Apple;
         #[cfg(target_os = "linux")]
-        let source = wordnet::WordNet::in_cache();
+        let source = wiktionary::Wiktionary::in_cache();
         Self::with(prefix, Box::new(source), changed)
     }
 
@@ -166,7 +171,7 @@ impl Dictionary {
     }
 
     /// What the source has on `word`; `None` while it's being looked up in the background.
-    fn look_up(&self, word: &str) -> Option<LookedUp> {
+    fn look_up(&self, word: &str) -> Option<Arc<LookedUp>> {
         let mut state = self.shared.state();
         if let Some((answered, found)) = &state.answered
             && answered == word
@@ -178,7 +183,7 @@ impl Dictionary {
             let shared = self.shared.clone();
             if let Err(error) = spawn(move || shared.work()) {
                 state.wanted = None;
-                return Some(LookedUp::Problem(error.to_string()));
+                return Some(Arc::new(LookedUp::Problem(error.to_string())));
             }
             state.working = true;
         }
@@ -194,8 +199,8 @@ impl Dictionary {
             self.waiting = true;
             return vec![notice(&format!("Looking up “{word}”…"), "")];
         };
-        match found {
-            LookedUp::Entry(entry) => vec![entry.item()],
+        match &*found {
+            LookedUp::Entries(entries) => entries.iter().map(Entry::item).collect(),
             LookedUp::NoEntry => vec![notice(&format!("No definition of “{word}”"), "")],
             LookedUp::NotDownloaded(what) => {
                 let problem = self.shared.state().download_problem.clone();
@@ -203,7 +208,7 @@ impl Dictionary {
                     problem.map(|problem| notice("Couldn't download the dictionary", &problem));
                 std::iter::once(offer(what)).chain(failed).collect()
             }
-            LookedUp::Problem(problem) => vec![notice("Can't read the dictionary", &problem)],
+            LookedUp::Problem(problem) => vec![notice("Can't read the dictionary", problem)],
         }
     }
 }
@@ -261,22 +266,30 @@ impl Plugin for Dictionary {
         if query.contains(char::is_whitespace) {
             return None;
         }
-        match self.look_up(query)? {
-            LookedUp::Entry(entry) => Some(entry.item()),
+        match &*self.look_up(query)? {
+            LookedUp::Entries(entries) => entries.first().map(Entry::item),
             _ => None,
         }
     }
 
-    fn detail(&mut self, _query: &str, _item: &Item) -> Vec<Section> {
-        match &self.shared.state().answered {
-            Some((_, LookedUp::Entry(entry))) => entry.sections.clone(),
+    fn detail(&mut self, _query: &str, item: &Item) -> Vec<Section> {
+        let state = self.shared.state();
+        let Some((_, found)) = &state.answered else {
+            return Vec::new();
+        };
+        match &**found {
+            LookedUp::Entries(entries) => entries
+                .iter()
+                .find(|entry| entry.item() == *item)
+                .map(|entry| entry.sections.clone())
+                .unwrap_or_default(),
             _ => Vec::new(),
         }
     }
 
     fn actions(&mut self, _query: &str, _item: &Item) -> Vec<Action> {
         match &self.shared.state().answered {
-            Some((word, LookedUp::Entry(_))) => self
+            Some((word, found)) if matches!(**found, LookedUp::Entries(_)) => self
                 .shared
                 .source
                 .address(word)
@@ -335,7 +348,7 @@ mod tests {
                 return LookedUp::NotDownloaded("Fake, 1 MB");
             }
             if word == "cat" {
-                LookedUp::Entry(cat())
+                LookedUp::Entries(vec![cat()])
             } else {
                 LookedUp::NoEntry
             }
@@ -356,8 +369,9 @@ mod tests {
 
     fn cat() -> Entry {
         Entry {
+            headword: "cat".into(),
             definition: "a feline".into(),
-            about: "cat · noun".into(),
+            about: "noun".into(),
             sections: vec![Section::markdown("Noun", "1. a feline")],
         }
     }

@@ -40,7 +40,7 @@ impl crate::Source for Apple {
         // SAFETY: the range is the text's, and no dictionary means those the user turned on.
         let found = unsafe { DCSCopyTextDefinition(None, &text, whole) };
         found.map_or(crate::LookedUp::NoEntry, |found| {
-            crate::LookedUp::Entry(read(word, &found.to_string()))
+            crate::LookedUp::Entries(vec![read(word, &found.to_string())])
         })
     }
 
@@ -150,12 +150,13 @@ fn read(word: &str, text: &str) -> Entry {
             numbered.or_else(|| part.texts.first())
         })
         .map_or(body, |(_, text)| definition(text));
-    let about = [Some(headword), pronunciation, kind.as_deref()]
+    let about = [pronunciation, kind.as_deref()]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
     Entry {
+        headword: headword.into(),
         definition: definition.into(),
         about,
         sections: parts
@@ -204,7 +205,7 @@ mod tests {
         );
         assert_eq!(
             (entry.definition.as_str(), entry.about.as_str()),
-            ("move at speed", "run · rʌn · verb")
+            ("move at speed", "rʌn · verb")
         );
         let titles: Vec<&str> = sections(&entry).iter().map(|(title, _)| *title).collect();
         assert_eq!(titles, ["Verb", "Noun", "Phrasal verbs", "Origin"]);
@@ -234,7 +235,7 @@ mod tests {
         let entry = read("foo", "a word of no known shape");
         assert_eq!(
             (entry.definition.as_str(), entry.about.as_str()),
-            ("a word of no known shape", "foo")
+            ("a word of no known shape", "")
         );
         assert_eq!(
             sections(&entry),

@@ -223,7 +223,7 @@ impl Place {
                 - a word that nothing else answers shows its definition too, while `fallbacks` \
                 lists `dictionary`\n\
                 - macOS uses the dictionaries turned on in its Dictionary app; Linux offers to \
-                download an English one, 8 MB, the first time",
+                download Wiktionary in English, 53 MB, the first time",
                 Dictionary::settings(),
             ),
             Self::Kagi => (

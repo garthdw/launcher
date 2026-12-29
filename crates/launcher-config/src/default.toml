@@ -86,8 +86,8 @@
 #   examples
 # - a word that nothing else answers shows its definition too, while `fallbacks` lists
 #   `dictionary`
-# - macOS uses the dictionaries turned on in its Dictionary app; Linux offers to download an
-#   English one, 8 MB, the first time
+# - macOS uses the dictionaries turned on in its Dictionary app; Linux offers to download
+#   Wiktionary in English, 53 MB, the first time
 [plugins.dictionary]
 #enabled = true
 # The word that asks for a definition, followed by a space and the word to define.
