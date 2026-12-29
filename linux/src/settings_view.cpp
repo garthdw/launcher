@@ -8,7 +8,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
-#include <QFormLayout>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -461,10 +461,10 @@ private:
         if (page.description.length > 0) {
             layout->addWidget(descriptionLabel(string(page.description)));
         }
-        auto *form = new QFormLayout;
-        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        // `QFormLayout` cuts wrapped text off when a problem shows and makes its row taller.
+        auto *form = new QGridLayout;
         form->setVerticalSpacing(14);
-        form->setLabelAlignment(Qt::AlignRight | Qt::AlignTop);
+        form->setColumnStretch(1, 1);
         layout->addSpacing(8);
         layout->addLayout(form);
         layout->addStretch();
@@ -482,7 +482,7 @@ private:
         return scroller;
     }
 
-    Shown add(QFormLayout *form, size_t page, size_t index, const Field &field)
+    Shown add(QGridLayout *form, size_t page, size_t index, const Field &field)
     {
         const QString title = string(field.title);
         Control *control = this->control(title, page, index, field);
@@ -500,7 +500,9 @@ private:
         // Beside the control's text rather than the column's middle.
         label->setFixedHeight(control->sizeHint().height());
         label->setAlignment(Qt::AlignVCenter);
-        form->addRow(label, column);
+        const int row = int(index);
+        form->addWidget(label, row, 0, Qt::AlignRight | Qt::AlignTop);
+        form->addLayout(column, row, 1);
         return {control, problem};
     }
 
