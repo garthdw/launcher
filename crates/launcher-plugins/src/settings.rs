@@ -51,6 +51,11 @@ impl SettingsSection {
             settings: std::iter::once(enabled).chain(settings).collect(),
         }
     }
+
+    /// The name of the plugin's secret `key` in the secret store.
+    pub fn secret_name(&self, key: &str) -> String {
+        Setting::secret_name(self.table.last().map_or("", String::as_str), key)
+    }
 }
 
 /// The tables of the config file without external plugins, in its order: the top level, the
@@ -84,12 +89,11 @@ pub(crate) fn secret_names() -> Vec<String> {
         .sections
         .iter()
         .flat_map(|section| {
-            let plugin = section.table.last().map_or("", String::as_str);
             section
                 .settings
                 .iter()
                 .filter(|setting| setting.is_secret())
-                .map(move |setting| Setting::secret_name(plugin, &setting.key))
+                .map(|setting| section.secret_name(&setting.key))
         })
         .collect()
 }

@@ -5,6 +5,8 @@
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::sync::OnceLock;
 
+/// Whether a secret is stored as `name`, without reading it, so macOS doesn't ask for access.
+pub use store::is_stored;
 /// The secret stored as `name`, or `None` without one.
 pub use store::read;
 /// Removes the secret stored as `name`; returns whether there was one.
@@ -249,6 +251,15 @@ mod store {
             .map_err(|_| format!("the keychain's {name} isn't UTF-8"))
     }
 
+    pub fn is_stored(name: &str) -> Result<bool, String> {
+        // SAFETY: the dictionary is well formed, and no result is asked for.
+        match unsafe { SecItemCopyMatching(item(name, &[]).as_opaque(), ptr::null_mut()) } {
+            status if status == errSecSuccess => Ok(true),
+            status if status == errSecItemNotFound => Ok(false),
+            status => Err(failure("search", status)),
+        }
+    }
+
     pub(super) fn set(name: &str, secret: &str) -> Result<(), String> {
         let data = CFData::from_bytes(secret.as_bytes());
         // SAFETY: Security's constant, valid for the life of the process.
@@ -286,6 +297,10 @@ mod store {
     const UNSUPPORTED: &str = "no secret store on this platform yet";
 
     pub fn read(_name: &str) -> Result<Option<String>, String> {
+        Err(UNSUPPORTED.into())
+    }
+
+    pub fn is_stored(_name: &str) -> Result<bool, String> {
         Err(UNSUPPORTED.into())
     }
 

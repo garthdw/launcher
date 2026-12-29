@@ -337,7 +337,7 @@ fn in_browser(terms: &str) -> Item {
 fn add_token() -> Item {
     item(
         "Add a Kagi API token to see results here".into(),
-        format!("Launcher secret set {SECRET}"),
+        Setting::how_to_store(SECRET),
         Action::Copy(launcher_secret::set_command(SECRET)),
     )
 }
@@ -425,7 +425,7 @@ fn answer(status: u16, body: impl Read) -> Outcome {
     if matches!(status, 401 | 403) {
         return Outcome::Problem(
             "Kagi rejected the API token".into(),
-            format!("Launcher secret set {SECRET} replaces it"),
+            format!("Replace it in settings (⌘,), or with Launcher secret set {SECRET}"),
         );
     }
     if !(200..300).contains(&status) {
@@ -887,7 +887,7 @@ mod tests {
             problem(401, "Unauthorized"),
             (
                 "Kagi rejected the API token".into(),
-                "Launcher secret set kagi.token replaces it".into()
+                "Replace it in settings (⌘,), or with Launcher secret set kagi.token".into()
             )
         );
         assert_eq!(

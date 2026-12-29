@@ -100,6 +100,11 @@ impl Setting {
         format!("{plugin}.{key}")
     }
 
+    /// How to store the secret `name`, for a row that says it's missing.
+    pub fn how_to_store(name: &str) -> String {
+        format!("In settings (⌘,), or Launcher secret set {name}")
+    }
+
     /// `None` for a secret, which has none.
     pub fn default(&self) -> Option<SettingValue> {
         Some(match &self.kind {

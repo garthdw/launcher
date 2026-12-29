@@ -151,14 +151,14 @@ title = "access token"
 type = "secret"
 ```
 
-The user stores it under the plugin's name and the key:
+The user stores it in the plugin's section of the settings window, or from a terminal under the plugin's name and the key:
 
 ```sh
 pbpaste | Launcher secret set github-notifications.token
 ```
 
 - Launcher reads it for each request and sends it in `context.settings`, over the plugin's stdin. It never puts it in an environment variable, an argument or the log.
-- Until the user stores it, Launcher doesn't run the plugin for a request. A row shows the secret's `title` and the command that stores it.
+- Until the user stores it, Launcher doesn't run the plugin for a request. A row shows the secret's `title` and how to store it.
 - Set `optional = true` if the plugin works without it. Launcher then sends `null` until the user stores one.
 - In `config.toml` it's a mistake, like a value of the wrong type.
 - It can't have a `default` or a `renamed_from`. If you rename its key, the user has to store it again.

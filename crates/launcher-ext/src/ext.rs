@@ -1137,7 +1137,7 @@ fn add_secrets(
             Ok(None) => {
                 return Err(Failure {
                     title: format!("{} needs its {}", manifest.display_name(), setting.title),
-                    subtitle: format!("Launcher secret set {name}"),
+                    subtitle: Setting::how_to_store(&name),
                 });
             }
             Err(error) => {
@@ -2079,7 +2079,7 @@ printf '{"id":%s,"items":[{"title":"Got %s","action":{"copy":"ok"}}]}\n' "$id" "
             answer_with_token("empty", false)?,
             row(
                 "Vault needs its API token",
-                "Launcher secret set empty.token"
+                "In settings (⌘,), or Launcher secret set empty.token"
             )
         );
         assert_eq!(answer_with_token("empty", true)?, row("null", ""));
