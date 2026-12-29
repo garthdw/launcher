@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use launcher_core::markdown::escape;
 use launcher_core::{
-    Action, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, SettingsPage, log,
+    Action, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, SettingsPage,
+    after_prefix, log,
 };
 use serde::Deserialize;
 use url::Url;
@@ -287,12 +288,7 @@ impl Plugin for Kagi {
     }
 
     fn query(&mut self, query: &str) -> Vec<Item> {
-        let terms = query
-            .strip_prefix(self.prefix.as_str())
-            .and_then(|rest| rest.strip_prefix(char::is_whitespace))
-            .map(str::trim)
-            .filter(|terms| !terms.is_empty());
-        let Some(terms) = terms else {
+        let Some(terms) = after_prefix(query, &self.prefix) else {
             self.want(None);
             return Vec::new();
         };

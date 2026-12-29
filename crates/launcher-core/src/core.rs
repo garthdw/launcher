@@ -587,6 +587,15 @@ pub fn run_test_again(
     Ok(Some(again))
 }
 
+/// What follows the word `prefix` and a space in `query`; `None` when that's nothing.
+pub fn after_prefix<'a>(query: &'a str, prefix: &str) -> Option<&'a str> {
+    query
+        .strip_prefix(prefix)
+        .and_then(|rest| rest.strip_prefix(char::is_whitespace))
+        .map(str::trim)
+        .filter(|rest| !rest.is_empty())
+}
+
 /// Called from a plugin's background work when it may have changed the plugin's results, so the
 /// shell asks again for the query it shows. Any thread may call it.
 pub type ResultsChanged = Arc<dyn Fn() + Send + Sync>;
