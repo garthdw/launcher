@@ -298,6 +298,11 @@ impl Plugin for Kagi {
         [in_browser(terms)].into_iter().chain(rows).collect()
     }
 
+    /// Only opens the browser: Kagi hears of the query once the user picks the row.
+    fn fallback(&mut self, _id: &str, query: &str) -> Option<Item> {
+        Some(in_browser(query))
+    }
+
     /// A result's snippet and address, kept from the search.
     fn detail(&mut self, _query: &str, item: &Item) -> Vec<Section> {
         let Ok(state) = self.shared.state.lock() else {
@@ -649,6 +654,17 @@ mod tests {
             titles(&mut kagi, "k  rust lang"),
             ["Search Kagi for “rust lang”", "Searching Kagi…"]
         );
+        assert!(searched(&searches).is_empty());
+    }
+
+    #[test]
+    fn the_fallback_offers_the_whole_query_and_searches_nothing() {
+        let (mut kagi, searches, changed) = plugin();
+        assert_eq!(
+            kagi.fallback("kagi", "rust lang"),
+            Some(in_browser("rust lang"))
+        );
+        assert!(changed.recv_timeout(Duration::from_millis(200)).is_err());
         assert!(searched(&searches).is_empty());
     }
 

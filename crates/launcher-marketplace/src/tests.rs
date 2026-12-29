@@ -304,7 +304,7 @@ fn an_update_brings_the_config_file_with_it() -> Tested {
     let old = registry.publish(&with_settings(&[COUNT, HOST], Some("web")), "one")?;
     marketplace.install_pin(&old)?;
     let config = registry.folder.path().join("config.toml");
-    let before = "fallbacks = [\"ping.web\", \"kagi\"]\n\n# mine\n[plugins.ping]\ncount = 3 # enough\nhost = \"a\"\n";
+    let before = "fallbacks = [\"ping.web\", \"gh.search\"]\n\n# mine\n[plugins.ping]\ncount = 3 # enough\nhost = \"a\"\n";
     fs::write(&config, before)?;
 
     let new = registry.publish(&with_settings(&[TIMES], None), "two")?;
@@ -324,7 +324,7 @@ fn an_update_brings_the_config_file_with_it() -> Tested {
     assert_eq!(registry.script()?, "two");
     assert_eq!(
         fs::read_to_string(&config)?,
-        "fallbacks = [\"kagi\"]\n\n# mine\n[plugins.ping]\ntimes = 3 # enough\n#host = \"a\"\n"
+        "fallbacks = [\"gh.search\"]\n\n# mine\n[plugins.ping]\ntimes = 3 # enough\n#host = \"a\"\n"
     );
     Ok(())
 }
@@ -437,14 +437,14 @@ fn a_removed_plugins_fallbacks_can_leave_the_config_file() -> Tested {
     let config = registry.folder.path().join("config.toml");
     fs::write(
         &config,
-        "# mine\nfallbacks = [\"ping.web\", \"kagi\", \"pinger.web\"]\n",
+        "# mine\nfallbacks = [\"ping.web\", \"gh.search\", \"pinger.web\"]\n",
     )?;
     assert_eq!(marketplace.fallbacks("ping"), ["ping.web"]);
     marketplace.forget_fallbacks("ping")?;
     assert_eq!(marketplace.fallbacks("ping"), [""; 0]);
     let text = fs::read_to_string(config)?;
     assert!(text.contains("# mine"), "{text}");
-    assert!(text.contains("[\"kagi\", \"pinger.web\"]"), "{text}");
+    assert!(text.contains("[\"gh.search\", \"pinger.web\"]"), "{text}");
     Ok(())
 }
 
@@ -633,7 +633,7 @@ fn removing_with_fallbacks_leaves_a_config_file_that_loads() -> Tested {
     let pin = registry.publish(&manifest, "one")?;
     marketplace.install_pin(&pin)?;
     let config = registry.folder.path().join("config.toml");
-    fs::write(&config, "fallbacks = [\"ping.web\", \"kagi\"]\n")?;
+    fs::write(&config, "fallbacks = [\"ping.web\", \"gh.search\"]\n")?;
     registry.serve(
         "/index.json",
         Answer::Body(index_of(&pin, &[serde_json::json!({})])),
@@ -642,7 +642,7 @@ fn removing_with_fallbacks_leaves_a_config_file_that_loads() -> Tested {
     assert_eq!(listing.plugins("", Order::Title)[0].fallbacks, ["ping.web"]);
     marketplace.remove_with_fallbacks("ping")?;
     assert!(!registry.plugin().exists());
-    assert_eq!(fs::read_to_string(config)?, "fallbacks = [\"kagi\"]\n");
+    assert_eq!(fs::read_to_string(config)?, "fallbacks = [\"gh.search\"]\n");
     Ok(())
 }
 

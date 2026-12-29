@@ -2,14 +2,16 @@
 title: Search the web with Kagi
 description: Search Kagi's website from the panel, and see Kagi's results in it with an API token.
 page_type: guide
-weight: 50
+weight: 60
 ---
 
 # Search the web with Kagi
 
 Start a query with `k` and a space, such as `k rust ownership`, to search with [Kagi](https://kagi.com). The first row opens the search on `kagi.com` in your browser, which uses your browser's Kagi session.
 
-Nothing else you type reaches Kagi: only queries that start with the prefix.
+When nothing answers a query, Launcher offers to search Kagi for it, without the prefix. To stop that, take `"kagi"` out of [`fallbacks`](../configuration.md#top-level) in the settings.
+
+Nothing else you type reaches Kagi: only queries that start with the prefix, and those you press ↵ on to search.
 
 ## Show results in the panel
 

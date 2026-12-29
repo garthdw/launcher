@@ -122,6 +122,14 @@ impl Place {
         }
     }
 
+    /// The name the settings list the plugin's fallback by, its table's; `None` without one.
+    fn fallback(self) -> Option<&'static str> {
+        match self {
+            Self::Kagi => Some("kagi"),
+            _ => None,
+        }
+    }
+
     /// What the plugin in this place reads from `config`; `None` while it's off.
     fn settings(self, config: &Config) -> Option<PluginSettings> {
         let tables = &config.plugins;
@@ -199,9 +207,10 @@ impl Place {
             Self::Kagi => (
                 "kagi",
                 Icon::Search,
-                "Searches the web with Kagi, only for queries that start with its prefix and a \
-                space, such as `k rust`:\n\
-                - a row searches kagi.com in the browser\n\
+                "Searches the web with Kagi, for queries that start with its prefix and a space, \
+                such as `k rust`:\n\
+                - a row searches kagi.com in the browser; it's offered for any other query that \
+                nothing answers too, while `fallbacks` lists `kagi`\n\
                 - with an API token, Kagi's results show once typing pauses, at Kagi's price per \
                 search\n\
                 - the token lives in the system's keychain or wallet: set it in the settings \
@@ -552,8 +561,16 @@ fn start_external_plugins(
             log!("no plugin `{configured}` for [plugins.{configured}]");
         }
     }
-    // Each fallback by the name the settings give it; `None` while its plugin is off.
-    let mut offered: Vec<(String, Option<Fallback>)> = Vec::new();
+    // Each fallback by the name the settings give it; `None` while its plugin is off. A built-in
+    // plugin that's off keeps its place, which then offers nothing.
+    let mut offered: Vec<(String, Option<Fallback>)> = PLACES
+        .into_iter()
+        .enumerate()
+        .filter_map(|(place, plugin)| {
+            let id = plugin.fallback()?.to_owned();
+            Some((id.clone(), Some(Fallback { place, id })))
+        })
+        .collect();
     let mut env: Option<SharedEnv> = None;
     for entry in found.discovered {
         let fallback_ids: Vec<String> = entry
@@ -928,6 +945,48 @@ mod tests {
                 vec!["fallbacks: no plugin offers `nope`".to_owned()]
             )
         );
+    }
+
+    /// The titles of the rows `config` offers when nothing answers.
+    fn offered_with(config: &Config) -> (Vec<String>, Vec<String>) {
+        let mut plugins = Plugins::empty(PLACES.len());
+        for (index, place) in PLACES.into_iter().enumerate() {
+            if let Place::Kagi = place {
+                place.start(
+                    &mut plugins,
+                    index,
+                    config,
+                    &(Arc::new(|| {}) as ResultsChanged),
+                );
+            }
+        }
+        let (fallbacks, problems) = start_external_plugins(
+            &mut plugins,
+            Found::default(),
+            config,
+            &(Arc::new(|| {}) as ResultsChanged),
+        );
+        let titles = plugins
+            .fallbacks("zxqv", &fallbacks)
+            .into_iter()
+            .flat_map(|group| group.items)
+            .map(|item| item.title)
+            .collect();
+        (titles, problems)
+    }
+
+    #[test]
+    fn kagi_is_a_fallback_by_default_while_its_on() {
+        let mut config = Config::default();
+        assert_eq!(
+            offered_with(&config),
+            (vec!["Search Kagi for “zxqv”".to_owned()], Vec::new())
+        );
+        config.plugins.kagi.enabled = false;
+        assert_eq!(offered_with(&config), (Vec::new(), Vec::new()));
+        config.plugins.kagi.enabled = true;
+        config.fallbacks = Vec::new();
+        assert_eq!(offered_with(&config), (Vec::new(), Vec::new()));
     }
 
     #[test]

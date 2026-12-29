@@ -51,7 +51,7 @@ The file starts with a `#:schema` line. Editors that read it, such as those usin
 | `check_plugin_updates` | `true` | Looks every three hours for [updates to the plugins](external-plugins/marketplace.md#update-plugins) you installed from the marketplace. `false` also stops turning off [revoked plugins](external-plugins/marketplace.md#act-on-a-revoked-plugin) until you open the marketplace. |
 | `density` | `"comfortable"` | How much room each of the panel's rows takes. `"compact"` fits more results in shorter rows with smaller icons and text. |
 | `opacity` | `75` | On Linux, how solid the panel's background is, from 0 to 100 percent, where the desktop blurs what's behind it. Lower shows more of the blur, and 100 shows none. On a desktop without blur, the panel is always solid. |
-| `fallbacks` | `[]` | Rows offered when nothing answers a query, such as a web search for it, in this order. Name an external plugin's [fallback](external-plugins/reference.md#fallbacks) by the plugin's `name` and the fallback's `id`, joined by `.`, such as `"web-search.duckduckgo"`. Empty turns them off. |
+| `fallbacks` | `["kagi"]` | Rows offered when nothing answers a query, such as a web search for it, in this order. `"kagi"` offers to [search with Kagi](plugins/kagi.md). Name an external plugin's [fallback](external-plugins/reference.md#fallbacks) by the plugin's `name` and the fallback's `id`, joined by `.`, such as `"web-search.duckduckgo"`. Empty turns them off. |
 
 ## Hotkeys
 
