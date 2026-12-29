@@ -1,0 +1,19 @@
+name = "github-notifications"
+title = "GitHub notifications"
+description = "Lists your unread GitHub notifications, with a token kept in the keychain."
+icon = "token"
+exec = "github-notifications.sh"
+requires = ["curl", "jq"]
+
+[[command]]
+id = "unread"
+title = "GitHub notifications"
+invoke = "unread"
+busy = "Asking GitHub…"
+timeout_ms = 15000
+
+[[setting]]
+key = "token"
+title = "access token"
+description = "A personal access token (classic) with the `notifications` scope."
+type = "secret"

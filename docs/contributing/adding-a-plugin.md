@@ -69,7 +69,7 @@ A panic in a plugin turns that plugin off and shows a notice, without taking dow
    - Add the plugin to `Place` and `PLACES`. Its place in `PLACES` decides where its results go when their relevance ties with another plugin's.
    - Add it to `PluginSettings`, with any settings of its own, as `Kagi` has. A change to those settings restarts the plugin.
    - Add an arm for it to `Place::name`, `Place::settings` and `PluginSettings::start`.
-   - If it reads a secret from the keychain, add the secret's name to `SECRETS`, so `secret set NAME` can store it.
+   - If it reads a secret from the keychain, describe it in `Plugin::settings` as a `SettingKind::Secret`, so `secret set <plugin>.<key>` can store it.
 
 4. In `crates/launcher-config`, add the plugin's table to `PluginTables`, its `Default` and the `plugin_tables` reader:
    - A `Toggle` when `enabled` is all it has.

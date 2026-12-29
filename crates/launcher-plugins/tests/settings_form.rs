@@ -23,7 +23,7 @@ fn value(form: &SettingsForm, table: &[&str], key: &str) -> Option<SettingValue>
         .iter()
         .find(|section| section.table == table)?;
     let setting = section.settings.iter().find(|setting| setting.key == key)?;
-    Some(form.value(&section.table, setting))
+    form.value(&section.table, setting)
 }
 
 #[test]

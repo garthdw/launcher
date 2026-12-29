@@ -1523,7 +1523,7 @@ func followLinkToBundle() {
 
 followLinkToBundle()
 
-// `Launcher config init`, `Launcher secret set kagi` and `Launcher login on`, from the app's own binary, so there's no separate
+// `Launcher config init`, `Launcher secret set kagi.token` and `Launcher login on`, from the app's own binary, so there's no separate
 // tool to build and sign.
 do {
     // A block, so `arguments` stays local rather than a global every file could see.

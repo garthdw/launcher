@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use launcher_core::fuzzy::Matcher;
 use launcher_core::{
-    Action, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingValue, log,
+    Action, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, SettingValue, log,
 };
 use serde_json::Value;
 
@@ -169,6 +169,9 @@ impl SharedEnv {
     }
 }
 
+/// Reads the secret of that name from the platform's secret store, `None` when it's not set.
+pub type ReadSecret = fn(&str) -> Result<Option<String>, String>;
+
 /// An external plugin wired into `launcher_core::Plugin`.
 pub struct ExternalPlugin {
     manifest: Arc<Manifest>,
@@ -237,8 +240,10 @@ struct Shared {
     state: Mutex<WorkerState>,
     wake: Condvar,
     changed: ResultsChanged,
-    /// Sent in each request.
+    /// Sent in each request, with the plugin's secrets, which are read for each so none stays in
+    /// memory.
     context: Context,
+    read_secret: ReadSecret,
 }
 
 #[derive(Default)]
@@ -307,7 +312,29 @@ struct Answered {
 #[derive(Clone)]
 enum Answer {
     Rows(Vec<Row>),
-    Failed(String),
+    Failed(Failure),
+}
+
+/// Why a request has no answer, as the muted row that says so.
+#[derive(Clone)]
+struct Failure {
+    title: String,
+    subtitle: String,
+}
+
+impl Failure {
+    fn notice(&self, relevance: u8) -> Item {
+        Item::notice(&self.title, &self.subtitle, Icon::Warning, relevance)
+    }
+}
+
+impl From<String> for Failure {
+    fn from(title: String) -> Self {
+        Self {
+            title,
+            subtitle: String::new(),
+        }
+    }
 }
 
 /// What a query can show of the latest answer.
@@ -341,20 +368,17 @@ enum InvokedDetail {
 impl Invoked {
     /// Says why it failed: below its rows, or at the end of the detail it answered with, which
     /// shows in place of the rows. With no answer yet, in place of the busy row.
-    fn fail(&mut self, message: &str) {
+    fn fail(&mut self, failure: &Failure) {
+        let row = ShownRow::bare(failure.notice(100));
         if !self.answered {
-            self.rows = vec![failed_row(message)];
+            self.rows = vec![row];
             return;
         }
         match (self.detail, self.rows.first_mut()) {
-            (InvokedDetail::None, _) | (_, None) => self.rows.push(failed_row(message)),
-            (_, Some(row)) => row.detail.push(Section::mono("Stopped", message)),
+            (InvokedDetail::None, _) | (_, None) => self.rows.push(row),
+            (_, Some(row)) => row.detail.push(Section::mono("Stopped", &failure.title)),
         }
     }
-}
-
-fn failed_row(message: &str) -> ShownRow {
-    ShownRow::bare(Item::notice(message, "", Icon::Warning, 100))
 }
 
 /// What an answer to an `invoke` does.
@@ -364,7 +388,7 @@ enum InvokeAnswer {
         rows: Vec<ShownRow>,
         detail: bool,
     },
-    Failed(String),
+    Failed(Failure),
     Run(Action),
 }
 
@@ -376,7 +400,7 @@ impl InvokeAnswer {
             Response {
                 error: Some(message),
                 ..
-            } => Self::Failed(message),
+            } => Self::Failed(message.into()),
             Response {
                 detail: Some(sections),
                 action,
@@ -443,10 +467,12 @@ impl InvokeAnswer {
 }
 
 impl ExternalPlugin {
-    /// The plugin `discovered`, with the settings `set` for it in `config.toml`.
+    /// The plugin `discovered`, with the settings `set` for it in `config.toml` and its secrets
+    /// from `read_secret`.
     pub fn new(
         discovered: Discovered,
         set: &BTreeMap<String, SettingValue>,
+        read_secret: ReadSecret,
         env: SharedEnv,
         changed: ResultsChanged,
     ) -> Self {
@@ -464,6 +490,7 @@ impl ExternalPlugin {
                 wake: Condvar::new(),
                 changed,
                 context,
+                read_secret,
             }),
             next_id: Arc::new(AtomicU64::new(1)),
             runner: Arc::new(PersistentRunner::default()),
@@ -748,13 +775,8 @@ impl Plugin for ExternalPlugin {
                         .map(|row| ShownRow::answered(row, timeout)),
                 );
             }
-            Some(Latest::Answer(Answer::Failed(message))) => {
-                rows.push(ShownRow::bare(Item::notice(
-                    &message,
-                    "",
-                    Icon::Warning,
-                    40,
-                )));
+            Some(Latest::Answer(Answer::Failed(failure))) => {
+                rows.push(ShownRow::bare(failure.notice(40)));
             }
             None => {}
         }
@@ -885,7 +907,8 @@ impl Plugin for ExternalPlugin {
                     &directory,
                     &path_env,
                     &runner,
-                    &request,
+                    shared.read_secret,
+                    request,
                     timeout,
                     &cancel,
                     &mut |response| answer_invoke(&shared, &cancel, answer(response), false),
@@ -899,7 +922,7 @@ impl Plugin for ExternalPlugin {
                 self.manifest.name
             );
             if let Some(invoked) = &mut lock(&self.shared.state).invoked {
-                invoked.fail(&format!("Can't start plugin: {error}"));
+                invoked.fail(&format!("Can't start plugin: {error}").into());
                 invoked.running = None;
             }
         }
@@ -955,11 +978,11 @@ fn answer_invoke(shared: &Shared, cancel: &Cancel, answer: InvokeAnswer, last: b
                 invoked.detail = InvokedDetail::ToOpen;
             }
         }
-        InvokeAnswer::Failed(message) => {
+        InvokeAnswer::Failed(failure) => {
             let Some(invoked) = state.invoked.as_mut() else {
                 return;
             };
-            invoked.fail(&message);
+            invoked.fail(&failure);
             if last {
                 invoked.running = None;
             }
@@ -1019,7 +1042,7 @@ fn query_worker(
                 Response {
                     error: Some(message),
                     ..
-                } => Answer::Failed(message),
+                } => Answer::Failed(message.into()),
                 Response {
                     items: Some(items), ..
                 } => Answer::Rows(
@@ -1037,7 +1060,8 @@ fn query_worker(
                 directory,
                 path_env,
                 runner,
-                &request,
+                shared.read_secret,
+                request,
                 job.timeout,
                 &cancel,
                 &mut |response| stream_query(shared, &job.key, answer(response)),
@@ -1049,7 +1073,7 @@ fn query_worker(
 }
 
 /// Sends `request` to the plugin's executable, found in `directory` or on `path_env`, in the
-/// manifest's mode: hands each partial answer to `partial` and returns the last.
+/// manifest's mode, with the plugin's secrets: hands each partial answer to `partial` and returns the last.
 #[expect(
     clippy::too_many_arguments,
     reason = "each is what a request needs, from the plugin and the caller"
@@ -1059,23 +1083,26 @@ fn send(
     directory: &Path,
     path_env: &OsStr,
     runner: &PersistentRunner,
-    request: &Request,
+    read_secret: ReadSecret,
+    mut request: Request,
     timeout: Duration,
     cancel: &Cancel,
     partial: &mut dyn FnMut(Response),
-) -> Result<Response, String> {
+) -> Result<Response, Failure> {
     let executable = find_executable(&manifest.exec, directory, path_env)
         .ok_or_else(|| format!("Executable `{}` not found", manifest.exec))?;
-    if let Some(Context { data_directory, .. }) = &request.context {
+    if let Some(context) = &mut request.context {
+        let data_directory = &context.data_directory;
         fs::create_dir_all(data_directory)
             .map_err(|error| format!("Can't create {}: {error}", data_directory.display()))?;
+        add_secrets(context, manifest, read_secret)?;
     }
-    match manifest.mode {
+    let answer = match manifest.mode {
         Mode::Oneshot => call_oneshot(
             &executable,
             directory,
             path_env,
-            request,
+            &request,
             timeout,
             cancel,
             partial,
@@ -1084,12 +1111,45 @@ fn send(
             &executable,
             directory,
             path_env,
-            request,
+            &request,
             timeout,
             cancel,
             partial,
         ),
+    };
+    Ok(answer?)
+}
+
+/// Fails when a secret the plugin can't work without isn't set.
+fn add_secrets(
+    context: &mut Context,
+    manifest: &Manifest,
+    read_secret: ReadSecret,
+) -> Result<(), Failure> {
+    for setting in &manifest.settings {
+        let SettingKind::Secret { optional } = setting.kind else {
+            continue;
+        };
+        let name = Setting::secret_name(&manifest.name, &setting.key);
+        match read_secret(&name) {
+            Ok(Some(secret)) => context.set_secret(&setting.key, secret),
+            Ok(None) if optional => {}
+            Ok(None) => {
+                return Err(Failure {
+                    title: format!("{} needs its {}", manifest.display_name(), setting.title),
+                    subtitle: format!("Launcher secret set {name}"),
+                });
+            }
+            Err(error) => {
+                log!("can't read the secret {name}: {error}");
+                return Err(Failure {
+                    title: format!("Can't read {name}"),
+                    subtitle: error,
+                });
+            }
+        }
     }
+    Ok(())
 }
 
 /// Waits for typing to pause with a query wanted, and marks it in flight; `None` once nothing
@@ -1135,7 +1195,7 @@ fn finish_query(shared: &Shared, key: QueryKey, answer: Option<Answer>) {
     // A stream that fails keeps what it showed, with why below.
     let answer = match (answer, state.answered.take()) {
         (
-            Answer::Failed(message),
+            Answer::Failed(failure),
             Some(Answered {
                 key: streamed,
                 answer: Answer::Rows(mut rows),
@@ -1143,7 +1203,7 @@ fn finish_query(shared: &Shared, key: QueryKey, answer: Option<Answer>) {
             }),
         ) if streamed == key => {
             rows.push(Row {
-                item: Item::notice(&message, "", Icon::Warning, 40),
+                item: failure.notice(40),
                 detail: Vec::new(),
                 actions: Vec::new(),
                 data: None,
@@ -1215,6 +1275,11 @@ mod tests {
                 receipt: None,
             },
             &BTreeMap::new(),
+            |name| match name {
+                "vault.token" => Ok(Some("hunter2".into())),
+                "locked.token" => Err("the keychain is locked".into()),
+                _ => Ok(None),
+            },
             env,
             Arc::new(move || {
                 let _send_failed = sender.send(());
@@ -1982,6 +2047,49 @@ printf '{"id":%s,"items":[{"title":"Got %s","action":{"copy":"ok"}}]}\n' "$id" "
         Ok(())
     }
 
+    /// What the plugin `name`, whose `token` is a secret, shows for a query: the token its
+    /// request carried, or why it has no answer.
+    fn answer_with_token(
+        name: &str,
+        optional: bool,
+    ) -> Result<(String, String), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (mut plugin, changed) = make_plugin(
+            folder.path(),
+            &format!(
+                "name = \"{name}\"\ntitle = \"Vault\"\nexec = \"token.sh\"\npause_ms = 50\n[[provider]]\nid = \"a\"\n\
+                 [[setting]]\nkey = \"token\"\ntitle = \"API token\"\ntype = \"secret\"\noptional = {optional}\n"
+            ),
+            "token.sh",
+            "#!/bin/sh\nread -r line\ntoken=$(printf '%s' \"$line\" | sed 's/.*\"token\":\\([^,}]*\\).*/\\1/; s/\"//g')\nprintf '{\"id\":1,\"items\":[{\"title\":\"%s\"}]}\\n' \"$token\"\n",
+        )?;
+        plugin.query("ab");
+        changed.recv_timeout(Duration::from_secs(5))?;
+        let items = plugin.query("ab");
+        let item = items.first().ok_or("no row")?;
+        Ok((item.title.clone(), item.subtitle.clone()))
+    }
+
+    #[test]
+    fn a_request_carries_the_plugins_secret_or_says_why_it_cant()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let row = |title: &str, subtitle: &str| (title.to_owned(), subtitle.to_owned());
+        assert_eq!(answer_with_token("vault", false)?, row("hunter2", ""));
+        assert_eq!(
+            answer_with_token("empty", false)?,
+            row(
+                "Vault needs its API token",
+                "Launcher secret set empty.token"
+            )
+        );
+        assert_eq!(answer_with_token("empty", true)?, row("null", ""));
+        assert_eq!(
+            answer_with_token("locked", true)?,
+            row("Can't read locked.token", "the keychain is locked")
+        );
+        Ok(())
+    }
+
     #[test]
     fn discover_reports_bad_manifests_and_keeps_good_ones() -> Result<(), Box<dyn std::error::Error>>
     {
@@ -2014,7 +2122,14 @@ printf '{"id":%s,"items":[{"title":"Got %s","action":{"copy":"ok"}}]}\n' "$id" "
         names.sort_unstable();
         assert_eq!(
             names,
-            ["clipboard", "ping", "repos", "snippets", "web-search"]
+            [
+                "clipboard",
+                "github-notifications",
+                "ping",
+                "repos",
+                "snippets",
+                "web-search"
+            ]
         );
     }
 

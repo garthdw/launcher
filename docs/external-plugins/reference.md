@@ -126,10 +126,11 @@ org = "acme"
 | `key` | The setting's name in `config.toml` and in `context.settings`. No spaces or dots, and not `enabled`. |
 | `title` | A short name for the setting. |
 | `description` | Optional: what the setting does, in inline Markdown. |
-| `type` | `bool`, `string`, `integer` or `choice`. |
-| `default` | The value until the user sets one, of the setting's type. |
+| `type` | `bool`, `string`, `integer`, `choice` or `secret`. |
+| `default` | The value until the user sets one, of the setting's type. A [secret](#secrets) has none. |
 | `choices` | A `choice`'s values, as strings. |
 | `min`, `max` | Optional bounds of an `integer`. |
+| `optional` | Whether the plugin works without a `secret`. Defaults to `false`. |
 | `renamed_from` | Optional: the keys that earlier versions of the plugin used for this setting. See [Changing settings](#changing-settings). |
 | `renamed_choices` | Optional: a `choice`'s earlier values, each with the one that replaces it, such as `{ github = "gh" }`. |
 
@@ -138,6 +139,31 @@ org = "acme"
 - A change takes effect on the next request after ⌘R, or once the settings window writes it, for `persistent` plugins too.
 
 The [repositories example](https://github.com/garthdw/launcher/tree/main/examples/plugins/repos) opens a repository in the organisation and on the site its settings name.
+
+#### Secrets
+
+A `secret` is text such as an API token, which Launcher keeps in the login keychain:
+
+```toml
+[[setting]]
+key = "token"
+title = "access token"
+type = "secret"
+```
+
+The user stores it under the plugin's name and the key:
+
+```sh
+pbpaste | Launcher secret set github-notifications.token
+```
+
+- Launcher reads it for each request and sends it in `context.settings`, over the plugin's stdin. It never puts it in an environment variable, an argument or the log.
+- Until the user stores it, Launcher doesn't run the plugin for a request. A row shows the secret's `title` and the command that stores it.
+- Set `optional = true` if the plugin works without it. Launcher then sends `null` until the user stores one.
+- In `config.toml` it's a mistake, like a value of the wrong type.
+- It can't have a `default` or a `renamed_from`. If you rename its key, the user has to store it again.
+
+Pass it on with care: other users of the Mac can read a command's arguments. The [GitHub notifications example](https://github.com/garthdw/launcher/tree/main/examples/plugins/github-notifications) hands its token to `curl` over stdin.
 
 #### Changing settings
 
@@ -152,7 +178,7 @@ type = "string"
 default = "rust-lang"
 ```
 
-When someone updates the plugin from the marketplace, Launcher changes `org` to `owner` in their `config.toml`, and keeps the value and any comments. It comments out a setting the new version dropped, or a value it no longer takes. Fallbacks the new version dropped leave `fallbacks`. The confirmation lists each change first, and no plugin code runs.
+When someone updates the plugin from the marketplace, Launcher changes `org` to `owner` in their `config.toml`, and keeps the value and any comments. It comments out a setting the new version dropped, or a value it no longer takes. If a `string` became a `secret`, its old value stays in that comment, so ask people to delete the line. Fallbacks the new version dropped leave `fallbacks`. The confirmation lists each change first, and no plugin code runs.
 
 Keep old names in `renamed_from`, since someone can update from any earlier version. Launcher refuses an update that needs changes to a table written inline, such as `repos = { org = "acme" }`.
 

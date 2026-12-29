@@ -19,7 +19,7 @@ With a token for [Kagi's Search API](https://kagi.com/api), the panel also shows
 2. Store the token in your login keychain:
 
    ```sh
-   pbpaste | ~/Applications/Launcher.app/Contents/MacOS/Launcher secret set kagi
+   pbpaste | ~/Applications/Launcher.app/Contents/MacOS/Launcher secret set kagi.token
    ```
 
    The command reads the token from its input, so the token stays out of your shell's history. Typed at a prompt instead, it asks for the token and doesn't show it.
@@ -29,6 +29,8 @@ With a token for [Kagi's Search API](https://kagi.com/api), the panel also shows
 The results appear once you stop typing for 400 ms. Each result opens its page, and → shows its snippet and address.
 
 Launcher reads the token from the keychain for each search and keeps no copy. It never writes the token to the settings file.
+
+Version 0.2.0 and earlier stored the token as `kagi`. Launcher no longer reads that one: store the token again as `kagi.token`, then run `secret remove kagi`.
 
 ## Change the prefix or the pause
 
@@ -45,7 +47,7 @@ A longer pause sends fewer searches while you type, so it costs less.
 ## Remove the token
 
 ```sh
-~/Applications/Launcher.app/Contents/MacOS/Launcher secret remove kagi
+~/Applications/Launcher.app/Contents/MacOS/Launcher secret remove kagi.token
 ```
 
 ## When results don't appear
@@ -53,7 +55,7 @@ A longer pause sends fewer searches while you type, so it costs less.
 | The panel says | Because |
 |----------------|---------|
 | Add a Kagi API token to see results here | The keychain holds no token. ↵ copies the command that stores one. |
-| Kagi rejected the API token | The token is wrong or revoked. Store a new one with `secret set kagi`. |
+| Kagi rejected the API token | The token is wrong or revoked. Store a new one with `secret set kagi.token`. |
 | Can't reach Kagi | The Mac is offline, or Kagi didn't answer within 10 seconds. |
 | Kagi couldn't search | Kagi answered with an error. The row shows Kagi's message. |
 | Can't read the Kagi token | macOS refused access to the keychain item. |

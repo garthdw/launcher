@@ -54,6 +54,11 @@ pub enum SettingKind {
     List {
         default: Vec<String>,
     },
+    /// Text such as an API token, kept in the platform's secret store rather than the settings
+    /// file. A plugin works without an `optional` one.
+    Secret {
+        optional: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,8 +91,18 @@ impl Setting {
         Self::new(Self::ENABLED, "On", description, kind)
     }
 
-    pub fn default(&self) -> SettingValue {
-        match &self.kind {
+    pub fn is_secret(&self) -> bool {
+        matches!(self.kind, SettingKind::Secret { .. })
+    }
+
+    /// The name of `plugin`'s secret `key` in the secret store.
+    pub fn secret_name(plugin: &str, key: &str) -> String {
+        format!("{plugin}.{key}")
+    }
+
+    /// `None` for a secret, which has none.
+    pub fn default(&self) -> Option<SettingValue> {
+        Some(match &self.kind {
             SettingKind::Bool { default } => SettingValue::Bool(*default),
             SettingKind::String { default } | SettingKind::Choice { default, .. } => {
                 SettingValue::String(default.clone())
@@ -95,7 +110,8 @@ impl Setting {
             SettingKind::Integer { default, .. } => SettingValue::Integer(*default),
             SettingKind::Hotkey { default, .. } => SettingValue::String(default.to_string()),
             SettingKind::List { default } => SettingValue::List(default.clone()),
-        }
+            SettingKind::Secret { .. } => return None,
+        })
     }
 
     /// `value`, if this setting takes it; else why not, naming the setting.
@@ -128,15 +144,18 @@ impl Setting {
                 }
                 Ok(value)
             }
+            (SettingKind::Secret { .. }, _) => Err(format!(
+                "`{key}` is a secret, which `Launcher secret set` stores, not config.toml"
+            )),
             _ => Err(self.wrong_type()),
         }
     }
 
-    /// `given` when this setting takes it, else its default.
-    pub fn value_or_default(&self, given: Option<SettingValue>) -> SettingValue {
+    /// `given` when this setting takes it, else its default; `None` for a secret.
+    pub fn value_or_default(&self, given: Option<SettingValue>) -> Option<SettingValue> {
         given
             .and_then(|value| self.check(value).ok())
-            .unwrap_or_else(|| self.default())
+            .or_else(|| self.default())
     }
 
     /// The value typed as `text`, as the settings window takes it, if this setting takes it: a
@@ -158,7 +177,8 @@ impl Setting {
             ),
             SettingKind::String { .. }
             | SettingKind::Choice { .. }
-            | SettingKind::Hotkey { .. } => SettingValue::String(text.into()),
+            | SettingKind::Hotkey { .. }
+            | SettingKind::Secret { .. } => SettingValue::String(text.into()),
         };
         self.check(value)
     }
@@ -191,6 +211,7 @@ impl SettingKind {
             Self::Choice { .. } => "one of its choices, in quotes",
             Self::Hotkey { .. } => "a hotkey, in quotes",
             Self::List { .. } => "a list of text",
+            Self::Secret { .. } => "text, in the secret store",
         }
     }
 }
@@ -232,7 +253,7 @@ mod tests {
             min: Some(1),
             max: Some(5),
         });
-        assert_eq!(count.default(), SettingValue::Integer(3));
+        assert_eq!(count.default(), Some(SettingValue::Integer(3)));
         assert_eq!(
             count.check(SettingValue::Integer(5)),
             Ok(SettingValue::Integer(5))
@@ -257,6 +278,18 @@ mod tests {
             setting(SettingKind::Bool { default: false }).check(SettingValue::Integer(1)),
             Err("`it` takes true or false".into())
         );
+    }
+
+    #[test]
+    fn a_secret_takes_no_value_and_its_mistake_doesnt_show_it() {
+        let secret = setting(SettingKind::Secret { optional: false });
+        assert_eq!(secret.default(), None);
+        assert_eq!(
+            secret.parse("hunter2"),
+            Err("`it` is a secret, which `Launcher secret set` stores, not config.toml".into())
+        );
+        let given = Some(SettingValue::String("hunter2".into()));
+        assert_eq!(secret.value_or_default(given), None);
     }
 
     #[test]
@@ -303,7 +336,7 @@ mod tests {
         };
         assert_eq!(
             hotkey(false).default(),
-            SettingValue::String("alt+space".into())
+            Some(SettingValue::String("alt+space".into()))
         );
         let none = SettingValue::String("none".into());
         assert_eq!(hotkey(true).check(none.clone()), Ok(none.clone()));

@@ -4,8 +4,6 @@ use std::path::Path;
 
 use launcher_core::{cache_directory, config_directory};
 
-use crate::SECRETS;
-
 /// What only the shell knows about the app it is.
 pub struct Shell {
     pub version: String,
@@ -43,16 +41,7 @@ fn commands(mut commands: Vec<(String, String)>) -> Vec<(String, String)> {
         "write the settings file, every setting commented out",
     )));
     commands.extend(launcher_marketplace::COMMANDS.map(owned));
-    for name in SECRETS {
-        commands.push((
-            format!("secret set {name}"),
-            format!("store the {name} API token, read from stdin"),
-        ));
-        commands.push((
-            format!("secret remove {name}"),
-            format!("remove the {name} API token"),
-        ));
-    }
+    commands.extend(launcher_secret::COMMANDS.map(owned));
     commands.push(owned((
         "--help",
         "print this help, or a command's after its name",
@@ -147,7 +136,7 @@ mod tests {
             "  login status                 say whether it opens at login\n",
             "  config init                  write",
             "  plugin install NAME [--yes]  install",
-            "  secret remove kagi           remove",
+            "  secret remove NAME           remove",
             "LAUNCHER_CONFIG_DIR",
             "LAUNCHER_OPEN",
             "LAUNCHER_REGISTRY",

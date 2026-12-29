@@ -156,10 +156,11 @@ struct SettingTable {
     description: String,
     #[serde(rename = "type")]
     kind: SettingType,
-    default: toml::Value,
+    default: Option<toml::Value>,
     choices: Option<Vec<String>>,
     min: Option<i64>,
     max: Option<i64>,
+    optional: Option<bool>,
     #[serde(default)]
     renamed_from: Vec<String>,
     #[serde(default)]
@@ -173,6 +174,7 @@ enum SettingType {
     String,
     Integer,
     Choice,
+    Secret,
 }
 
 /// A `[[setting]]` table, checked on its own so a mistake names its line.
@@ -222,6 +224,17 @@ impl SettingTable {
                 "setting `{key}` has `min` or `max`, which only an integer takes"
             ));
         }
+        let secret = matches!(self.kind, SettingType::Secret);
+        if self.optional.is_some() && !secret {
+            return Err(format!(
+                "setting `{key}` has `optional`, which only a secret takes"
+            ));
+        }
+        if secret && !self.renamed_from.is_empty() {
+            return Err(format!(
+                "secret `{key}` has `renamed_from`, which can't rename what the keychain holds"
+            ));
+        }
         let choices = self.choices.as_deref().unwrap_or_default();
         for (old, new) in &self.renamed_choices {
             if choices.contains(old) || !choices.contains(new) {
@@ -233,11 +246,15 @@ impl SettingTable {
         let wrong_default =
             |takes: &str| format!("setting `{key}` needs a `default` that's {takes}");
         let kind = match (self.kind, self.default) {
-            (SettingType::Bool, toml::Value::Boolean(default)) => SettingKind::Bool { default },
+            (SettingType::Bool, Some(toml::Value::Boolean(default))) => {
+                SettingKind::Bool { default }
+            }
             (SettingType::Bool, _) => return Err(wrong_default("true or false")),
-            (SettingType::String, toml::Value::String(default)) => SettingKind::String { default },
+            (SettingType::String, Some(toml::Value::String(default))) => {
+                SettingKind::String { default }
+            }
             (SettingType::String, _) => return Err(wrong_default("text")),
-            (SettingType::Integer, toml::Value::Integer(default)) => {
+            (SettingType::Integer, Some(toml::Value::Integer(default))) => {
                 if let (Some(min), Some(max)) = (self.min, self.max)
                     && min > max
                 {
@@ -250,7 +267,7 @@ impl SettingTable {
                 }
             }
             (SettingType::Integer, _) => return Err(wrong_default("a whole number")),
-            (SettingType::Choice, toml::Value::String(default)) => {
+            (SettingType::Choice, Some(toml::Value::String(default))) => {
                 let choices = self.choices.unwrap_or_default();
                 if choices.is_empty() {
                     return Err(format!("choice `{key}` needs `choices`"));
@@ -258,6 +275,12 @@ impl SettingTable {
                 SettingKind::Choice { default, choices }
             }
             (SettingType::Choice, _) => return Err(wrong_default("one of its choices")),
+            (SettingType::Secret, None) => SettingKind::Secret {
+                optional: self.optional.unwrap_or_default(),
+            },
+            (SettingType::Secret, Some(_)) => {
+                return Err(format!("secret `{key}` can't have a `default`"));
+            }
         };
         let setting = Setting {
             key,
@@ -269,9 +292,11 @@ impl SettingTable {
                 choices: self.renamed_choices,
             },
         };
-        setting
-            .check(setting.default())
-            .map_err(|problem| format!("the default of {problem}"))?;
+        if let Some(default) = setting.default() {
+            setting
+                .check(default)
+                .map_err(|problem| format!("the default of {problem}"))?;
+        }
         Ok(setting)
     }
 }
@@ -590,6 +615,15 @@ mod tests {
             title = "Drafts"
             type = "bool"
             default = false
+            [[setting]]
+            key = "token"
+            title = "API token"
+            type = "secret"
+            [[setting]]
+            key = "extra"
+            title = "Extra token"
+            type = "secret"
+            optional = true
             "#,
         );
         let Ok(manifest) = manifest else {
@@ -625,6 +659,8 @@ mod tests {
                     }
                 ),
                 ("drafts", &SettingKind::Bool { default: false }),
+                ("token", &SettingKind::Secret { optional: false }),
+                ("extra", &SettingKind::Secret { optional: true }),
             ]
         );
         assert_eq!(
@@ -666,8 +702,21 @@ mod tests {
             setting("type = \"string\"\ndefault = \"\"\nchoices = [\"a\"]\n"),
             "line 5: setting `it` has `choices`, which only a choice takes"
         );
-        assert!(
-            setting("type = \"secret\"\ndefault = \"\"\n").starts_with("line 8: unknown variant")
+        assert_eq!(
+            setting("type = \"string\"\n"),
+            "line 5: setting `it` needs a `default` that's text"
+        );
+        assert_eq!(
+            setting("type = \"secret\"\ndefault = \"\"\n"),
+            "line 5: secret `it` can't have a `default`"
+        );
+        assert_eq!(
+            setting("type = \"secret\"\nrenamed_from = [\"old\"]\n"),
+            "line 5: secret `it` has `renamed_from`, which can't rename what the keychain holds"
+        );
+        assert_eq!(
+            setting("type = \"string\"\ndefault = \"\"\noptional = true\n"),
+            "line 5: setting `it` has `optional`, which only a secret takes"
         );
         assert_eq!(
             parse(
