@@ -23,7 +23,7 @@ It also finds the apps that come inside another, such as Instruments in Xcode.
 
 Apps show under the names Finder gives them, in your Mac's language. When you install or remove an app, the list catches up within a few seconds. Launcher also checks the folders each time you open the panel.
 
-On Linux, Launcher finds the apps your desktop's menu lists: the `.desktop` files in `~/.local/share/applications` and in the `applications` folder of each folder in `XDG_DATA_DIRS`. That includes apps from Flatpak and Snap. Launcher leaves out those that ask to be hidden, or are for another desktop. Names are in your language, and two apps with the same name show the names of their files instead.
+On Linux, Launcher finds the apps your desktop's menu lists: the `.desktop` files in `~/.local/share/applications` and in the `applications` folder of each folder in `XDG_DATA_DIRS`. That includes apps from Flatpak and Snap. Launcher leaves out those that the menu hides, and those for another desktop. Names are in your language, and two apps with the same name show the names of their files instead.
 
 ### Matching
 
