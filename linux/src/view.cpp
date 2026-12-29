@@ -1089,6 +1089,8 @@ void view_alert(Text title, Text detail)
     alert->setInformativeText(string(detail));
     alert->setTextFormat(Qt::PlainText);
     alert->setAttribute(Qt::WA_DeleteOnClose);
+    // The panel still opens while it shows, and has to take keys.
+    alert->setModal(false);
     alert->show();
 }
 
