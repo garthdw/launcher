@@ -303,11 +303,8 @@ impl Window {
         let opened = launcher_config::file_to_edit().and_then(|path| {
             let address = url::Url::from_file_path(&path)
                 .map_err(|()| format!("{} isn't a full path", path.display()))?;
-            if view::open(address.as_str()) {
-                Ok(())
-            } else {
-                Err(format!("no app opened {}", path.display()))
-            }
+            view::open(address.as_str(), "config.toml");
+            Ok(())
         });
         if let Err(problem) = opened {
             log!("{problem}");
