@@ -275,7 +275,7 @@
           "type": {
             "type": "string",
             "enum": ["bool", "string", "integer", "choice", "secret"],
-            "description": "What the setting takes: true or false, text, a whole number, one of choices, or a secret such as an API token, kept in the keychain rather than config.toml."
+            "description": "What the setting takes: true or false, text, a whole number, one of choices, or a secret such as an API token, kept in the system's keychain or wallet rather than config.toml."
           },
           "default": {
             "type": ["boolean", "string", "integer"],

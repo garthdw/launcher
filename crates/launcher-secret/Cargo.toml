@@ -9,9 +9,12 @@ publish.workspace = true
 path = "src/secret.rs"
 
 [dependencies]
+launcher-core.workspace = true
 libc.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-launcher-core.workspace = true
 objc2-core-foundation = { workspace = true, features = ["CFData", "CFDictionary", "CFNumber"] }
 objc2-security.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus-secret-service.workspace = true

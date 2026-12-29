@@ -36,7 +36,7 @@ Launcher never updates a plugin by itself. To stop the checks, set [`check_plugi
 
 ## Remove a plugin
 
-Click **Remove** beside the plugin, and confirm. Its settings and data stay, in case you install it again. Launcher deletes its secrets, such as API tokens, from the keychain. Launcher takes its rows out of `fallbacks` in the settings file.
+Click **Remove** beside the plugin, and confirm. Its settings and data stay, in case you install it again. Launcher deletes its secrets, such as API tokens. Launcher takes its rows out of `fallbacks` in the settings file.
 
 To delete its data too, delete `~/.config/launcher/data/<name>/`.
 

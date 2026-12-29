@@ -204,8 +204,8 @@ impl Place {
                 - a row searches kagi.com in the browser\n\
                 - with an API token, Kagi's results show once typing pauses, at Kagi's price per \
                 search\n\
-                - the token lives in the keychain: set it in the settings window, or with \
-                `Launcher secret set kagi.token`",
+                - the token lives in the system's keychain or wallet: set it in the settings \
+                window, or with `launcher secret set kagi.token`",
                 Kagi::settings(),
             ),
         };

@@ -31,6 +31,7 @@ cc = "1.16.0"
 croner = { version = "5.0.2", default-features = false, features = ["std", "jiff"] }
 # libdbus, which Qt loads too.
 dbus = "0.9.12"
+dbus-secret-service = "4.2.1"
 flate2 = "1.1.11"
 # The version url uses.
 icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }

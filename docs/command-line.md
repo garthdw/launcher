@@ -38,8 +38,8 @@ Without a command, the binary starts Launcher. `--help` lists the commands, the 
 | `plugin sync` | Installs the plugins `plugins.lock` lists, at the same versions, such as [on another Mac](external-plugins/marketplace.md#keep-the-same-plugins-on-every-mac). Refuses a version the marketplace revoked, unless you enabled it. |
 | `plugin hash FOLDER` | Prints the hash of a plugin's files, as the marketplace lists it. |
 | `plugin schema` | Prints the JSON schema for external plugins' `plugin.toml` manifests. |
-| `secret set NAME` | Stores a plugin's secret, such as `kagi.token`, in the login keychain. Reads it from the first line of standard input, and replaces one already stored. `secret set` alone lists the names. |
-| `secret remove NAME` | Removes a secret from the keychain, even one whose plugin you removed. |
+| `secret set NAME` | Stores a plugin's secret, such as `kagi.token`, in the login keychain, or on Linux in KWallet or GNOME Keyring. Reads it from the first line of standard input, and replaces one already stored. `secret set` alone lists the names. |
+| `secret remove NAME` | Removes a stored secret, even one whose plugin you removed. |
 
 The `login` commands work only for a copy in an Applications folder, such as `~/Applications`, and fail for any other.
 

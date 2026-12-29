@@ -142,7 +142,7 @@ The [repositories example](https://github.com/garthdw/launcher/tree/main/example
 
 #### Secrets
 
-A `secret` is text such as an API token, which Launcher keeps in the login keychain:
+A `secret` is text such as an API token, which Launcher keeps in the login keychain, or on Linux in KWallet or GNOME Keyring:
 
 ```toml
 [[setting]]

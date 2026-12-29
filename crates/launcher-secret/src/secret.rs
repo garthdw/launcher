@@ -1,16 +1,22 @@
 //! Secrets such as API tokens, kept in the platform's secret store rather than the config file:
-//! the login keychain on macOS, as generic passwords of the app's bundle identifier.
-//! Plugins read them when they need them, so none stays in memory.
+//! the login keychain on macOS, as generic passwords of the app's bundle identifier, and on Linux
+//! the Secret Service, which KWallet and GNOME Keyring provide. Plugins read them when they need them, so none stays in memory.
 
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::sync::OnceLock;
 
-/// Whether a secret is stored as `name`, without reading it, so macOS doesn't ask for access.
+/// Whether a secret is stored as `name`, without reading it, so nothing asks for access.
 pub use store::is_stored;
-/// The secret stored as `name`, or `None` without one.
+/// The secret stored as `name`, or `None` without one. May wait for the user to give access or
+/// unlock the store, so never call it on the UI thread.
 pub use store::read;
 /// Removes the secret stored as `name`; returns whether there was one.
 pub use store::remove;
+
+#[cfg(target_os = "macos")]
+const EXAMPLE: &str = "pbpaste | Launcher secret set kagi.token";
+#[cfg(not(target_os = "macos"))]
+const EXAMPLE: &str = "wl-paste | launcher secret set kagi.token";
 
 /// The commands `run_command` runs, each with what it does.
 pub const COMMANDS: [(&str, &str); 2] = [
@@ -46,7 +52,7 @@ pub fn run_command(arguments: &[String], names: impl Fn() -> Vec<String>) -> Opt
         _ => {
             eprintln!(
                 "usage: secret set NAME | secret remove NAME\n  NAME is one of {}; set reads \
-                 the secret from stdin, as in `pbpaste | Launcher secret set kagi.token`",
+                 the secret from stdin, as in `{EXAMPLE}`",
                 names().join(", ")
             );
             return Some(64);
@@ -283,25 +289,113 @@ mod store {
     }
 }
 
-/// The Secret Service over D-Bus will serve Linux.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 mod store {
-    const UNSUPPORTED: &str = "no secret store on this platform yet";
+    use std::collections::HashMap;
 
-    pub fn read(_name: &str) -> Result<Option<String>, String> {
-        Err(UNSUPPORTED.into())
+    use dbus_secret_service::{Collection, EncryptionType, Error, Item, SecretService};
+    use launcher_core::BUNDLE_IDENTIFIER;
+
+    /// How long to wait for the user to unlock the store, so a prompt left open doesn't hold a
+    /// plugin's thread for good.
+    const PROMPT_SECONDS: u64 = 120;
+
+    /// Connects for one operation, so nothing stays resident. Secrets cross the session bus
+    /// unencrypted: whatever can watch it can also ask the service for them.
+    fn connect() -> Result<SecretService, String> {
+        SecretService::connect_with_max_prompt_timeout(EncryptionType::Plain, PROMPT_SECONDS)
+            .map_err(|error| failure("reach", error))
     }
 
-    pub fn is_stored(_name: &str) -> Result<bool, String> {
-        Err(UNSUPPORTED.into())
+    fn attributes(name: &str) -> HashMap<&str, &str> {
+        HashMap::from([("service", BUNDLE_IDENTIFIER), ("account", name)])
     }
 
-    pub(super) fn set(_name: &str, _secret: &str) -> Result<(), String> {
-        Err(UNSUPPORTED.into())
+    /// Every item stored as `name`, locked or not: one in each wallet that holds it.
+    fn items<'a>(service: &'a SecretService, name: &str) -> Result<Vec<Item<'a>>, String> {
+        let found = service
+            .search_items(attributes(name))
+            .map_err(|error| failure("search", error))?;
+        Ok(found.unlocked.into_iter().chain(found.locked).collect())
     }
 
-    pub fn remove(_name: &str) -> Result<bool, String> {
-        Err(UNSUPPORTED.into())
+    fn failure(doing: &str, error: Error) -> String {
+        match error {
+            Error::Prompt => "the wallet or keyring is still locked".into(),
+            Error::Dbus(error)
+                if matches!(
+                    error.name(),
+                    Some(
+                        "org.freedesktop.DBus.Error.ServiceUnknown"
+                            | "org.freedesktop.DBus.Error.NameHasNoOwner"
+                    )
+                ) =>
+            {
+                "nothing stores secrets here: turn on KWallet or GNOME Keyring".into()
+            }
+            error => format!("can't {doing} the wallet or keyring: {error}"),
+        }
+    }
+
+    pub fn read(name: &str) -> Result<Option<String>, String> {
+        let service = connect()?;
+        let Some(item) = items(&service, name)?.into_iter().next() else {
+            return Ok(None);
+        };
+        let secret = item
+            .unlock()
+            .and_then(|()| item.get_secret())
+            .map_err(|error| failure("read from", error))?;
+        // KWallet saves a new item's name before its secret, so a crash can leave an empty one,
+        // which `set` never stores.
+        String::from_utf8(secret)
+            .map(|secret| Some(secret).filter(|secret| !secret.is_empty()))
+            .map_err(|_| format!("the stored {name} isn't UTF-8"))
+    }
+
+    pub fn is_stored(name: &str) -> Result<bool, String> {
+        Ok(!items(&connect()?, name)?.is_empty())
+    }
+
+    pub(super) fn set(name: &str, secret: &str) -> Result<(), String> {
+        let service = connect()?;
+        store(&service, name, secret).map_err(|error| failure("write to", error))
+    }
+
+    fn store(service: &SecretService, name: &str, secret: &str) -> Result<(), Error> {
+        let collection = default_collection(service)?;
+        collection.unlock()?;
+        let label = format!("Launcher: {name}");
+        let replace = true;
+        collection
+            .create_item(
+                &label,
+                attributes(name),
+                secret.as_bytes(),
+                replace,
+                "text/plain",
+            )
+            .map(|_| ())
+    }
+
+    /// The wallet or keyring new secrets go in, which the service offers to create for a user who
+    /// has none.
+    fn default_collection(service: &SecretService) -> Result<Collection<'_>, Error> {
+        match service.get_default_collection() {
+            Err(Error::NoResult) => service.create_collection("Default", "default"),
+            found => found,
+        }
+    }
+
+    pub fn remove(name: &str) -> Result<bool, String> {
+        let service = connect()?;
+        let items = items(&service, name)?;
+        for item in &items {
+            item.unlock()
+                .and_then(|()| item.delete())
+                .map_err(|error| failure("remove from", error))?;
+        }
+        Ok(!items.is_empty())
     }
 }
 
@@ -327,5 +421,24 @@ mod tests {
             Some(64),
             "no secret in arguments"
         );
+    }
+
+    /// Writes to the user's own store, so it only runs when asked for.
+    #[test]
+    #[ignore = "needs an unlocked secret store"]
+    fn a_secret_is_stored_replaced_and_removed() -> Result<(), String> {
+        let name = "test.token";
+        assert!(!is_stored(name)?);
+        assert_eq!(read(name)?, None);
+
+        store::set(name, "first")?;
+        store::set(name, "second")?;
+        assert!(is_stored(name)?);
+        assert_eq!(read(name)?.as_deref(), Some("second"));
+
+        assert!(remove(name)?);
+        assert!(!is_stored(name)?);
+        assert!(!remove(name)?, "nothing left to remove");
+        Ok(())
     }
 }
