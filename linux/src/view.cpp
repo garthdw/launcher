@@ -707,8 +707,10 @@ public:
             layer->setAnchors(LayerShellQt::Window::AnchorTop);
             layer->setMargins({0, fromTop, 0, 0});
             layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityOnDemand);
-            // `setWantsToBeOnActiveScreen`, which replaces it, is only in LayerShellQt 6.6 and later.
-            layer->setScreenConfiguration(LayerShellQt::Window::ScreenFromCompositor);
+            // Set by name, as LayerShellQt before 6.6 lacks it, and later ones warn of the old way.
+            if (!layer->setProperty("wantsToBeOnActiveScreen", true)) {
+                layer->setScreenConfiguration(LayerShellQt::Window::ScreenFromCompositor);
+            }
         }
         m_focused = false;
         show();
