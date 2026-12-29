@@ -65,11 +65,17 @@ jobs:
           sudo apt-get install -qq --no-install-recommends \
             qt6-base-dev libkf6kio-dev libkf6windowsystem-dev liblayershellqtinterface-dev \
             libdbus-1-dev \
-            kwin-wayland dbus-daemon plasma-integration kde-style-breeze breeze-icon-theme
+            kwin-wayland dbus-daemon plasma-integration kde-style-breeze breeze-icon-theme \
+            gnome-keyring
 
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: Test the secret store against GNOME Keyring
+        run: |
+          dbus-run-session -- bash -euo pipefail -c '
+            echo test | gnome-keyring-daemon --unlock --components=secrets
+            cargo test -p launcher-secret -- --ignored'
       - run: scripts/measure-linux
 
   docs:
