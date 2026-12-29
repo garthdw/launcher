@@ -9,6 +9,8 @@ use dbus::blocking::stdintf::org_freedesktop_dbus::RequestNameReply;
 use dbus::channel::Sender;
 use dbus::message::MatchRule;
 use launcher_core::{BUNDLE_IDENTIFIER, log};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 const PATH: &str = "/dev/dewet/launcher";
 /// The desktop's services answer at once; one that doesn't mustn't stall the panel.
@@ -71,6 +73,51 @@ pub fn serve(connection: &Connection, asked: fn(Request)) {
             }),
         );
     }
+}
+
+/// Answers each call of `method`, whose argument and result are JSON, on the thread `listen`
+/// starts. `None` answers with nothing.
+pub fn answer<Question: DeserializeOwned, Answer: Serialize>(
+    connection: &Connection,
+    method: &'static str,
+    mut decide: impl FnMut(Question) -> Option<Answer> + Send + 'static,
+) {
+    let rule = MatchRule::new_method_call()
+        .with_path(PATH)
+        .with_interface(BUNDLE_IDENTIFIER)
+        .with_member(method);
+    dbus::channel::MatchingReceiver::start_receive(
+        connection,
+        rule,
+        Box::new(move |message, connection| {
+            let question = message.read1::<&str>().map_err(|error| error.to_string());
+            let decided = question
+                .and_then(|text| serde_json::from_str(text).map_err(|error| error.to_string()))
+                .and_then(|question| {
+                    decide(question)
+                        .map(|answer| serde_json::to_string(&answer))
+                        .transpose()
+                        .map_err(|error| error.to_string())
+                })
+                .unwrap_or_else(|problem| {
+                    log!("can't answer {method}: {problem}");
+                    None
+                });
+            let reply = message.method_return().append1(decided.unwrap_or_default());
+            if connection.send(reply).is_err() {
+                log!("can't answer {method} on the session bus");
+            }
+            true
+        }),
+    );
+}
+
+/// Whether a program with the name `service` runs.
+pub fn has_owner(connection: &Connection, service: &str) -> bool {
+    let running: Result<(bool,), _> = connection
+        .with_proxy("org.freedesktop.DBus", "/org/freedesktop/DBus", TIMEOUT)
+        .method_call("org.freedesktop.DBus", "NameHasOwner", (service,));
+    matches!(running, Ok((true,)))
 }
 
 /// Takes the connection's messages for the life of the process, on a thread of its own. The

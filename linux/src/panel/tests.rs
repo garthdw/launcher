@@ -148,7 +148,7 @@ impl Fixture {
             Config::default(),
             Arc::new(|| {}),
         );
-        let mut panel = Panel::new(launcher, Recorder::default(), None);
+        let mut panel = Panel::new(launcher, Recorder::default(), None, None);
         panel.open_with("q", Instant::now());
         let mut fixture = Self { panel, ran };
         fixture.calls();

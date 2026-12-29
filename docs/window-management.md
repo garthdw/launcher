@@ -9,7 +9,9 @@ weight: 60
 
 Press a hotkey in any app to place its frontmost window. The panel doesn't need to be open.
 
-Moving another app's windows needs the Accessibility permission. The first time you press a window hotkey, macOS asks for it. Turn Launcher on in System Settings › Privacy & Security › Accessibility, then press the hotkey again.
+On a Mac, moving another app's windows needs the Accessibility permission. The first time you press a window hotkey, macOS asks for it. Turn Launcher on in System Settings › Privacy & Security › Accessibility, then press the hotkey again.
+
+On Linux, window management works on KDE Plasma, where it needs no permission. Other desktops, such as GNOME, sway and Hyprland, don't let an app move another's windows, so there Launcher leaves these hotkeys alone.
 
 ## Layouts
 
@@ -25,9 +27,13 @@ Moving another app's windows needs the Accessibility permission. The first time 
 | ⌃⌥⌫ | Back where it was before its first layout |
 | ⌃⌥⌘→, ⌃⌥⌘← | On the next or previous display |
 
-Layouts fill the part of the display that the menu bar and Dock leave free. Neighbouring windows meet without a gap or an overlap. Pressing a hotkey again places the window in the same place: it doesn't cycle through sizes.
+On Linux, ⌃ is Ctrl, ⌥ is Alt, ⌘ is Meta, ↵ is Enter and ⌫ is Backspace.
 
-⌃⌥↵ fills the screen but doesn't make the window full screen, so it stays on the same desktop as your other windows.
+Layouts fill the part of the display that the menu bar and Dock, or Plasma's panels, leave free. Neighbouring windows meet without a gap or an overlap. Pressing a hotkey again places the window in the same place: it doesn't cycle through sizes.
+
+⌃⌥↵ fills the screen but doesn't make the window full screen, so it stays on the same desktop as your other windows. On Plasma it maximises the window, as the window's own button does.
+
+On Plasma, pressing a window hotkey while the panel is open also closes the panel.
 
 To change a hotkey, or turn one off, set it under `[window]` in the [settings file](configuration.md#window). `enabled = false` there turns off window management altogether.
 
@@ -47,6 +53,6 @@ Launcher leaves some windows alone, and says why in its [log](installation.md#lo
 
 - Full-screen windows.
 - Sheets, dialogs and palettes.
-- An app that doesn't answer within a second.
+- On a Mac, an app that doesn't answer within a second.
 
 Some apps keep a minimum size. When a window can't shrink to fit a layout, Launcher keeps it on the display at the size the app allows.

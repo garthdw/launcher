@@ -12,7 +12,7 @@ use dbus::blocking::stdintf::org_freedesktop_dbus::Peer;
 use dbus::message::MatchRule;
 use launcher_core::{BUNDLE_IDENTIFIER, Hotkey, Key, log};
 
-use crate::bus::{TIMEOUT, connect, describe};
+use crate::bus::{TIMEOUT, connect, describe, has_owner};
 
 /// A hotkey to register.
 #[derive(Clone, Debug, PartialEq)]
@@ -45,14 +45,7 @@ impl Hotkeys {
     /// takes it.
     pub fn new(listening: &Connection, pressed: Pressed, refused: Refused) -> Result<Self, String> {
         let connection = connect()?;
-        let running: Result<(bool,), _> = connection
-            .with_proxy("org.freedesktop.DBus", "/org/freedesktop/DBus", TIMEOUT)
-            .method_call(
-                "org.freedesktop.DBus",
-                "NameHasOwner",
-                (KGlobalAccel::SERVICE,),
-            );
-        Ok(if matches!(running, Ok((true,))) {
+        Ok(if has_owner(&connection, KGlobalAccel::SERVICE) {
             Self::KGlobalAccel(KGlobalAccel::new(connection, listening, pressed))
         } else {
             Self::Portal {

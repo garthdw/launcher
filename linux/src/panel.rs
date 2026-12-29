@@ -6,11 +6,13 @@ use std::time::Instant;
 use launcher_config::Density;
 use launcher_core::{Action, Group, Icon, Item, PluginId, Section, log};
 use launcher_plugins::Launcher;
+use launcher_window::{DEFAULT_BINDINGS, WindowAction};
 
 use crate::bus::Request;
 use crate::hotkeys::{Binding, Hotkeys};
 use crate::html;
 use crate::view::{Command, Event, Row, View, is_desktop_entry};
+use crate::windows::Windows;
 
 /// The id of the hotkey that opens the panel.
 const OPEN: &str = "open";
@@ -26,6 +28,8 @@ pub struct Panel<V> {
     launcher: Launcher,
     view: V,
     hotkeys: Option<Hotkeys>,
+    /// `None` where the desktop lets no app move windows, which then have no hotkeys.
+    windows: Option<Windows>,
     query: String,
     /// Every group's items, in the order shown.
     items: Vec<Shown>,
@@ -50,11 +54,17 @@ struct OpenDetail {
 }
 
 impl<V: View> Panel<V> {
-    pub fn new(launcher: Launcher, view: V, hotkeys: Option<Hotkeys>) -> Self {
+    pub fn new(
+        launcher: Launcher,
+        view: V,
+        hotkeys: Option<Hotkeys>,
+        windows: Option<Windows>,
+    ) -> Self {
         Self {
             launcher,
             view,
             hotkeys,
+            windows,
             query: String::new(),
             items: Vec::new(),
             picked: 0,
@@ -83,10 +93,13 @@ impl<V: View> Panel<V> {
         let bindings: Vec<Binding> = config
             .hotkeys()
             .into_iter()
-            .filter(|setting| setting.action.is_none())
+            .filter(|setting| setting.action.is_none() || self.windows.is_some())
             .map(|setting| Binding {
-                id: OPEN.into(),
-                title: "Open Launcher".into(),
+                id: setting.action.map_or(OPEN, WindowAction::name).into(),
+                title: setting
+                    .action
+                    .map_or("Open Launcher", WindowAction::title)
+                    .into(),
                 setting: format!("{} = \"{}\"", setting.name, setting.hotkey),
                 hotkey: setting.hotkey,
             })
@@ -125,9 +138,22 @@ impl<V: View> Panel<V> {
     }
 
     pub fn hotkey_pressed(&mut self, id: &str) {
-        match id {
-            OPEN => self.summon(Instant::now()),
-            _ => log!("no hotkey {id}"),
+        if id == OPEN {
+            self.summon(Instant::now());
+            return;
+        }
+        let action = DEFAULT_BINDINGS
+            .iter()
+            .map(|binding| binding.action)
+            .find(|action| action.name() == id);
+        let (Some(action), Some(windows)) = (action, &self.windows) else {
+            log!("no hotkey {id}");
+            return;
+        };
+        windows.perform(action);
+        // So KWin gives the focus back to the window to move.
+        if self.visible {
+            self.hide();
         }
     }
 
