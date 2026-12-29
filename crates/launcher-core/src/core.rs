@@ -334,8 +334,16 @@ impl fmt::Display for Key {
 }
 
 impl Hotkey {
-    /// The modifiers a hotkey's text may name; `opt` is another name for `alt`.
-    pub const MODIFIERS: [&str; 5] = ["ctrl", "alt", "opt", "cmd", "shift"];
+    /// The modifiers a hotkey's text may name; `opt` is another name for `alt`, and `meta` for
+    /// `cmd`, so one file works on macOS and Linux.
+    pub const MODIFIERS: [&str; 6] = ["ctrl", "alt", "opt", "cmd", "meta", "shift"];
+
+    /// What this platform calls `command`.
+    pub const COMMAND: &str = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "meta"
+    };
 }
 
 /// Modifiers then a key, joined by `+`: `ctrl+alt+left`, `cmd+shift+k`. A hotkey needs ctrl, alt
@@ -368,7 +376,7 @@ impl FromStr for Hotkey {
             let held = match modifier {
                 "ctrl" => &mut hotkey.control,
                 "alt" | "opt" => &mut hotkey.option,
-                "cmd" => &mut hotkey.command,
+                "cmd" | "meta" => &mut hotkey.command,
                 "shift" => &mut hotkey.shift,
                 _ => {
                     return Err(format!(
@@ -384,7 +392,8 @@ impl FromStr for Hotkey {
         }
         if !(hotkey.control || hotkey.option || hotkey.command) {
             return Err(format!(
-                "`{text}` needs ctrl, alt or cmd, so it doesn't take over typing"
+                "`{text}` needs ctrl, alt or {}, so it doesn't take over typing",
+                Self::COMMAND
             ));
         }
         Ok(hotkey)
@@ -408,7 +417,7 @@ impl fmt::Display for Hotkey {
             (self.control, "ctrl"),
             (self.option, "alt"),
             (self.shift, "shift"),
-            (self.command, "cmd"),
+            (self.command, Self::COMMAND),
         ];
         for (_, name) in modifiers.into_iter().filter(|(held, _)| *held) {
             write!(formatter, "{name}+")?;
@@ -1996,22 +2005,23 @@ mod tests {
 
     #[test]
     fn hotkeys_print_as_they_parse() {
+        let command = Hotkey::COMMAND;
         for text in [
-            "ctrl+alt+left",
-            "ctrl+alt+shift+cmd+return",
-            "alt+space",
-            "cmd+9",
+            "ctrl+alt+left".to_owned(),
+            format!("ctrl+alt+shift+{command}+return"),
+            "alt+space".into(),
+            format!("{command}+9"),
         ] {
             assert_eq!(
                 text.parse::<Hotkey>().map(|hotkey| hotkey.to_string()),
-                Ok(text.into())
+                Ok(text)
             );
         }
         assert_eq!(
             "opt+cmd+ctrl+d"
                 .parse::<Hotkey>()
                 .map(|hotkey| hotkey.to_string()),
-            Ok("ctrl+alt+cmd+d".into())
+            Ok(format!("ctrl+alt+{command}+d"))
         );
     }
 
@@ -2028,7 +2038,7 @@ mod tests {
         );
         assert_eq!(
             error("control+x"),
-            "unknown modifier `control` in `control+x`: use ctrl, alt, opt, cmd, shift"
+            "unknown modifier `control` in `control+x`: use ctrl, alt, opt, cmd, meta, shift"
         );
         assert_eq!(
             error("ctrl+alt"),
@@ -2039,11 +2049,17 @@ mod tests {
         assert_eq!(error("alt+opt+x"), "`alt+opt+x` names a modifier twice");
         assert_eq!(
             error("shift+x"),
-            "`shift+x` needs ctrl, alt or cmd, so it doesn't take over typing"
+            format!(
+                "`shift+x` needs ctrl, alt or {}, so it doesn't take over typing",
+                Hotkey::COMMAND
+            )
         );
         assert_eq!(
             error("left"),
-            "`left` needs ctrl, alt or cmd, so it doesn't take over typing"
+            format!(
+                "`left` needs ctrl, alt or {}, so it doesn't take over typing",
+                Hotkey::COMMAND
+            )
         );
         assert!("ctrl + x".parse::<Hotkey>().is_err());
     }

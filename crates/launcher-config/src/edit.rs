@@ -260,7 +260,7 @@ fn rewritten(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::DEFAULT_FILE;
+    use crate::default_file;
 
     fn text(value: &str) -> SettingValue {
         SettingValue::String(value.into())
@@ -282,7 +282,7 @@ mod tests {
     #[test]
     fn a_change_uncomments_the_default_line_and_the_default_comments_it_again() {
         let changed = edited(
-            DEFAULT_FILE,
+            &default_file(),
             &["plugins", "kagi"],
             "prefix",
             text("kg"),
@@ -296,7 +296,7 @@ mod tests {
         assert!(!changed.contains("#prefix"), "{changed}");
         assert_eq!(
             changed.lines().count(),
-            DEFAULT_FILE.lines().count(),
+            default_file().lines().count(),
             "only the setting's line changes"
         );
         let back = edited(
@@ -306,7 +306,7 @@ mod tests {
             text("k"),
             text("k"),
         );
-        assert_eq!(back, DEFAULT_FILE);
+        assert_eq!(back, default_file());
     }
 
     #[test]

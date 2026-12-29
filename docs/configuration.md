@@ -44,7 +44,7 @@ The file starts with a `#:schema` line. Editors that read it, such as those usin
 
 | Setting | Default | Does |
 |---------|---------|------|
-| `hotkey` | `"alt+space"` | Opens the panel. |
+| `hotkey` | `"alt+space"`, or `"meta+space"` on Linux | Opens the panel. |
 | `menu_bar` | `false` | Shows a menu bar item to open the panel, the settings window or the settings file, reload the settings, switch launch at login and quit. It takes about 2 MB, so it's off by default. |
 | `check_plugin_updates` | `true` | Looks every three hours for [updates to the plugins](external-plugins/marketplace.md#update-plugins) you installed from the marketplace. `false` also stops turning off [revoked plugins](external-plugins/marketplace.md#act-on-a-revoked-plugin) until you open the marketplace. |
 | `density` | `"comfortable"` | How much room each of the panel's rows takes. `"compact"` fits more results in shorter rows with smaller icons and text. |
@@ -54,7 +54,7 @@ The file starts with a `#:schema` line. Editors that read it, such as those usin
 
 A hotkey is modifiers and a key joined by `+`, with no spaces, such as `"ctrl+alt+left"`.
 
-- Modifiers: `ctrl`, `alt` (or `opt`), `cmd` and `shift`, in any order. Each hotkey needs `ctrl`, `alt` or `cmd`, so that it doesn't take over typing.
+- Modifiers: `ctrl`, `alt` (or `opt`), `cmd` (or `meta`) and `shift`, in any order. Each hotkey needs `ctrl`, `alt` or `cmd`, so that it doesn't take over typing.
 - Keys: a lowercase letter, a digit, `left`, `right`, `up`, `down`, `return`, `delete` or `space`. A letter or digit names the key in its place on an American keyboard, whatever your layout prints on it.
 
 No two settings can use the same hotkey.

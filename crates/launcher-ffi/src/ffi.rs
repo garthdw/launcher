@@ -1162,6 +1162,7 @@ mod tests {
     fn settings_name_each_hotkey_as_the_file_does() {
         let settings = launcher(Plugins::new(Vec::new())).settings();
         assert_eq!(settings.bindings.len(), Config::default().window.len() + 1);
+        let launcher_hotkey = format!("hotkey = \"{}\"", Config::default().hotkey);
         let named: Vec<(&str, Option<WindowAction>)> = settings
             .bindings
             .iter()
@@ -1171,7 +1172,7 @@ mod tests {
         assert_eq!(
             named,
             [
-                ("hotkey = \"alt+space\"", None),
+                (launcher_hotkey.as_str(), None),
                 (
                     "window.left_half = \"ctrl+alt+left\"",
                     Some(WindowAction::LeftHalf)
