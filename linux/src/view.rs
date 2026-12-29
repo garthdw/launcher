@@ -119,7 +119,7 @@ unsafe extern "C" {
     fn view_show_menu(entries: *const Text, count: usize);
     fn view_copy(text: Text);
     fn view_alert(title: Text, detail: Text);
-    fn view_open(address: Text) -> bool;
+    fn view_open(address: Text, name: Text);
     fn view_launch(app: Text);
     fn view_run_command(executable: Text, argument: Text);
 }
@@ -182,8 +182,8 @@ pub trait View {
     fn show_menu(&self, entries: &[String]);
     fn copy(&self, text: &str);
     fn alert(&self, title: &str, detail: &str);
-    /// Opens a file or web address in its default app; returns whether something took it.
-    fn open(&self, address: &str) -> bool;
+    /// Opens a file or web address in its default app, and says so if it can't, calling it `name`.
+    fn open(&self, address: &str, name: &str);
     /// Launches the app of the `.desktop` file `app`, and says so if it can't.
     fn launch(&self, app: &str);
     /// Opens the settings window, which is a process of its own.
@@ -365,11 +365,11 @@ pub fn run() -> i32 {
     unsafe { view_run() }
 }
 
-/// Opens a file or web address in its default app; returns whether something took it. On the
-/// thread that started Qt.
-pub fn open(address: &str) -> bool {
-    // SAFETY: the view borrows the address only for the call.
-    unsafe { view_open(Text::new(address)) }
+/// Opens a file or web address in its default app, and says so if it can't, calling it `name`. On
+/// the thread that started Qt.
+pub fn open(address: &str, name: &str) {
+    // SAFETY: the view borrows the text only for the call.
+    unsafe { view_open(Text::new(address), Text::new(name)) }
 }
 
 impl View for QtView {
@@ -469,8 +469,8 @@ impl View for QtView {
         unsafe { view_alert(Text::new(title), Text::new(detail)) }
     }
 
-    fn open(&self, address: &str) -> bool {
-        open(address)
+    fn open(&self, address: &str, name: &str) {
+        open(address, name);
     }
 
     fn launch(&self, app: &str) {
