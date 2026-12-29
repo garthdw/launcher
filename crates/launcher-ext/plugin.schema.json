@@ -255,7 +255,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["key", "title", "type", "default"],
+        "required": ["key", "title", "type"],
         "properties": {
           "key": {
             "type": "string",
@@ -274,12 +274,17 @@
           },
           "type": {
             "type": "string",
-            "enum": ["bool", "string", "integer", "choice"],
-            "description": "What the setting takes: true or false, text, a whole number, or one of choices."
+            "enum": ["bool", "string", "integer", "choice", "secret"],
+            "description": "What the setting takes: true or false, text, a whole number, one of choices, or a secret such as an API token, kept in the keychain rather than config.toml."
           },
           "default": {
             "type": ["boolean", "string", "integer"],
-            "description": "The value until the user sets one, of the setting's type."
+            "description": "The value until the user sets one, of the setting's type. Every type needs one but a secret, which can't have one."
+          },
+          "optional": {
+            "type": "boolean",
+            "default": false,
+            "description": "Whether the plugin works without the secret. Launcher sends requests without one, and otherwise shows how to set it."
           },
           "choices": {
             "type": "array",
@@ -309,6 +314,11 @@
           }
         },
         "allOf": [
+          {
+            "if": { "properties": { "type": { "const": "secret" } } },
+            "then": { "not": { "anyOf": [{ "required": ["default"] }, { "required": ["renamed_from"] }] } },
+            "else": { "required": ["default"], "not": { "required": ["optional"] } }
+          },
           {
             "if": { "properties": { "type": { "const": "bool" } } },
             "then": { "properties": { "default": { "type": "boolean" } } }

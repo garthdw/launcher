@@ -92,7 +92,11 @@ fn default_file(sections: &[SettingsSection]) -> String {
             text.push_str(&comment(&section.description));
             text.push_str(&format!("[{}]\n", section.table.join(".")));
         }
-        for setting in &section.settings {
+        for setting in section
+            .settings
+            .iter()
+            .filter(|setting| !setting.is_secret())
+        {
             // Every plugin's toggle, which the introduction explains.
             if setting.key != "enabled" {
                 let range = match setting.kind {
@@ -108,12 +112,10 @@ fn default_file(sections: &[SettingsSection]) -> String {
                 }
                 text.push_str(&comment(&format!("{}{range}", setting.description)));
             }
-            text.push_str(&format!(
-                "#{} = {}\n",
-                setting.key,
+            if let Some(default) = setting.default() {
                 // JSON's escapes are TOML's, for the text a setting takes.
-                json_value(setting.default())
-            ));
+                text.push_str(&format!("#{} = {}\n", setting.key, json_value(default)));
+            }
         }
     }
     text
@@ -143,6 +145,7 @@ fn setting_schema(setting: &Setting) -> Value {
             "items": { "type": "string", "minLength": 1 },
             "uniqueItems": true,
         }),
+        SettingKind::Secret { .. } => unreachable!("`properties` leaves secrets out"),
     };
     let mut schema = json!({
         "title": setting.title,
@@ -151,13 +154,16 @@ fn setting_schema(setting: &Setting) -> Value {
     if let (Some(schema), Value::Object(kind)) = (schema.as_object_mut(), kind) {
         schema.extend(kind);
     }
-    schema["default"] = json_value(setting.default());
+    if let Some(default) = setting.default() {
+        schema["default"] = json_value(default);
+    }
     schema
 }
 
 fn properties(settings: &[Setting]) -> Map<String, Value> {
     settings
         .iter()
+        .filter(|setting| !setting.is_secret())
         .map(|setting| (setting.key.clone(), setting_schema(setting)))
         .collect()
 }

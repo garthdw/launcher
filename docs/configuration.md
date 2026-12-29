@@ -137,7 +137,7 @@ Each [window action](window-management.md) has a hotkey. Set one to `"none"` to 
 | `~/.config/launcher/frecency` | How often and how recently you opened each app. |
 | `~/.config/launcher/picks` | The same for each query you opened an app from. |
 | `~/Library/Caches/dev.dewet.launcher` | Exchange rates and the last check for plugin updates, which Launcher downloads again if they're gone. |
-| The login keychain, service `dev.dewet.launcher` | The Kagi API token. |
+| The login keychain, service `dev.dewet.launcher` | Plugins' secrets, such as the Kagi API token. |
 
 To keep the settings, plugins, their data and frecency somewhere else, set `LAUNCHER_CONFIG_DIR` to a folder. See the [command line](command-line.md#environment-variables).
 

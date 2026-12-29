@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use launcher_core::fuzzy::Matcher;
 use launcher_core::{
-    Action, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingValue, log,
+    Action, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, SettingValue, log,
 };
 use serde_json::Value;
 
@@ -169,6 +169,9 @@ impl SharedEnv {
     }
 }
 
+/// Reads the secret of that name from the platform's secret store, `None` when it's not set.
+pub type ReadSecret = fn(&str) -> Result<Option<String>, String>;
+
 /// An external plugin wired into `launcher_core::Plugin`.
 pub struct ExternalPlugin {
     manifest: Arc<Manifest>,
@@ -237,8 +240,10 @@ struct Shared {
     state: Mutex<WorkerState>,
     wake: Condvar,
     changed: ResultsChanged,
-    /// Sent in each request.
+    /// Sent in each request, with the plugin's secrets, which are read for each so none stays in
+    /// memory.
     context: Context,
+    read_secret: ReadSecret,
 }
 
 #[derive(Default)]
@@ -462,10 +467,12 @@ impl InvokeAnswer {
 }
 
 impl ExternalPlugin {
-    /// The plugin `discovered`, with the settings `set` for it in `config.toml`.
+    /// The plugin `discovered`, with the settings `set` for it in `config.toml` and its secrets
+    /// from `read_secret`.
     pub fn new(
         discovered: Discovered,
         set: &BTreeMap<String, SettingValue>,
+        read_secret: ReadSecret,
         env: SharedEnv,
         changed: ResultsChanged,
     ) -> Self {
@@ -483,6 +490,7 @@ impl ExternalPlugin {
                 wake: Condvar::new(),
                 changed,
                 context,
+                read_secret,
             }),
             next_id: Arc::new(AtomicU64::new(1)),
             runner: Arc::new(PersistentRunner::default()),
@@ -899,6 +907,7 @@ impl Plugin for ExternalPlugin {
                     &directory,
                     &path_env,
                     &runner,
+                    shared.read_secret,
                     request,
                     timeout,
                     &cancel,
@@ -1051,6 +1060,7 @@ fn query_worker(
                 directory,
                 path_env,
                 runner,
+                shared.read_secret,
                 request,
                 job.timeout,
                 &cancel,
@@ -1063,7 +1073,7 @@ fn query_worker(
 }
 
 /// Sends `request` to the plugin's executable, found in `directory` or on `path_env`, in the
-/// manifest's mode: hands each partial answer to `partial` and returns the last.
+/// manifest's mode, with the plugin's secrets: hands each partial answer to `partial` and returns the last.
 #[expect(
     clippy::too_many_arguments,
     reason = "each is what a request needs, from the plugin and the caller"
@@ -1073,16 +1083,19 @@ fn send(
     directory: &Path,
     path_env: &OsStr,
     runner: &PersistentRunner,
-    request: Request,
+    read_secret: ReadSecret,
+    mut request: Request,
     timeout: Duration,
     cancel: &Cancel,
     partial: &mut dyn FnMut(Response),
 ) -> Result<Response, Failure> {
     let executable = find_executable(&manifest.exec, directory, path_env)
         .ok_or_else(|| format!("Executable `{}` not found", manifest.exec))?;
-    if let Some(Context { data_directory, .. }) = &request.context {
+    if let Some(context) = &mut request.context {
+        let data_directory = &context.data_directory;
         fs::create_dir_all(data_directory)
             .map_err(|error| format!("Can't create {}: {error}", data_directory.display()))?;
+        add_secrets(context, manifest, read_secret)?;
     }
     let answer = match manifest.mode {
         Mode::Oneshot => call_oneshot(
@@ -1105,6 +1118,38 @@ fn send(
         ),
     };
     Ok(answer?)
+}
+
+/// Fails when a secret the plugin can't work without isn't set.
+fn add_secrets(
+    context: &mut Context,
+    manifest: &Manifest,
+    read_secret: ReadSecret,
+) -> Result<(), Failure> {
+    for setting in &manifest.settings {
+        let SettingKind::Secret { optional } = setting.kind else {
+            continue;
+        };
+        let name = Setting::secret_name(&manifest.name, &setting.key);
+        match read_secret(&name) {
+            Ok(Some(secret)) => context.set_secret(&setting.key, secret),
+            Ok(None) if optional => {}
+            Ok(None) => {
+                return Err(Failure {
+                    title: format!("{} needs its {}", manifest.display_name(), setting.title),
+                    subtitle: format!("Launcher secret set {name}"),
+                });
+            }
+            Err(error) => {
+                log!("can't read the secret {name}: {error}");
+                return Err(Failure {
+                    title: format!("Can't read {name}"),
+                    subtitle: error,
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Waits for typing to pause with a query wanted, and marks it in flight; `None` once nothing
@@ -1230,6 +1275,11 @@ mod tests {
                 receipt: None,
             },
             &BTreeMap::new(),
+            |name| match name {
+                "vault.token" => Ok(Some("hunter2".into())),
+                "locked.token" => Err("the keychain is locked".into()),
+                _ => Ok(None),
+            },
             env,
             Arc::new(move || {
                 let _send_failed = sender.send(());
@@ -1997,6 +2047,49 @@ printf '{"id":%s,"items":[{"title":"Got %s","action":{"copy":"ok"}}]}\n' "$id" "
         Ok(())
     }
 
+    /// What the plugin `name`, whose `token` is a secret, shows for a query: the token its
+    /// request carried, or why it has no answer.
+    fn answer_with_token(
+        name: &str,
+        optional: bool,
+    ) -> Result<(String, String), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (mut plugin, changed) = make_plugin(
+            folder.path(),
+            &format!(
+                "name = \"{name}\"\ntitle = \"Vault\"\nexec = \"token.sh\"\npause_ms = 50\n[[provider]]\nid = \"a\"\n\
+                 [[setting]]\nkey = \"token\"\ntitle = \"API token\"\ntype = \"secret\"\noptional = {optional}\n"
+            ),
+            "token.sh",
+            "#!/bin/sh\nread -r line\ntoken=$(printf '%s' \"$line\" | sed 's/.*\"token\":\\([^,}]*\\).*/\\1/; s/\"//g')\nprintf '{\"id\":1,\"items\":[{\"title\":\"%s\"}]}\\n' \"$token\"\n",
+        )?;
+        plugin.query("ab");
+        changed.recv_timeout(Duration::from_secs(5))?;
+        let items = plugin.query("ab");
+        let item = items.first().ok_or("no row")?;
+        Ok((item.title.clone(), item.subtitle.clone()))
+    }
+
+    #[test]
+    fn a_request_carries_the_plugins_secret_or_says_why_it_cant()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let row = |title: &str, subtitle: &str| (title.to_owned(), subtitle.to_owned());
+        assert_eq!(answer_with_token("vault", false)?, row("hunter2", ""));
+        assert_eq!(
+            answer_with_token("empty", false)?,
+            row(
+                "Vault needs its API token",
+                "Launcher secret set empty.token"
+            )
+        );
+        assert_eq!(answer_with_token("empty", true)?, row("null", ""));
+        assert_eq!(
+            answer_with_token("locked", true)?,
+            row("Can't read locked.token", "the keychain is locked")
+        );
+        Ok(())
+    }
+
     #[test]
     fn discover_reports_bad_manifests_and_keeps_good_ones() -> Result<(), Box<dyn std::error::Error>>
     {
@@ -2029,7 +2122,14 @@ printf '{"id":%s,"items":[{"title":"Got %s","action":{"copy":"ok"}}]}\n' "$id" "
         names.sort_unstable();
         assert_eq!(
             names,
-            ["clipboard", "ping", "repos", "snippets", "web-search"]
+            [
+                "clipboard",
+                "github-notifications",
+                "ping",
+                "repos",
+                "snippets",
+                "web-search"
+            ]
         );
     }
 

@@ -572,7 +572,12 @@ fn check_external(
         let Some(setting) = declared.iter().find(|setting| setting.key == key) else {
             let keys: Vec<String> = [Setting::ENABLED]
                 .into_iter()
-                .chain(declared.iter().map(|setting| setting.key.as_str()))
+                .chain(
+                    declared
+                        .iter()
+                        .filter(|setting| !setting.is_secret())
+                        .map(|setting| setting.key.as_str()),
+                )
                 .map(|key| format!("`{key}`"))
                 .collect();
             return Err((

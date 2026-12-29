@@ -16,8 +16,8 @@ use serde::Deserialize;
 use url::Url;
 
 pub const NAME: &str = "Kagi";
-/// The API token's name in the secret store.
-pub const SECRET: &str = "kagi";
+/// The API token's name in the secret store, for the setting `token`.
+const SECRET: &str = "kagi.token";
 const SEARCH_URL: &str = "https://kagi.com/search";
 const API_URL: &str = "https://kagi.com/api/v1/search";
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -276,6 +276,12 @@ impl Plugin for Kagi {
                     min: Some((*PAUSES_MS.start()).into()),
                     max: Some((*PAUSES_MS.end()).into()),
                 },
+            ),
+            Setting::new(
+                "token",
+                "API token",
+                "Shows Kagi's results in the panel, at Kagi's price per search.",
+                SettingKind::Secret { optional: true },
             ),
         ]
     }
@@ -881,7 +887,7 @@ mod tests {
             problem(401, "Unauthorized"),
             (
                 "Kagi rejected the API token".into(),
-                "Launcher secret set kagi replaces it".into()
+                "Launcher secret set kagi.token replaces it".into()
             )
         );
         assert_eq!(

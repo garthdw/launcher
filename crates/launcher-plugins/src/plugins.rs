@@ -34,14 +34,11 @@ use updates::UpdateCheck;
 /// show smoothly without costing a frame each.
 const REDRAW_INTERVAL: Duration = Duration::from_millis(50);
 
-/// The secrets plugins read, which the `secret` command sets.
-const SECRETS: [&str; 1] = [launcher_kagi::SECRET];
-
-/// Runs the commands every shell shares, such as `config init` and `secret set kagi`, before the
+/// Runs the commands every shell shares, such as `config init` and `plugin list`, before the
 /// shell starts its UI but after its own commands: `None` without a command, else the exit status.
 pub fn run_command(arguments: &[String]) -> Option<i32> {
     launcher_config::run_command(arguments)
-        .or_else(|| launcher_secret::run_command(arguments, &SECRETS))
+        .or_else(|| launcher_secret::run_command(arguments, settings::secret_names))
         .or_else(|| launcher_marketplace::run_command(arguments))
         .or_else(|| refuse_unknown_command(arguments))
 }
@@ -207,8 +204,8 @@ impl Place {
                 - a row searches kagi.com in the browser\n\
                 - with an API token, Kagi's results show once typing pauses, at Kagi's price per \
                 search\n\
-                - `Launcher secret set kagi` stores the token in the keychain, reading it from \
-                stdin, and `Launcher secret remove kagi` removes it",
+                - `Launcher secret set kagi.token` stores the token in the keychain, reading it \
+                from stdin, and `Launcher secret remove kagi.token` removes it",
                 Kagi::settings(),
             ),
         };
@@ -580,7 +577,13 @@ fn start_external_plugins(
                 .map(|external| external.settings.clone())
                 .unwrap_or_default();
             plugins.push_start(&title, move || {
-                Box::new(ExternalPlugin::new(entry, &set, env, changed))
+                Box::new(ExternalPlugin::new(
+                    entry,
+                    &set,
+                    launcher_secret::read,
+                    env,
+                    changed,
+                ))
             })
         });
         offered.extend(fallback_ids.into_iter().map(|id| {

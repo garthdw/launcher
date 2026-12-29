@@ -518,7 +518,7 @@ pub enum Density {
     Compact,
 }
 
-/// Runs the commands every shell shares, such as `config init` and `secret set kagi`, before the
+/// Runs the commands every shell shares, such as `config init` and `plugin list`, before the
 /// shell starts its UI but after its own commands: `None` without a command, else the exit status.
 #[uniffi::export]
 pub fn run_command(arguments: Vec<String>) -> Option<i32> {
@@ -601,6 +601,8 @@ pub enum SettingKind {
         optional: bool,
     },
     List,
+    /// Kept in the secret store, set with `secret set` and the plugin's name, a dot and the key.
+    Secret,
 }
 
 impl From<launcher_core::SettingKind> for SettingKind {
@@ -612,6 +614,7 @@ impl From<launcher_core::SettingKind> for SettingKind {
             launcher_core::SettingKind::Choice { choices, .. } => Self::Choice { choices },
             launcher_core::SettingKind::Hotkey { optional, .. } => Self::Hotkey { optional },
             launcher_core::SettingKind::List { .. } => Self::List,
+            launcher_core::SettingKind::Secret { .. } => Self::Secret,
         }
     }
 }
@@ -624,7 +627,8 @@ pub struct SettingField {
     pub description: String,
     pub kind: SettingKind,
     /// What the config file gives it, or its default, as `set_setting` takes it: `true` or
-    /// `false` for a bool, comma-separated items for a list.
+    /// `false` for a bool, comma-separated items for a list. Empty for a secret, which this
+    /// never reads.
     pub value: String,
 }
 
@@ -676,7 +680,10 @@ impl From<launcher_plugins::SettingsForm> for SettingsForm {
                         title: setting.title.clone(),
                         description: setting.description.clone(),
                         kind: setting.kind.clone().into(),
-                        value: form.value(&section.table, setting).to_string(),
+                        value: form
+                            .value(&section.table, setting)
+                            .map(|value| value.to_string())
+                            .unwrap_or_default(),
                     })
                     .collect(),
             })

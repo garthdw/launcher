@@ -1,6 +1,7 @@
 //! JSON Lines v1 wire types exchanged between Launcher and an external plugin.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -39,14 +40,27 @@ pub enum Method {
     Cancel,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Context {
     pub platform: String,
-    /// Every setting the manifest declares, at the value `config.toml` gives it or its default.
+    /// Every setting the manifest declares, at the value `config.toml` gives it or its default;
+    /// a secret is null until `set_secret`, just before the request is sent.
     #[serde(default)]
     pub settings: Map<String, Value>,
     /// A folder of the plugin's own to keep data in, which exists by the time it's sent.
     pub data_directory: PathBuf,
+}
+
+/// Leaves the settings' values out, since some may be secrets.
+impl fmt::Debug for Context {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter
+            .debug_struct("Context")
+            .field("platform", &self.platform)
+            .field("settings", &self.settings.keys().collect::<Vec<_>>())
+            .field("data_directory", &self.data_directory)
+            .finish()
+    }
 }
 
 impl Context {
@@ -66,7 +80,7 @@ impl Context {
             .iter()
             .map(|setting| {
                 let value = setting.value_or_default(set.get(&setting.key).cloned());
-                (setting.key.clone(), json_value(value))
+                (setting.key.clone(), value.map_or(Value::Null, json_value))
             })
             .collect();
         Self {
@@ -74,6 +88,10 @@ impl Context {
             settings,
             data_directory,
         }
+    }
+
+    pub fn set_secret(&mut self, key: &str, secret: String) {
+        self.settings.insert(key.to_owned(), secret.into());
     }
 }
 
@@ -680,6 +698,7 @@ mod tests {
                 },
             ),
             setting("drafts", SettingKind::Bool { default: false }),
+            setting("token", SettingKind::Secret { optional: true }),
         ];
         let set = BTreeMap::from([
             ("org".to_owned(), SettingValue::String("acme".into())),
@@ -697,9 +716,20 @@ mod tests {
         let line: Value = serde_json::from_str(&serde_json::to_string(&request)?)?;
         assert_eq!(
             line["context"]["settings"],
-            serde_json::json!({"org": "acme", "limit": 10, "drafts": false})
+            serde_json::json!({"org": "acme", "limit": 10, "drafts": false, "token": null})
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_requests_debug_output_leaves_secrets_out() {
+        let mut context = Context::new(&[], &BTreeMap::new(), PathBuf::new());
+        context.set_secret("token", "hunter2".into());
+        let request = Request::query(1, "open", "", context);
+        assert!(serde_json::to_string(&request).is_ok_and(|line| line.contains("hunter2")));
+        let debug = format!("{request:?}");
+        assert!(debug.contains("token"), "{debug}");
+        assert!(!debug.contains("hunter2"), "{debug}");
     }
 
     #[test]

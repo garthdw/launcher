@@ -78,6 +78,22 @@ pub fn settings_sections() -> Vec<SettingsSection> {
         .collect()
 }
 
+/// The names in the secret store of every secret a plugin declares, built-in or external.
+pub(crate) fn secret_names() -> Vec<String> {
+    SettingsForm::read()
+        .sections
+        .iter()
+        .flat_map(|section| {
+            let plugin = section.table.last().map_or("", String::as_str);
+            section
+                .settings
+                .iter()
+                .filter(|setting| setting.is_secret())
+                .map(move |setting| Setting::secret_name(plugin, &setting.key))
+        })
+        .collect()
+}
+
 /// What the settings window shows.
 pub struct SettingsForm {
     /// The tables of `settings_sections` and the external plugins', by group, and within the
@@ -141,8 +157,8 @@ impl SettingsForm {
     }
 
     /// What the config file gives `setting` in `table`, or its default when that's nothing it
-    /// can take.
-    pub fn value(&self, table: &[String], setting: &Setting) -> SettingValue {
+    /// can take; `None` for a secret.
+    pub fn value(&self, table: &[String], setting: &Setting) -> Option<SettingValue> {
         let table: Vec<&str> = table.iter().map(String::as_str).collect();
         setting.value_or_default(self.written.get(&table, &setting.key))
     }
@@ -159,8 +175,9 @@ impl SettingsForm {
             .find(|setting| setting.key == key)
             .ok_or_else(|| format!("no setting `{key}` in [{}]", table.join(".")))?;
         let value = setting.parse(text)?;
+        let default = setting.default().ok_or_else(|| setting.wrong_type())?;
         let table: Vec<&str> = table.iter().map(String::as_str).collect();
-        launcher_config::set(&table, key, &value, &setting.default(), &self.declared)
+        launcher_config::set(&table, key, &value, &default, &self.declared)
     }
 }
 
@@ -189,7 +206,7 @@ mod tests {
                 .find(|section| section.table == table)
                 .and_then(|section| {
                     let setting = section.settings.iter().find(|setting| setting.key == key)?;
-                    Some(form.value(&section.table, setting))
+                    form.value(&section.table, setting)
                 })
         };
         assert_eq!(
@@ -221,6 +238,10 @@ mod tests {
         assert_eq!(
             form.set(&["plugins".into(), "kagi".into()], "pause_ms", "1"),
             Err("`pause_ms` is 1: use 100 to 5000".into())
+        );
+        assert_eq!(
+            form.set(&["plugins".into(), "kagi".into()], "token", "hunter2"),
+            Err("`token` is a secret, which `Launcher secret set` stores, not config.toml".into())
         );
         assert_eq!(
             form.set(&["window".into()], "nowhere", "none"),

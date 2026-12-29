@@ -121,8 +121,8 @@ login keychain, never in the settings file; set it from stdin, so it stays out o
 and remove it the same way:
 
 ```sh
-pbpaste | ~/Applications/Launcher.app/Contents/MacOS/Launcher secret set kagi
-~/Applications/Launcher.app/Contents/MacOS/Launcher secret remove kagi
+pbpaste | ~/Applications/Launcher.app/Contents/MacOS/Launcher secret set kagi.token
+~/Applications/Launcher.app/Contents/MacOS/Launcher secret remove kagi.token
 ```
 
 ## Documentation

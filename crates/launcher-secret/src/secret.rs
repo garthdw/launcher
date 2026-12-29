@@ -7,6 +7,8 @@ use std::sync::OnceLock;
 
 /// The secret stored as `name`, or `None` without one.
 pub use store::read;
+/// Removes the secret stored as `name`; returns whether there was one.
+pub use store::remove;
 
 /// The command line that sets the secret `name`, naming this binary, quoted for a shell.
 pub fn set_command(name: &str) -> String {
@@ -16,33 +18,42 @@ pub fn set_command(name: &str) -> String {
     format!("{launcher} secret set {name}")
 }
 
+/// The commands `run_command` runs, each with what it does.
+pub const COMMANDS: [(&str, &str); 2] = [
+    (
+        "secret set NAME",
+        "store a plugin's secret, such as kagi.token, read from stdin",
+    ),
+    ("secret remove NAME", "remove a secret"),
+];
+
 /// Runs `secret` commands, which every shell shares: `secret set NAME` reads the secret from
-/// stdin, so it never lands in shell history, and `secret remove NAME`. `names` are the secrets
-/// plugins read. `None` when the arguments aren't a command, so the UI starts; else the exit
+/// stdin, so it never lands in shell history, and `secret remove NAME`. `names` gives the
+/// secrets plugins read; one no plugin reads any more can still be removed. `None` when the arguments aren't a command, so the UI starts; else the exit
 /// status.
 #[expect(
     clippy::disallowed_macros,
     reason = "a command's messages go to its terminal, not the log"
 )]
-pub fn run_command(arguments: &[String], names: &[&str]) -> Option<i32> {
+pub fn run_command(arguments: &[String], names: impl Fn() -> Vec<String>) -> Option<i32> {
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let ["secret", command @ ..] = arguments.as_slice() else {
         return None;
     };
     let (name, result) = match command {
-        ["set", name] if names.contains(name) => (
+        ["set", name] if names().iter().any(|known| known == name) => (
             *name,
             read_stdin(name).and_then(|secret| store::set(name, &secret).map(|()| "stored")),
         ),
-        ["remove", name] if names.contains(name) => (
+        ["remove", name] => (
             *name,
             store::remove(name).map(|removed| if removed { "removed" } else { "not stored" }),
         ),
         _ => {
             eprintln!(
                 "usage: secret set NAME | secret remove NAME\n  NAME is one of {}; set reads \
-                 the secret from stdin, as in `pbpaste | Launcher secret set kagi`",
-                names.join(", ")
+                 the secret from stdin, as in `pbpaste | Launcher secret set kagi.token`",
+                names().join(", ")
             );
             return Some(64);
         }
@@ -259,7 +270,7 @@ mod store {
         }
     }
 
-    pub(super) fn remove(name: &str) -> Result<bool, String> {
+    pub fn remove(name: &str) -> Result<bool, String> {
         // SAFETY: the dictionary is well formed.
         match unsafe { SecItemDelete(item(name, &[]).as_opaque()) } {
             status if status == errSecSuccess => Ok(true),
@@ -282,7 +293,7 @@ mod store {
         Err(UNSUPPORTED.into())
     }
 
-    pub(super) fn remove(_name: &str) -> Result<bool, String> {
+    pub fn remove(_name: &str) -> Result<bool, String> {
         Err(UNSUPPORTED.into())
     }
 }
@@ -293,20 +304,19 @@ mod tests {
 
     #[test]
     fn other_arguments_start_the_app() {
-        let names = ["kagi"];
         let run = |arguments: &[&str]| {
             let arguments: Vec<String> =
                 arguments.iter().map(|&argument| argument.into()).collect();
-            run_command(&arguments, &names)
+            run_command(&arguments, || vec!["kagi.token".into()])
         };
         assert_eq!(run(&[]), None);
         assert_eq!(run(&["config", "init"]), None);
         assert_eq!(run(&["secret"]), Some(64));
         assert_eq!(run(&["secret", "set"]), Some(64));
-        assert_eq!(run(&["secret", "set", "kagj"]), Some(64), "an unknown name");
-        assert_eq!(run(&["secret", "show", "kagi"]), Some(64));
+        assert_eq!(run(&["secret", "set", "kagi"]), Some(64), "an unknown name");
+        assert_eq!(run(&["secret", "show", "kagi.token"]), Some(64));
         assert_eq!(
-            run(&["secret", "set", "kagi", "token"]),
+            run(&["secret", "set", "kagi.token", "token"]),
             Some(64),
             "no secret in arguments"
         );
