@@ -51,7 +51,7 @@ The file starts with a `#:schema` line. Editors that read it, such as those usin
 | `check_plugin_updates` | `true` | Looks every three hours for [updates to the plugins](external-plugins/marketplace.md#update-plugins) you installed from the marketplace. `false` also stops turning off [revoked plugins](external-plugins/marketplace.md#act-on-a-revoked-plugin) until you open the marketplace. |
 | `density` | `"comfortable"` | How much room each of the panel's rows takes. `"compact"` fits more results in shorter rows with smaller icons and text. |
 | `opacity` | `75` | On Linux, how solid the panel's background is, from 0 to 100 percent, where the desktop blurs what's behind it. Lower shows more of the blur, and 100 shows none. On a desktop without blur, the panel is always solid. |
-| `fallbacks` | `["kagi"]` | Rows offered when nothing answers a query, such as a web search for it, in this order. `"kagi"` offers to [search with Kagi](plugins/kagi.md). Name an external plugin's [fallback](external-plugins/reference.md#fallbacks) by the plugin's `name` and the fallback's `id`, joined by `.`, such as `"web-search.duckduckgo"`. Empty turns them off. |
+| `fallbacks` | `["kagi", "dictionary"]` | Rows offered when nothing answers a query, such as a web search for it, in this order. `"kagi"` offers to [search with Kagi](plugins/kagi.md), and `"dictionary"` shows the [definition](plugins/dictionary.md) of a single word. Name an external plugin's [fallback](external-plugins/reference.md#fallbacks) by the plugin's `name` and the fallback's `id`, joined by `.`, such as `"web-search.duckduckgo"`. Empty turns them off. |
 
 ## Hotkeys
 
@@ -82,6 +82,7 @@ currency = "EUR"
 | `[plugins.devtools]` | [Developer tools](plugins/devtools.md): base64, URL encoding, JSON, hashes, UUIDs and colours |
 | `[plugins.apps]` | [Apps](plugins/apps-and-settings.md#apps) |
 | `[plugins.system_settings]` | [System Settings](plugins/apps-and-settings.md#system-settings) panes and settings |
+| `[plugins.dictionary]` | [Dictionary](plugins/dictionary.md) |
 | `[plugins.kagi]` | [Kagi web search](plugins/kagi.md) |
 
 An [external plugin](external-plugins/_index.md) has a table by its `name` too, with `enabled` and the settings its `plugin.toml` declares. Launcher checks the table against them, so a setting the plugin doesn't declare, or a value it can't take, is a mistake like any other.
@@ -95,6 +96,14 @@ In `[plugins.calculator]`:
 | Setting | Default | Does |
 |---------|---------|------|
 | `currency` | `"auto"` | Currency that bare foreign amounts (`$50`) and trailing conversions (`$50 + $20 in`) convert to. `"auto"` uses your Mac's region currency when the ECB publishes rates for it, `"none"` turns auto-conversion off, or use an ECB currency code such as `"EUR"`. |
+
+### Dictionary
+
+In `[plugins.dictionary]`:
+
+| Setting | Default | Does |
+|---------|---------|------|
+| `prefix` | `"define"` | Asks for a definition when followed by a space and a word. One word, with no spaces. |
 
 ### Kagi
 
@@ -139,7 +148,7 @@ Each [window action](window-management.md) has a hotkey. Set one to `"none"` to 
 | `~/.config/launcher/data/` | What external plugins keep, one folder per plugin. |
 | `~/.config/launcher/frecency` | How often and how recently you opened each app. |
 | `~/.config/launcher/picks` | The same for each query you opened an app from. |
-| `~/Library/Caches/dev.dewet.launcher`, or on Linux `~/.cache/launcher` | Exchange rates and the last check for plugin updates, which Launcher downloads again if they're gone. |
+| `~/Library/Caches/dev.dewet.launcher`, or on Linux `~/.cache/launcher` | Exchange rates and the last check for plugin updates, which Launcher downloads again if they're gone, and on Linux the [dictionary](plugins/dictionary.md#download-the-dictionary-on-linux), which it offers to download again. |
 | The login keychain, or on Linux KWallet or GNOME Keyring, service `dev.dewet.launcher` | Plugins' secrets, such as the Kagi API token. |
 
 To keep the settings, plugins, their data and frecency somewhere else, set `LAUNCHER_CONFIG_DIR` to a folder. See the [command line](command-line.md#environment-variables).

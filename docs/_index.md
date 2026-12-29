@@ -17,6 +17,7 @@ It does a few things, and keeps out of the way the rest of the time, light on me
 - Calculate, and convert units, currencies and times.
 - Read cron schedules and JSON Web Tokens.
 - Encode and decode base64 and URLs, and reformat JSON.
+- Define words.
 - Search the web with Kagi.
 - Lay out windows with a hotkey.
 
@@ -40,6 +41,7 @@ To keep macOS from asking again for the Accessibility permission after each buil
 - [Apps and System Settings](plugins/apps-and-settings.md): what Launcher finds, and how it ranks it.
 - [Cron schedules](plugins/cron.md) and [JSON Web Tokens](plugins/jwt.md): paste one to read it.
 - [Developer tools](plugins/devtools.md): encode and decode base64 and URLs, reformat JSON, hash text, make UUIDs and convert colours.
+- [Dictionary](plugins/dictionary.md): define a word, with every sense and examples.
 - [Search the web with Kagi](plugins/kagi.md): in the browser, or in the panel with an API token.
 
 ## Reference

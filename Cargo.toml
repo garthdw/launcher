@@ -17,6 +17,7 @@ launcher-calc = { path = "crates/launcher-calc" }
 launcher-config = { path = "crates/launcher-config" }
 launcher-cron = { path = "crates/launcher-cron" }
 launcher-devtools = { path = "crates/launcher-devtools" }
+launcher-dictionary = { path = "crates/launcher-dictionary" }
 launcher-ext = { path = "crates/launcher-ext" }
 launcher-jwt = { path = "crates/launcher-jwt" }
 launcher-kagi = { path = "crates/launcher-kagi" }
@@ -41,6 +42,7 @@ md-5 = { version = "0.11.0", default-features = false }
 minicbor = { version = "2.3.1", features = ["alloc"] }
 notify = "9.0.0"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFError", "CFString", "CFURL"] }
+objc2-core-services = { version = "0.3.2", default-features = false, features = ["std", "DictionaryServices"] }
 objc2-security = { version = "0.3.2", default-features = false, features = ["SecBase", "SecItem"] }
 # The version url uses.
 percent-encoding = "2.3.2"
@@ -60,6 +62,8 @@ uniffi = "0.33.0"
 # The version attohttpc uses.
 url = "2.5.9"
 uuid = { version = "1.29.3", features = ["v4", "v7"] }
+# Reading only: `deflate` would add the writer.
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [profile.release]
 lto = "thin"
