@@ -27,6 +27,24 @@ public func step(_ index: Int, by offset: Int, count: Int) -> Int {
     return ((index + offset) % count + count) % count
 }
 
+/// Where to scroll a view of `visible` so it shows all of `area`, or is filled by it when `area` is
+/// taller, moving as little as that takes.
+public func scrollOffset(showing area: ClosedRange<CGFloat>, in visible: ClosedRange<CGFloat>) -> CGFloat {
+    let atEnd = area.upperBound - (visible.upperBound - visible.lowerBound)
+    return min(max(visible.lowerBound, min(area.lowerBound, atEnd)), max(area.lowerBound, atEnd))
+}
+
+/// Where ↓ (`direction` 1) or ↑ (-1) scrolls a view of `visible` on its way to `area`: a few lines
+/// closer while it's out of view, so everything before it can be read, or `nil` once it's reached.
+public func scrollOffset(
+    towards area: ClosedRange<CGFloat>, direction: Int, in visible: ClosedRange<CGFloat>, line: CGFloat
+) -> CGFloat? {
+    let hidden = direction > 0 ? area.lowerBound - visible.upperBound : visible.lowerBound - area.upperBound
+    // Less than a line is only the gap before it.
+    guard hidden > line else { return nil }
+    return visible.lowerBound + CGFloat(direction) * min(hidden, line * 6)
+}
+
 /// How wide each column of a table is, given the width each needs to show its cells on one line.
 /// As needed when they fit in `available`; otherwise columns that fit an even share keep their
 /// width, and the others share what's left evenly, so their cells wrap.

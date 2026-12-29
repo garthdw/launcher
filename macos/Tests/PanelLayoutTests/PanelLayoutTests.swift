@@ -66,3 +66,23 @@ private func layout(title: CGFloat, subtitle: CGFloat) -> RowLayout {
     #expect(menuPreview("abcdefghij", limit: 5) == "abcd…")
     #expect(menuPreview("abcde", limit: 5) == "abcde", "exactly the limit stays whole")
 }
+
+@Test func aPickedSectionScrollsIntoViewAsLittleAsItCan() {
+    #expect(scrollOffset(showing: 20...80, in: 0...100) == 0, "already in view")
+    #expect(scrollOffset(showing: 90...130, in: 0...100) == 30, "below")
+    #expect(scrollOffset(showing: 20...80, in: 50...150) == 20, "above")
+}
+
+@Test func aSectionTallerThanTheViewFillsIt() {
+    #expect(scrollOffset(showing: 110...400, in: 0...100) == 110, "from above, at its start")
+    #expect(scrollOffset(showing: 110...400, in: 420...520) == 300, "from below, at its end")
+    #expect(scrollOffset(showing: 110...400, in: 200...300) == 200, "within it, where it is")
+}
+
+@Test func steppingScrollsUntilTheNextSectionIsReached() {
+    #expect(scrollOffset(towards: 400...500, direction: 1, in: 0...100, line: 10) == 60, "a few lines")
+    #expect(scrollOffset(towards: 400...500, direction: 1, in: 280...380, line: 10) == 300, "no further than it")
+    #expect(scrollOffset(towards: 400...500, direction: 1, in: 300...400, line: 10) == nil, "reached")
+    #expect(scrollOffset(towards: 0...100, direction: -1, in: 300...400, line: 10) == 240, "back up")
+    #expect(scrollOffset(towards: 0...100, direction: -1, in: 100...200, line: 10) == nil)
+}

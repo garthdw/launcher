@@ -333,7 +333,7 @@ final class DetailText: NSTextView {
             // Otherwise ⌘C would copy an earlier mouse selection instead of the stop just picked.
             setSelectedRange(NSRange(location: stops[picked].range.location, length: 0))
             placeHighlight()
-            scrollRangeToVisible(stops[picked].range)
+            scroll(NSPoint(x: 0, y: scrollOffset(showing: vertical(area(of: picked)), in: vertical(visibleRect))))
         }
     }
 
@@ -551,10 +551,31 @@ final class DetailText: NSTextView {
             } else {
                 run()
             }
-        case #selector(moveDown(_:)) where !stops.isEmpty: picked = step(picked, by: 1, count: stops.count)
-        case #selector(moveUp(_:)) where !stops.isEmpty: picked = step(picked, by: -1, count: stops.count)
+        case #selector(moveDown(_:)) where !stops.isEmpty: pickNext(1)
+        case #selector(moveUp(_:)) where !stops.isEmpty: pickNext(-1)
         default: super.doCommand(by: selector)
         }
+    }
+
+    /// Picks the next stop, or the one before, wrapping at either end. While that's out of view it
+    /// only scrolls towards it, so all of a section taller than the panel can be read.
+    private func pickNext(_ direction: Int) {
+        let next = picked + direction
+        let end = direction > 0 ? bounds.maxY : 0
+        let target = stops.indices.contains(next) ? vertical(area(of: next)) : end...end
+        let line = DetailText.body.ascender - DetailText.body.descender
+        if let offset = scrollOffset(towards: target, direction: direction, in: vertical(visibleRect), line: line) {
+            scroll(NSPoint(x: 0, y: offset))
+            return
+        }
+        picked = step(picked, by: direction, count: stops.count)
+        if !stops.indices.contains(next) {
+            scroll(NSPoint(x: 0, y: direction > 0 ? 0 : bounds.maxY - visibleRect.height))
+        }
+    }
+
+    private func vertical(_ rect: NSRect) -> ClosedRange<CGFloat> {
+        rect.minY...rect.maxY
     }
 
     /// Copies the mouse's selection, or else the picked section. Plain text either way: rich text
@@ -586,17 +607,20 @@ final class DetailText: NSTextView {
     /// Moves `highlight`, a sibling behind this view, onto the picked section, across the
     /// panel, or link, just around its text.
     func placeHighlight() {
-        guard let layoutManager, let textContainer, let container = highlight.superview,
-              stops.indices.contains(picked)
-        else { return }
-        let glyphs = layoutManager.glyphRange(forCharacterRange: stops[picked].range, actualCharacterRange: nil)
+        guard let container = highlight.superview, stops.indices.contains(picked) else { return }
+        highlight.frame = convert(area(of: picked), to: container)
+    }
+
+    /// Where the `index`th stop's highlight goes.
+    private func area(of index: Int) -> NSRect {
+        guard let layoutManager, let textContainer else { return .zero }
+        let glyphs = layoutManager.glyphRange(forCharacterRange: stops[index].range, actualCharacterRange: nil)
         let box = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
             .offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
-        let frame = stops[picked].link == nil
+        return stops[index].link == nil
             ? NSRect(x: Metrics.inset, y: box.minY - Metrics.inset,
                      width: bounds.width - Metrics.inset * 2, height: box.height + Metrics.inset * 2)
             : box.insetBy(dx: -3, dy: -1)
-        highlight.frame = convert(frame, to: container)
     }
 }
 
