@@ -102,7 +102,9 @@ class FakeInput:
     def click(self):
         for state in (1, 0):
             self.send(self.fake_input, 2, struct.pack("<II", LEFT_BUTTON, state))
-        self.wait()
+            self.wait()
+            # As long as a finger takes: Qt drops a release that comes with its press.
+            time.sleep(0.05)
 
 
 def codes(name):
