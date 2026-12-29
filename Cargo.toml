@@ -38,6 +38,7 @@ icu_normalizer = { version = "2.4.0", default-features = false, features = ["com
 jiff = "1.1.1"
 libc = "0.2.191"
 md-5 = { version = "0.11.0", default-features = false }
+minicbor = { version = "2.3.1", features = ["alloc"] }
 notify = "9.0.0"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFError", "CFString", "CFURL"] }
 objc2-security = { version = "0.3.2", default-features = false, features = ["SecBase", "SecItem"] }

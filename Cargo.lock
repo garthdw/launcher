@@ -972,7 +972,9 @@ name = "launcher-system-settings"
 version = "0.2.0"
 dependencies = [
  "launcher-core",
+ "minicbor",
  "objc2-core-foundation",
+ "tempfile",
 ]
 
 [[package]]
@@ -1030,6 +1032,12 @@ name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
+
+[[package]]
+name = "minicbor"
+version = "2.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e7244eafd1e09e7c4e33043881997aa6ab6dffff3ed2cee3395a278980481d6e"
 
 [[package]]
 name = "minimal-lexical"
