@@ -118,7 +118,7 @@ unsafe extern "C" {
     fn view_show_menu(entries: *const Text, count: usize);
     fn view_copy(text: Text);
     fn view_alert(title: Text, detail: Text);
-    fn view_open(address: Text) -> bool;
+    fn view_open(address: Text, name: Text);
     fn view_launch(app: Text);
 }
 
@@ -170,8 +170,8 @@ pub trait View {
     fn show_menu(&self, entries: &[String]);
     fn copy(&self, text: &str);
     fn alert(&self, title: &str, detail: &str);
-    /// Opens a file or web address in its default app; returns whether something took it.
-    fn open(&self, address: &str) -> bool;
+    /// Opens a file or web address in its default app, and says so if it can't, calling it `name`.
+    fn open(&self, address: &str, name: &str);
     /// Launches the app of the `.desktop` file `app`, and says so if it can't.
     fn launch(&self, app: &str);
     /// Selects a file in the file manager.
@@ -444,8 +444,8 @@ impl View for QtView {
         unsafe { view_alert(Text::new(title), Text::new(detail)) }
     }
 
-    fn open(&self, address: &str) -> bool {
-        unsafe { view_open(Text::new(address)) }
+    fn open(&self, address: &str, name: &str) {
+        unsafe { view_open(Text::new(address), Text::new(name)) }
     }
 
     fn launch(&self, app: &str) {
