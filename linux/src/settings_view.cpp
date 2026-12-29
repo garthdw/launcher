@@ -39,7 +39,9 @@ QLabel *richLabel()
     label->setTextFormat(Qt::RichText);
     label->setWordWrap(true);
     label->setTextInteractionFlags(Qt::TextBrowserInteraction);
-    label->setOpenExternalLinks(true);
+    QObject::connect(label, &QLabel::linkActivated, label, [](const QString &address) {
+        openAddress(address, QStringLiteral("the link"));
+    });
     return label;
 }
 
