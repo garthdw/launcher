@@ -1,12 +1,28 @@
-//! Finds the system's settings: the panes of macOS's System Settings and the settings in them.
+//! Finds the system's settings: the panes of its settings app and the settings in them.
 
 use std::cmp::Reverse;
-use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::thread;
 
 use launcher_core::fuzzy::Matcher;
 use launcher_core::{Action, Icon, Item, Plugin, ResultsChanged};
+
+#[cfg(target_os = "macos")]
+mod extensions;
+
+#[cfg(target_os = "macos")]
+use extensions::Extensions as Platform;
+
+/// Linux desktops' settings will be read here too.
+#[cfg(not(target_os = "macos"))]
+struct Platform;
+
+#[cfg(not(target_os = "macos"))]
+impl Source for Platform {
+    fn read_panes() -> Vec<Pane> {
+        Vec::new()
+    }
+}
 
 pub const NAME: &str = "System Settings";
 const MAX_RESULTS: usize = 5;
@@ -19,22 +35,28 @@ const PANE_KEYWORD_RELEVANCE: u8 = 78;
 const TITLE_RELEVANCE: u8 = 75;
 const KEYWORD_RELEVANCE: u8 = 55;
 
-/// Over half of all settings are in this pane, so they come after the others'.
-const ACCESSIBILITY: &str = "com.apple.Accessibility-Settings.extension";
+/// How a platform describes its settings.
+trait Source {
+    /// The panes the user can open, in the order equally good matches show.
+    fn read_panes() -> Vec<Pane>;
+}
 
 struct Pane {
     name: String,
-    /// The extension that shows the pane, which has its icon.
-    path: PathBuf,
-    identifier: String,
+    icon: Icon,
+    /// Opens the pane.
+    address: String,
     settings: Vec<Setting>,
+    /// Whether its settings come after the others', as a pane with most of them would crowd the
+    /// rest out.
+    settings_last: bool,
 }
 
 struct Setting {
     title: String,
     /// Other words for the setting, in lower case, such as "dark" for Appearance.
     keywords: String,
-    /// Its place in the pane, which several settings can share.
+    /// Its place in the pane, which several settings can share, for the address's query.
     anchor: String,
 }
 
@@ -50,7 +72,7 @@ impl SystemSettings {
         thread::spawn({
             let panes = Arc::downgrade(&panes);
             move || {
-                let read = read_panes();
+                let read = Platform::read_panes();
                 if let Some(panes) = panes.upgrade()
                     && panes.set(read).is_ok()
                 {
@@ -92,12 +114,12 @@ impl Found<'_> {
     /// Whether a row for each would look alike or open the same place.
     fn repeats(&self, other: &Self) -> bool {
         let anchor = |found: &Self| found.setting.map(|setting| setting.anchor.clone());
-        self.pane.identifier == other.pane.identifier
+        self.pane.address == other.pane.address
             && (self.title() == other.title() || anchor(self) == anchor(other))
     }
 
     fn item(&self) -> Item {
-        let mut url = format!("x-apple.systempreferences:{}", self.pane.identifier);
+        let mut url = self.pane.address.clone();
         if let Some(setting) = self.setting {
             url.push('?');
             url.push_str(&setting.anchor.replace(' ', "%20"));
@@ -109,7 +131,7 @@ impl Found<'_> {
             } else {
                 self.pane.name.clone()
             },
-            icon: Icon::File(self.pane.path.clone()),
+            icon: self.pane.icon.clone(),
             action: Action::OpenUrl(url),
             has_detail: false,
             relevance: self.relevance,
@@ -148,7 +170,7 @@ fn search<'a>(panes: &'a [Pane], query: &str) -> Vec<Found<'a>> {
     }
     matches.sort_by_key(|found| {
         (
-            found.setting.is_some() && found.pane.identifier == ACCESSIBILITY,
+            found.setting.is_some() && found.pane.settings_last,
             Reverse(found.relevance),
             // Among equals the shortest title is the closest match.
             found.title().len(),
@@ -189,180 +211,6 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
         .filter(|word| !word.is_empty())
 }
 
-/// Linux desktops' settings will be read here too.
-#[cfg(not(target_os = "macos"))]
-fn read_panes() -> Vec<Pane> {
-    Vec::new()
-}
-
-#[cfg(target_os = "macos")]
-use macos::read_panes;
-
-#[cfg(target_os = "macos")]
-mod macos {
-    use std::path::{Path, PathBuf};
-    use std::{fs, ptr};
-
-    use launcher_core::log;
-    use objc2_core_foundation::{
-        CFArray, CFBoolean, CFBundle, CFData, CFDictionary, CFPropertyListCreateWithData,
-        CFRetained, CFString, CFType, CFURL,
-    };
-
-    use super::{Pane, Setting};
-
-    const EXTENSIONS: &str = "/System/Library/ExtensionKit/Extensions";
-    const EXTENSION_POINT: &str = "com.apple.Settings.extension.ui";
-    const BATTERY: &str = "com.apple.Battery-Settings.extension";
-    /// Shown only with certain devices or accounts; a link to one that isn't shown does nothing.
-    const OFTEN_HIDDEN: [&str; 6] = [
-        "com.apple.CD-DVD-Settings.extension",
-        "com.apple.ClassKit-Settings.extension",
-        "com.apple.Classroom-Settings.extension",
-        "com.apple.FollowUpSettings.FollowUpSettingsExtension",
-        "com.apple.Game-Controller-Settings.extension",
-        "com.apple.HeadphoneSettings",
-    ];
-
-    type Dictionary = CFDictionary<CFString, CFType>;
-
-    pub fn read_panes() -> Vec<Pane> {
-        let entries = match fs::read_dir(EXTENSIONS) {
-            Ok(entries) => entries,
-            Err(error) => {
-                log!("can't list {EXTENSIONS}, so settings aren't searched: {error}");
-                return Vec::new();
-            }
-        };
-        let mut panes: Vec<Pane> = entries
-            .filter_map(|entry| match entry {
-                Ok(entry) => read_pane(entry.path()),
-                Err(error) => {
-                    log!("can't list {EXTENSIONS}: {error}");
-                    None
-                }
-            })
-            .collect();
-        panes.sort_by(|left, right| left.name.cmp(&right.name));
-        panes
-    }
-
-    /// `None` if the extension isn't a settings pane that a link opens.
-    fn read_pane(path: PathBuf) -> Option<Pane> {
-        // CoreFoundation keeps every bundle it makes, and most extensions here aren't settings.
-        // Property lists hold ASCII text as is, whether they're binary or XML.
-        let information = fs::read(path.join("Contents/Info.plist")).ok()?;
-        if !information
-            .windows(EXTENSION_POINT.len())
-            .any(|window| window == EXTENSION_POINT.as_bytes())
-        {
-            return None;
-        }
-        let bundle = CFBundle::new(None, Some(&*CFURL::from_directory_path(&path)?))?;
-        let info = |key| bundle.value_for_info_dictionary_key(Some(&CFString::from_str(key)));
-        let extension = dictionary(info("EXAppExtensionAttributes")?)?;
-        if string(&extension, "EXExtensionPointIdentifier")? != EXTENSION_POINT {
-            return None;
-        }
-        let attributes = dictionary(value(&extension, "SettingsExtensionAttributes")?)?;
-        let has_link = value(&attributes, "allowsXAppleSystemPreferencesURLScheme")?
-            .downcast::<CFBoolean>()
-            .is_ok_and(|allowed| allowed.as_bool());
-        let identifier = text(info("CFBundleIdentifier")?)?;
-        if !has_link || OFTEN_HIDDEN.contains(&identifier.as_str()) {
-            return None;
-        }
-        // The system names this pane by whether the Mac has a battery, not in the bundle's name.
-        let name = if identifier == BATTERY {
-            let key = CFString::from_str("BATTERY_PREF_TITLE");
-            bundle.localized_string(Some(&key), None, None)?.to_string()
-        } else {
-            text(info("CFBundleDisplayName").or_else(|| info("CFBundleName"))?)?
-        };
-        let settings = string(&attributes, "searchTermsFileName")
-            .and_then(|file| {
-                bundle.resource_url(
-                    Some(&CFString::from_str(&file)),
-                    Some(&CFString::from_str("searchTerms")),
-                    None,
-                )
-            })
-            .and_then(|url| read_settings(&url.to_file_path()?))
-            .unwrap_or_default();
-        Some(Pane {
-            name,
-            path,
-            identifier,
-            settings,
-        })
-    }
-
-    /// The settings in a pane's search terms: for each anchor, titles with their keywords.
-    fn read_settings(path: &Path) -> Option<Vec<Setting>> {
-        let contents = fs::read(path)
-            .inspect_err(|error| log!("can't read {}: {error}", path.display()))
-            .ok()?;
-        // SAFETY: the format and error may be null when they're not wanted.
-        let terms = unsafe {
-            CFPropertyListCreateWithData(
-                None,
-                Some(&CFData::from_bytes(&contents)),
-                0,
-                ptr::null_mut(),
-                ptr::null_mut(),
-            )
-        };
-        let Some(terms) = terms.and_then(dictionary) else {
-            log!("{} isn't a property list of search terms", path.display());
-            return None;
-        };
-        let mut settings = Vec::new();
-        let (anchors, groups) = terms.to_vecs();
-        for (anchor, group) in anchors.iter().zip(groups) {
-            let Some(strings) = dictionary(group)
-                .and_then(|group| value(&group, "localizableStrings"))
-                .and_then(array)
-            else {
-                continue;
-            };
-            settings.extend(strings.iter().filter_map(|entry| {
-                let entry = dictionary(entry)?;
-                Some(Setting {
-                    title: string(&entry, "title")?,
-                    keywords: string(&entry, "index").unwrap_or_default().to_lowercase(),
-                    anchor: anchor.to_string(),
-                })
-            }));
-        }
-        settings.shrink_to_fit();
-        Some(settings)
-    }
-
-    fn value(dictionary: &Dictionary, key: &str) -> Option<CFRetained<CFType>> {
-        dictionary.get(&CFString::from_str(key))
-    }
-
-    fn string(dictionary: &Dictionary, key: &str) -> Option<String> {
-        text(value(dictionary, key)?)
-    }
-
-    fn text(value: CFRetained<CFType>) -> Option<String> {
-        Some(value.downcast::<CFString>().ok()?.to_string())
-    }
-
-    fn dictionary(value: CFRetained<CFType>) -> Option<CFRetained<Dictionary>> {
-        let dictionary = value.downcast::<CFDictionary>().ok()?;
-        // SAFETY: a property list's dictionaries have string keys, and any value is a CFType.
-        Some(unsafe { CFRetained::cast_unchecked(dictionary) })
-    }
-
-    fn array(value: CFRetained<CFType>) -> Option<CFRetained<CFArray<CFType>>> {
-        let array = value.downcast::<CFArray>().ok()?;
-        // SAFETY: anything in a property list's array is a CFType.
-        Some(unsafe { CFRetained::cast_unchecked(array) })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -370,8 +218,9 @@ mod tests {
     fn pane(name: &str, settings: &[(&str, &str, &str)]) -> Pane {
         Pane {
             name: name.into(),
-            path: format!("/{name}.appex").into(),
-            identifier: format!("com.apple.{name}-Settings.extension"),
+            icon: Icon::SystemSettings,
+            address: format!("settings:{name}"),
+            settings_last: name == "Accessibility",
             settings: settings
                 .iter()
                 .map(|(title, keywords, anchor)| Setting {
@@ -437,7 +286,7 @@ mod tests {
     }
 
     #[test]
-    fn accessibilitys_settings_come_last() {
+    fn a_crowded_panes_settings_come_last() {
         assert_eq!(titles("servers"), ["DNS servers", "Servers"]);
         assert_eq!(titles("accessibility"), ["Accessibility"]);
     }
@@ -450,28 +299,8 @@ mod tests {
                 .first()
                 .map(|found| found.item().action)
         };
-        let opens = |url: &str| Some(Action::OpenUrl(format!("x-apple.systempreferences:{url}")));
-        assert_eq!(
-            action("network"),
-            opens("com.apple.Network-Settings.extension")
-        );
-        assert_eq!(
-            action("vpn"),
-            opens("com.apple.Network-Settings.extension?VPN%20on%20Demand")
-        );
-    }
-
-    #[test]
-    #[cfg(target_os = "macos")]
-    fn reads_the_systems_panes() {
-        let panes = read_panes();
-        let network = panes
-            .iter()
-            .find(|pane| pane.identifier == "com.apple.Network-Settings.extension");
-        assert!(network.is_some_and(|pane| !pane.settings.is_empty()));
-        assert!(
-            panes.iter().all(|pane| !pane.name.ends_with("Extension")),
-            "names are those people see"
-        );
+        let opens = |url: &str| Some(Action::OpenUrl(url.into()));
+        assert_eq!(action("network"), opens("settings:Network"));
+        assert_eq!(action("vpn"), opens("settings:Network?VPN%20on%20Demand"));
     }
 }
