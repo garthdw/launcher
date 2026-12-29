@@ -13,6 +13,7 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 cargo test -p launcher-calc units            # single test, by name substring
 just                                         # bundle, stop any running copy, run in the foreground
 just run '100 N to lbf'                      # the same, opening the panel with this query
+just build                                   # only build: the bundle on macOS, `target/release/launcher` on Linux, which a plain `cargo build` leaves out
 scripts/bundle                               # macOS: Rust core, Swift bindings, signed target/release/Launcher.app
 swift test --package-path macos              # the Swift shell's tests, after scripts/bundle
 cargo test -p launcher-linux                 # the Linux shell's tests; needs Qt, so a plain `cargo test` leaves it out
