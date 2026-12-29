@@ -30,6 +30,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWindow>
+#include <wayland-client-core.h>
 
 #include <algorithm>
 #include <cmath>
@@ -1002,6 +1003,11 @@ void view_create(Handlers handlers)
     application->setApplicationDisplayName(QStringLiteral("Launcher"));
     application->setDesktopFileName(QStringLiteral("dev.dewet.launcher"));
     application->setQuitOnLastWindowClosed(false);
+    // KWin says whether it can blur only once asked, and the first opening needs the answer.
+    KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind);
+    if (const auto *wayland = application->nativeInterface<QNativeInterface::QWaylandApplication>()) {
+        wl_display_roundtrip(wayland->display());
+    }
     panel = new Panel(handlers);
 }
 

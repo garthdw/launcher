@@ -31,7 +31,7 @@ scripts/docs                                 # lint the docs with Vale, check li
 scripts/docs serve                           # preview the docs site at http://localhost:1313/launcher/
 ```
 
-The Linux shell needs the development files of Qt 6.8 or later, KWindowSystem, LayerShellQt and libdbus: on Arch, `qt6-base`, `kwindowsystem`, `layer-shell-qt` and `dbus`. Only `--workspace` and `-p launcher-linux` build it. `just` and `just run` work there too.
+The Linux shell needs the development files of Qt 6.8 or later, KWindowSystem, LayerShellQt, libwayland and libdbus: on Arch, `qt6-base`, `kwindowsystem`, `layer-shell-qt`, `wayland` and `dbus`. Only `--workspace` and `-p launcher-linux` build it. `just` and `just run` work there too.
 
 `scripts/bundle` signs with the identity in `MAC_APP_SIGN`, or ad hoc without one, in which case macOS asks again for the Accessibility permission after every build, and may ask again for access to the keychain item holding the Kagi token. It writes the UniFFI bindings into `macos/Sources/launcher_ffiFFI` and `macos/Sources/LauncherFFI` (both ignored), so run it before `swift build --package-path macos`.
 
