@@ -22,7 +22,7 @@ const INTRODUCTION: &str = "Launcher settings. Every setting is commented out at
 
 const HOTKEYS: [&str; 3] = [
     "A hotkey is modifiers and a key joined by \"+\", such as \"ctrl+alt+left\".",
-    "Modifiers: ctrl, alt (or opt), cmd and shift. Each hotkey needs ctrl, alt or cmd.",
+    "Modifiers: ctrl, alt (or opt), cmd (or meta) and shift. Each hotkey needs ctrl, alt or cmd.",
     "Keys: a letter, a digit, left, right, up, down, return, delete or space, named by their \
     place on a US keyboard.",
 ];
@@ -240,6 +240,15 @@ fn schema(sections: &[SettingsSection]) -> Value {
     })
 }
 
+/// `text` with macOS's names and defaults for hotkeys, as the files are kept.
+fn as_on_macos(text: &str) -> String {
+    if cfg!(target_os = "macos") {
+        return text.to_owned();
+    }
+    text.replace("\"meta+space\"", "\"alt+space\"")
+        .replace("+meta+", "+cmd+")
+}
+
 /// Writes `expected` to `path` when it isn't already there; returns whether it was.
 fn up_to_date(path: &Path, expected: &str) -> Result<bool, Box<dyn std::error::Error>> {
     if fs::read_to_string(path)? == expected {
@@ -255,11 +264,14 @@ fn the_settings_files_are_generated_from_the_descriptions() -> Result<(), Box<dy
     let sections = settings_sections();
     let default_fresh = up_to_date(
         &config_crate().join("src/default.toml"),
-        &default_file(&sections),
+        &as_on_macos(&default_file(&sections)),
     )?;
     let schema_fresh = up_to_date(
         &config_crate().join("config.schema.json"),
-        &format!("{}\n", serde_json::to_string_pretty(&schema(&sections))?),
+        &as_on_macos(&format!(
+            "{}\n",
+            serde_json::to_string_pretty(&schema(&sections))?
+        )),
     )?;
     assert!(
         default_fresh && schema_fresh,

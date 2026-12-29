@@ -5,11 +5,11 @@
 # file again on ⌘R in its panel; a mistake keeps the settings from before and says what's wrong.
 #
 # A hotkey is modifiers and a key joined by "+", such as "ctrl+alt+left".
-#   Modifiers: ctrl, alt (or opt), cmd and shift. Each hotkey needs ctrl, alt or cmd.
+#   Modifiers: ctrl, alt (or opt), cmd (or meta) and shift. Each hotkey needs ctrl, alt or cmd.
 #   Keys: a letter, a digit, left, right, up, down, return, delete or space, named by their place
 #   on a US keyboard.
 
-# Opens the launcher.
+# Opens the launcher. The default is alt+space on macOS and meta+space on Linux.
 #hotkey = "alt+space"
 
 # Shows an item in the menu bar to open the launcher, the settings window or the settings file,

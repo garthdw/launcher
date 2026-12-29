@@ -346,9 +346,10 @@ mod tests {
         assert!(hotkey(false).check(none).is_err());
         assert_eq!(
             hotkey(false).check(SettingValue::String("shift+space".into())),
-            Err(
-                "`it`: `shift+space` needs ctrl, alt or cmd, so it doesn't take over typing".into()
-            )
+            Err(format!(
+                "`it`: `shift+space` needs ctrl, alt or {}, so it doesn't take over typing",
+                Hotkey::COMMAND
+            ))
         );
     }
 }

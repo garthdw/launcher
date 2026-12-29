@@ -23,6 +23,7 @@ Without a command, the binary starts Launcher. `--help` lists the commands, the 
 |---------|------|
 | `--help`, `-h`, `help` | Prints the version, the commands, the environment variables, and where the settings, plugins, their data, the cache and the log are. |
 | `config --help`, `help config` | Prints the help for one command. |
+| `toggle` | Opens the running Launcher's panel, or hides it. Linux only, for a desktop that gives apps no hotkeys: bind the command to a key in the desktop's settings. |
 | `login on` | Opens this copy of Launcher at login. |
 | `login off` | Stops opening Launcher at login. |
 | `login status` | Prints `enabled`, `not registered`, `requires approval` or `not found`. |

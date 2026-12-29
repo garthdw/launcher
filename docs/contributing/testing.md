@@ -13,11 +13,12 @@ Launcher has three kinds of automatic test, and a change also needs checking by 
 |-------|-------|----------|
 | Rust unit tests | A `tests` module at the end of each crate's source file | `cargo test` |
 | The plugins' heap | `crates/launcher-plugins/tests/memory.rs` | `cargo test` |
-| The shell's layout arithmetic | `macos/Tests` | `swift test --package-path macos`, after `scripts/bundle` |
+| What the Linux shell's panel does | `linux/src` | `cargo test -p launcher-linux`, which needs [Qt](https://github.com/garthdw/launcher/blob/main/AGENTS.md#commands) |
+| The macOS shell's layout arithmetic | `macos/Tests` | `swift test --package-path macos`, after `scripts/bundle` |
 
 To run one Rust test, give part of its name: `cargo test -p launcher-calc units`.
 
-CI runs Clippy and the Rust tests on macOS and Linux, since the planned Linux shell shares the Rust crates. It runs `cargo fmt --check` on Linux, and the Swift tests and `scripts/docs` too.
+CI runs Clippy and the Rust tests on macOS and Linux, since both shells share the Rust crates. It doesn't build the Linux shell yet. It runs `cargo fmt --check` on Linux, and the Swift tests and `scripts/docs` too.
 
 ## Write a test
 

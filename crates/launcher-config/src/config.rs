@@ -1,6 +1,7 @@
 //! Settings from `~/.config/launcher/config.toml`: the hotkeys and which plugins run. Every shell
 //! reads them through here, so the file means the same on every platform.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -19,7 +20,31 @@ use toml::Spanned;
 
 /// What `config init` writes: every setting commented out at its default, so the file overrides
 /// only what the user uncomments. Settings are commented with a bare `#`, prose with `# `.
-pub const DEFAULT_FILE: &str = include_str!("default.toml");
+/// Written with macOS's names and defaults for hotkeys; `default_file` has this platform's.
+const DEFAULT_FILE: &str = include_str!("default.toml");
+
+/// On Linux, KDE's KRunner has alt+space.
+const DEFAULT_HOTKEY: Hotkey = Hotkey {
+    key: Key::Space,
+    control: false,
+    option: cfg!(target_os = "macos"),
+    command: !cfg!(target_os = "macos"),
+    shift: false,
+};
+
+/// What `config init` writes, with this platform's names and defaults for hotkeys.
+pub fn default_file() -> Cow<'static, str> {
+    on_this_platform(DEFAULT_FILE)
+}
+
+fn on_this_platform(text: &str) -> Cow<'_, str> {
+    if cfg!(target_os = "macos") {
+        return text.into();
+    }
+    text.replace("\"alt+space\"", "\"meta+space\"")
+        .replace("+cmd+", "+meta+")
+        .into()
+}
 
 mod edit;
 mod migrate;
@@ -49,13 +74,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            hotkey: Hotkey {
-                key: Key::Space,
-                control: false,
-                option: true,
-                command: false,
-                shift: false,
-            },
+            hotkey: DEFAULT_HOTKEY,
             menu_bar: false,
             check_plugin_updates: true,
             density: Density::Comfortable,
@@ -686,7 +705,7 @@ pub fn top_level_settings() -> Vec<Setting> {
         Setting::new(
             "hotkey",
             "Open the launcher",
-            "Opens the launcher.",
+            "Opens the launcher. The default is alt+space on macOS and meta+space on Linux.",
             SettingKind::Hotkey {
                 default: defaults.hotkey,
                 optional: false,
@@ -852,7 +871,7 @@ fn set_at(
     default: &SettingValue,
     declared: &BTreeMap<String, Vec<Setting>>,
 ) -> Result<(), String> {
-    let text = read_if_there(path)?.unwrap_or_else(|| DEFAULT_FILE.to_owned());
+    let text = read_if_there(path)?.unwrap_or_else(|| default_file().into_owned());
     let edited = checked_edit(&text, table, key, value, default, declared)?;
     write_whole(path, &edited).map_err(|error| format!("can't write {}: {error}", path.display()))
 }
@@ -882,13 +901,13 @@ pub fn file_to_edit() -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Writes `DEFAULT_FILE` to `path`; `false` when a file is already there, left alone.
+/// Writes `default_file` to `path`; `false` when a file is already there, left alone.
 fn init(path: &Path) -> io::Result<bool> {
     if let Some(directory) = path.parent() {
         fs::create_dir_all(directory)?;
     }
     match OpenOptions::new().write(true).create_new(true).open(path) {
-        Ok(mut file) => match file.write_all(DEFAULT_FILE.as_bytes()) {
+        Ok(mut file) => match file.write_all(default_file().as_bytes()) {
             Ok(()) => Ok(true),
             Err(error) => {
                 // Left in place, a partial file would pass for the user's own from then on.
@@ -929,12 +948,12 @@ mod tests {
     #[test]
     fn an_empty_file_is_the_defaults() {
         assert_eq!(config(""), Ok(Config::default()));
-        assert_eq!(Config::default().hotkey, parsed("alt+space"));
+        assert_eq!(Config::default().hotkey, DEFAULT_HOTKEY);
     }
 
-    /// `DEFAULT_FILE` with every setting uncommented, as a user would.
+    /// `default_file` with every setting uncommented, as a user would.
     fn uncommented_default_file() -> String {
-        DEFAULT_FILE
+        default_file()
             .lines()
             .map(|line| match line.strip_prefix('#') {
                 Some(setting) if setting.starts_with(|first: char| first.is_ascii_alphabetic()) => {
@@ -948,9 +967,10 @@ mod tests {
 
     #[test]
     fn the_default_file_is_the_defaults_commented_or_not() {
-        assert_eq!(config(DEFAULT_FILE), Ok(Config::default()));
+        assert_eq!(config(&default_file()), Ok(Config::default()));
         let uncommented = uncommented_default_file();
-        assert!(uncommented.contains("\nhotkey = \"alt+space\"\n"));
+        assert!(uncommented.contains(&format!("\nhotkey = \"{DEFAULT_HOTKEY}\"\n")));
+        assert!(uncommented.contains(&format!("+{}+right\"\n", Hotkey::COMMAND)));
         assert_eq!(config(&uncommented), Ok(Config::default()));
     }
 
@@ -1050,7 +1070,10 @@ mod tests {
         );
         assert_eq!(
             error("\nhotkey = \"shift+space\"\n"),
-            "line 2: `shift+space` needs ctrl, alt or cmd, so it doesn't take over typing"
+            format!(
+                "line 2: `shift+space` needs ctrl, alt or {}, so it doesn't take over typing",
+                Hotkey::COMMAND
+            )
         );
         let message = error("[window]\nleft_halve = \"ctrl+alt+left\"\n");
         assert!(
@@ -1251,7 +1274,7 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("launcher/config.toml");
         assert!(init(&path)?);
-        assert_eq!(fs::read_to_string(&path)?, DEFAULT_FILE);
+        assert_eq!(fs::read_to_string(&path)?, default_file());
         fs::write(&path, "hotkey = \"cmd+space\"")?;
         assert!(!init(&path)?);
         assert_eq!(fs::read_to_string(&path)?, "hotkey = \"cmd+space\"");
@@ -1276,7 +1299,9 @@ mod tests {
 
     /// The schema editors read, kept in step with the settings.
     fn schema() -> Result<Value, Box<dyn std::error::Error>> {
-        Ok(serde_json::from_str(include_str!("../config.schema.json"))?)
+        Ok(serde_json::from_str(&on_this_platform(include_str!(
+            "../config.schema.json"
+        )))?)
     }
 
     /// Each setting's default as the schema gives it, nested as in the file.
@@ -1326,7 +1351,7 @@ mod tests {
 
     #[test]
     fn the_default_file_points_editors_at_the_schema() {
-        assert!(DEFAULT_FILE.starts_with(
+        assert!(default_file().starts_with(
             "#:schema https://raw.githubusercontent.com/garthdw/launcher/main/crates/launcher-config/config.schema.json\n"
         ));
     }

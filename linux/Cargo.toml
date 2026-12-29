@@ -1,0 +1,22 @@
+[package]
+name = "launcher-linux"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "launcher"
+path = "src/main.rs"
+
+[dependencies]
+dbus.workspace = true
+launcher-config.workspace = true
+launcher-core.workspace = true
+launcher-marketplace.workspace = true
+launcher-plugins.workspace = true
+url.workspace = true
+
+[build-dependencies]
+cc.workspace = true
+pkg-config.workspace = true

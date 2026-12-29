@@ -44,7 +44,7 @@ fn a_setting_set_in_the_form_is_in_the_file_and_the_form_read_again()
     let text = fs::read_to_string(folder.path().join("config.toml"))?;
     assert!(
         text.starts_with(
-            launcher_config::DEFAULT_FILE
+            launcher_config::default_file()
                 .lines()
                 .next()
                 .unwrap_or_default()

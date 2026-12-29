@@ -51,6 +51,14 @@ A result that can't be undone, such as clearing the clipboard, asks before it ru
 
 Pressing ⌥Space while the panel is open brings you back to the query, closing any detail.
 
+### Keys on Linux
+
+On Linux, Meta+Space opens the panel. Press Ctrl wherever this page says ⌘, and Alt for ⌥. Three things differ:
+
+- `↵ pastes` copies the answer instead, because Wayland doesn't let an app type into another.
+- Ctrl+, opens the settings file, as there's no settings window yet.
+- Ctrl+U isn't there: [update plugins](external-plugins/marketplace.md#update-plugins) with `launcher plugin`.
+
 ## Actions
 
 ↵ runs a result's main action. ⌘K opens a menu of everything else the result can do, below its row:

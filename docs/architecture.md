@@ -7,7 +7,7 @@ weight: 100
 
 # Architecture
 
-Launcher is a set of Rust crates that every platform shares, with a thin native shell for each platform. The Rust crates hold the plugins and every decision about what to show. The shell draws the results, registers the hotkeys and runs the actions. The macOS shell is Swift and AppKit. A Linux shell to come, in GTK or Qt, calls the Rust crates directly.
+Launcher is a set of Rust crates that every platform shares, with a thin native shell for each platform. The Rust crates hold the plugins and every decision about what to show. The shell draws the results, registers the hotkeys and runs the actions. The macOS shell is Swift and AppKit. The Linux shell is Rust with a small C++ layer over Qt, and calls the Rust crates directly.
 
 ```mermaid
 flowchart TB
@@ -15,6 +15,7 @@ flowchart TB
     panel["Panel and hotkeys"]
     windows["Windows.swift: moves windows"]
   end
+  linux["Linux shell (Rust, Qt)"]
   ffi["launcher-ffi: UniFFI boundary"]
   subgraph rust["Shared Rust crates"]
     plugins["launcher-plugins: Launcher"]
@@ -25,6 +26,7 @@ flowchart TB
   end
   panel --> ffi
   windows --> ffi
+  linux --> plugins
   ffi --> plugins
   ffi --> window
   plugins --> config
@@ -70,7 +72,7 @@ Memory is the main constraint. Launcher sits in the background all day, so every
 
 `scripts/measure` checks the app's memory and how fast the panel opens against a budget, and `crates/launcher-plugins/tests/memory.rs` checks the plugins' heap in CI. See [Measure memory](contributing/memory.md).
 
-## The shell
+## The macOS shell
 
 The macOS shell is one `NSPanel` that doesn't activate the app. The app you were in stays frontmost while the panel is open, so the window hotkeys act on its window.
 
@@ -81,4 +83,13 @@ The macOS shell is one `NSPanel` that doesn't activate the app. The app you were
 - The launcher looks for plugin updates every three hours by running its own `plugin outdated` command as a separate process, so fetching the marketplace's index leaves nothing in its memory. The command writes what it finds to the cache folder, and the panel reads that. It records revoked plugins in `plugins.lock`, which the launcher reads to keep them off without the network. It keeps the index there too, with its `ETag`, so the server sends the index again only when it has changed.
 - `PanelLayout` holds the arithmetic the shell can't leave to Rust, such as how a row shares its width. It has no AppKit code, so `swift test` covers it.
 
-Shell code stays thin: logic that a Linux shell would need too belongs in a Rust crate.
+## The Linux shell
+
+The Linux shell is one window that Qt Widgets draws on the CPU, so it loads no graphics driver. It runs on Wayland only, and on KDE Plasma first.
+
+- The panel is a layer-shell surface, which Wayland places above other windows. It takes its style, colours, font and icons from Plasma, and KWin blurs what's behind it.
+- Hotkeys go through KGlobalAccel on KDE. Other desktops get them through the GlobalShortcuts portal, where the desktop may ask you first and its settings decide the keys.
+- Launcher holds a name on the session's D-Bus. A second copy finds the name taken, opens the first copy's panel and exits. The `launcher toggle` command uses the same name.
+- Only `view.cpp` knows Qt. The Rust code calls it through a C interface, so tests cover what the panel does without a screen.
+
+Both shells stay thin: logic that both need belongs in a Rust crate.

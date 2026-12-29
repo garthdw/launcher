@@ -93,7 +93,7 @@ A panic in a plugin turns that plugin off and shows a notice, without taking dow
 3. Draw an icon in `macos/Sources/IconImage/IconImage.swift`. For an action, in `macos/Sources/Launcher/main.swift`, name its key in the subtitle, give it a title in the ⌘K menu (`Action.menuTitle`), and run it.
 4. Run `scripts/bundle`, which writes the Swift bindings again.
 
-The planned Linux shell needs the same, so prefer the kinds that exist.
+The Linux shell needs the same, in `linux/src/view.rs` and `linux/src/panel.rs`, so prefer the kinds that exist.
 
 ## Check the plugin
 

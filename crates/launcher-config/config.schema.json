@@ -7,7 +7,7 @@
   "properties": {
     "hotkey": {
       "title": "Open the launcher",
-      "description": "Opens the launcher.",
+      "description": "Opens the launcher. The default is alt+space on macOS and meta+space on Linux.",
       "$ref": "#/$defs/hotkey",
       "default": "alt+space"
     },
@@ -326,9 +326,9 @@
   },
   "$defs": {
     "hotkey": {
-      "description": "A hotkey is modifiers and a key joined by \"+\", such as \"ctrl+alt+left\". Modifiers: ctrl, alt (or opt), cmd and shift. Each hotkey needs ctrl, alt or cmd. Keys: a letter, a digit, left, right, up, down, return, delete or space, named by their place on a US keyboard.",
+      "description": "A hotkey is modifiers and a key joined by \"+\", such as \"ctrl+alt+left\". Modifiers: ctrl, alt (or opt), cmd (or meta) and shift. Each hotkey needs ctrl, alt or cmd. Keys: a letter, a digit, left, right, up, down, return, delete or space, named by their place on a US keyboard.",
       "type": "string",
-      "pattern": "^((ctrl|alt|opt|cmd|shift)\\+)+(left|right|up|down|return|delete|space|[a-z0-9])$"
+      "pattern": "^((ctrl|alt|opt|cmd|meta|shift)\\+)+(left|right|up|down|return|delete|space|[a-z0-9])$"
     },
     "hotkeyOrNone": {
       "anyOf": [
