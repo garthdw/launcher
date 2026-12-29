@@ -11,5 +11,11 @@ path = "src/system_settings.rs"
 [dependencies]
 launcher-core.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+minicbor.workspace = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-foundation = { workspace = true, features = ["CFArray", "CFBundle", "CFData", "CFDictionary", "CFNumber", "CFPropertyList"] }
+
+[dev-dependencies]
+tempfile.workspace = true

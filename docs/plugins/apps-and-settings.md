@@ -43,7 +43,7 @@ Launcher keeps the counts in `~/.config/launcher/frecency`, and what you typed i
 
 ## System Settings
 
-These are on a Mac only. Type the name of a pane, such as `displays` or `disp`, to open it. Type the words of a setting, such as `night shift`, to open its pane at that setting.
+On a Mac, type the name of a pane, such as `displays` or `disp`, to open it. Type the words of a setting, such as `night shift`, to open its pane at that setting.
 
 ![Searching bluetooth lists System Settings panes and an app](../screenshots/search.png)
 
@@ -52,6 +52,12 @@ These are on a Mac only. Type the name of a pane, such as `displays` or `disp`, 
 - The panel lists up to 5 panes and settings.
 
 Launcher reads the panes and their settings from macOS once, at launch. They match what System Settings' own search finds, in your Mac's language.
+
+### Plasma
+
+Type the name of a page, such as `night light`, or one of the words KDE lists for it, such as `resolution` for Display Configuration, to open the page. Words must be whole and have at least 3 letters. Launcher reads the pages from Plasma once, at launch, in your language, and leaves out those for phones or X11.
+
+Launcher doesn't find the settings of other Linux desktops.
 
 ## Turn them off
 

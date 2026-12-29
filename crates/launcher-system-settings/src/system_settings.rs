@@ -9,20 +9,14 @@ use launcher_core::{Action, Icon, Item, Plugin, ResultsChanged};
 
 #[cfg(target_os = "macos")]
 mod extensions;
+#[cfg(target_os = "linux")]
+mod plasma;
 
 #[cfg(target_os = "macos")]
 use extensions::Extensions as Platform;
 
-/// Linux desktops' settings will be read here too.
-#[cfg(not(target_os = "macos"))]
-struct Platform;
-
-#[cfg(not(target_os = "macos"))]
-impl Source for Platform {
-    fn read_panes() -> Vec<Pane> {
-        Vec::new()
-    }
-}
+#[cfg(target_os = "linux")]
+use plasma::Plasma as Platform;
 
 pub const NAME: &str = "System Settings";
 const MAX_RESULTS: usize = 5;
@@ -56,7 +50,8 @@ struct Setting {
     title: String,
     /// Other words for the setting, in lower case, such as "dark" for Appearance.
     keywords: String,
-    /// Its place in the pane, which several settings can share, for the address's query.
+    /// Its place in the pane, which several settings can share, for the address's query. Empty
+    /// where only the pane has an address.
     anchor: String,
 }
 
@@ -120,7 +115,7 @@ impl Found<'_> {
 
     fn item(&self) -> Item {
         let mut url = self.pane.address.clone();
-        if let Some(setting) = self.setting {
+        if let Some(setting) = self.setting.filter(|setting| !setting.anchor.is_empty()) {
             url.push('?');
             url.push_str(&setting.anchor.replace(' ', "%20"));
         }
