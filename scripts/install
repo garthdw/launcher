@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# On Linux, runs scripts/install-linux. On macOS:
 # Bundles the app with scripts/bundle, installs it as ~/Applications/Launcher.app and starts it.
 # Any running copy is quit first, the installed one or a dev build, since only one can hold ⌥Space.
 # Links ~/.local/bin/launcher to it, unless something else is there.
@@ -6,6 +7,8 @@
 # every install.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+if [[ $(uname) == Linux ]]; then exec scripts/install-linux; fi
 
 scripts/bundle
 installed=~/Applications/Launcher.app
