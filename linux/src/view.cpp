@@ -27,6 +27,7 @@
 #include <QTextBlock>
 #include <QTextBrowser>
 #include <QTextDocumentFragment>
+#include <QTextTable>
 #include <QTextFragment>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -455,6 +456,8 @@ public:
             addLinks(start, cursor.position());
         }
         cursor.endEditBlock();
+        // Inserting took the text's own cursor to the end, which Qt scrolls to once it lays it out.
+        moveCursor(QTextCursor::Start);
         pick(0);
         verticalScrollBar()->setValue(0);
     }
@@ -465,11 +468,30 @@ public:
         return std::min(int(std::ceil(document()->size().height())), maxDetailHeight);
     }
 
+    // Picks the next stop, or the one before, wrapping at either end. While that's out of view it
+    // only scrolls towards it, so all of a section taller than the panel can be read.
     void step(int by)
     {
         const int count = int(m_stops.size());
-        if (count > 0) {
-            pick((m_picked + by + count) % count);
+        if (count == 0) {
+            return;
+        }
+        const int next = m_picked + by;
+        const bool wraps = next < 0 || next >= count;
+        const QRectF area = wraps ? QRectF(QPointF(), document()->size()) : areaOf(m_stops[size_t(next)]);
+        QScrollBar *bar = verticalScrollBar();
+        const int hidden = by > 0
+            ? int(wraps ? area.bottom() : area.top()) - bar->value() - viewport()->height()
+            : bar->value() - int(wraps ? area.top() : area.bottom());
+        const int line = fontMetrics().lineSpacing();
+        // Less than a line is only the gap before it.
+        if (hidden > line) {
+            bar->setValue(bar->value() + by * std::min(hidden, line * 6));
+            return;
+        }
+        pick((next + count) % count);
+        if (wraps) {
+            bar->setValue(by > 0 ? 0 : bar->maximum());
         }
     }
 
@@ -512,19 +534,18 @@ public:
     void pick(int stop)
     {
         m_picked = std::clamp(stop, 0, std::max(int(m_stops.size()) - 1, 0));
+        QScrollBar *bar = verticalScrollBar();
+        // Before setting the text's cursor, which scrolls to it.
+        const int scrolled = bar->value();
         // Otherwise Ctrl+C would copy an earlier selection instead of the stop just picked.
         QTextCursor cursor = textCursor();
         cursor.clearSelection();
         setTextCursor(cursor);
         if (!m_stops.empty()) {
             const QRectF area = areaOf(m_stops[size_t(m_picked)]);
-            QScrollBar *bar = verticalScrollBar();
-            if (area.bottom() > bar->value() + viewport()->height()) {
-                bar->setValue(int(area.bottom()) - viewport()->height());
-            }
-            if (area.top() < bar->value()) {
-                bar->setValue(int(area.top()));
-            }
+            // Scrolled as little as shows all of it, or fills the view with it when it's taller.
+            const auto [least, most] = std::minmax({int(area.top()), int(area.bottom()) - viewport()->height()});
+            bar->setValue(std::clamp(scrolled, least, most));
         }
         viewport()->update();
     }
@@ -599,6 +620,24 @@ private:
         }
     }
 
+    // Where a section's text ends. Qt puts an empty line after a table, such as a list's, which
+    // is part of the gap below the section.
+    qreal bottomOf(const Stop &section)
+    {
+        const auto *layout = document()->documentLayout();
+        const QTextBlock last = document()->findBlock(section.end);
+        const QTextTable *table = last.length() > 1 ? nullptr : QTextCursor(last.previous()).currentTable();
+        if (!table) {
+            return layout->blockBoundingRect(last).bottom();
+        }
+        qreal bottom = 0;
+        for (int column = 0; column < table->columns(); ++column) {
+            const QTextBlock text = table->cellAt(table->rows() - 1, column).lastCursorPosition().block();
+            bottom = std::max(bottom, layout->blockBoundingRect(text).bottom());
+        }
+        return bottom;
+    }
+
     // In the document's coordinates: a section's across the panel, or just around a link's text.
     QRectF areaOf(const Stop &stop)
     {
@@ -608,8 +647,7 @@ private:
         if (stop.link.isEmpty()) {
             const auto *layout = document()->documentLayout();
             const QRectF first = layout->blockBoundingRect(document()->findBlock(stop.start));
-            const QRectF last = layout->blockBoundingRect(document()->findBlock(stop.end));
-            return {qreal(inset), first.top() - inset, qreal(viewport()->width() - inset * 2), last.bottom() - first.top() + inset * 2};
+            return {qreal(inset), first.top() - inset, qreal(viewport()->width() - inset * 2), bottomOf(stop) - first.top() + inset * 2};
         }
         const QRect from = cursorRect(cursor);
         cursor.setPosition(stop.end);

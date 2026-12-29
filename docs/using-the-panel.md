@@ -34,7 +34,7 @@ A result that can't be undone, such as clearing the clipboard, asks before it ru
 
 | Key | In the list | In a detail |
 |-----|-------------|-------------|
-| ↓, ↑ | Pick the next or previous result, across groups. | Step through the sections and the links in them. |
+| ↓, ↑ | Pick the next or previous result, across groups. | Step through the sections and the links in them, scrolling through a long section. |
 | ↵ | Run the picked result and close the panel. | Open the picked link, or run the result. |
 | → | Open the picked result's detail, when the cursor is at the end of the query. | |
 | ←, Esc | | Go back to the list. |
