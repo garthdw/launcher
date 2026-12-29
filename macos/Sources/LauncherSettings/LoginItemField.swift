@@ -3,8 +3,7 @@ import ServiceManagement
 import SettingsFile
 import SwiftUI
 
-/// Whether the launcher opens at login, as its `login` command says. macOS registers the app that
-/// asks, which here would be the settings window, so the launcher's own binary has to.
+/// Whether the launcher opens at login, as its `login` command says.
 private struct LoginItem {
     let registered: Bool
     /// What to do when it's registered but turned off in System Settings.
@@ -12,29 +11,14 @@ private struct LoginItem {
 
     /// Runs `login on`, `login off` or `login status`.
     static func run(_ command: String) throws -> LoginItem {
-        let process = Process()
-        // This app is in the launcher's `Contents/Helpers`.
-        process.executableURL = Bundle.main.bundleURL.appending(path: "../../MacOS/Launcher").standardizedFileURL
-        process.arguments = ["login", command]
-        let (output, problem) = (Pipe(), Pipe())
-        process.standardOutput = output
-        process.standardError = problem
-        try process.run()
-        // A few lines at most, so neither pipe fills while the other is read.
-        let lines = try text(output).split(separator: "\n", maxSplits: 1).map(String.init)
-        let failure = try text(problem)
-        process.waitUntilExit()
+        let login = try LauncherCommand.run(["login", command])
+        let lines = login.output.split(separator: "\n", maxSplits: 1).map(String.init)
         let approval = lines.first == "requires approval" ? lines.last : nil
         // `login on` fails when it still needs approval, which the field explains.
-        guard process.terminationStatus == 0 || command == "on" && approval != nil else {
-            throw LauncherError.Failed(reason: failure.isEmpty ? "macOS says launch at login is \(lines.first ?? "unchanged")." : failure)
+        guard login.succeeded || command == "on" && approval != nil else {
+            throw LauncherError.Failed(reason: login.problem.isEmpty ? "macOS says launch at login is \(lines.first ?? "unchanged")." : login.problem)
         }
         return LoginItem(registered: approval != nil || lines.first == "enabled", approval: approval)
-    }
-
-    private static func text(_ pipe: Pipe) throws -> String {
-        let data = try pipe.fileHandleForReading.readToEnd() ?? Data()
-        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
