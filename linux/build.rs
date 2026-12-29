@@ -39,5 +39,6 @@ fn main() -> Result<(), pkg_config::Error> {
     for library in &qt.libs {
         println!("cargo::rustc-link-lib={library}");
     }
+    pkg_config::probe_library("wayland-client")?;
     Ok(())
 }
