@@ -985,7 +985,18 @@ void view_create(Handlers handlers)
     static int count = 1;
     static char name[] = "launcher";
     static char *arguments[] = {name, nullptr};
+    // Qt loads its OpenGL plugin even for widgets drawn on the CPU, and with it some 30 MB of
+    // graphics driver, unless told of one that doesn't exist.
+    constexpr auto integration = "QT_WAYLAND_CLIENT_BUFFER_INTEGRATION";
+    const bool chosen = qEnvironmentVariableIsSet(integration);
+    if (!chosen) {
+        qputenv(integration, "none");
+    }
     auto *application = new QApplication(count, arguments);
+    if (!chosen) {
+        // Apps the launcher opens inherit its environment.
+        qunsetenv(integration);
+    }
     application->setApplicationDisplayName(QStringLiteral("Launcher"));
     application->setDesktopFileName(QStringLiteral("dev.dewet.launcher"));
     application->setQuitOnLastWindowClosed(false);
