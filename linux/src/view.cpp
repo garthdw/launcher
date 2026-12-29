@@ -455,6 +455,8 @@ public:
             addLinks(start, cursor.position());
         }
         cursor.endEditBlock();
+        // Inserting took the text's own cursor to the end, which Qt scrolls to once it lays it out.
+        moveCursor(QTextCursor::Start);
         pick(0);
         verticalScrollBar()->setValue(0);
     }
