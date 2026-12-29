@@ -308,6 +308,7 @@ impl<V: View> Panel<V> {
         let (groups, picked, loading) = self.launcher.query(&self.query);
         let opened = self.launcher.take_detail();
         self.picked = opened.unwrap_or(picked);
+        self.view.set_keyword(self.launcher.keyword(&self.query));
         self.view.set_loading(loading && self.visible);
         let confirming = self.launcher.confirming().map(|(plugin, item, remaining)| {
             self.view.end_confirmation_after(remaining);

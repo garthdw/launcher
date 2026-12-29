@@ -654,6 +654,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     var picked = 0 {
         didSet { highlightPicked() }
     }
+    /// How much of the query's start is a plugin's keyword.
+    private var keywordLength = 0
     /// The picked item's action waiting for a second ↵, which its row shows.
     var confirming: Confirming?
     var summoned: CFAbsoluteTime?
@@ -951,7 +953,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
             panel.setFrameTopLeftPoint(NSPoint(x: frame.midX - panel.frame.width / 2, y: frame.maxY - 180))
         }
         panel.makeKeyAndOrderFront(nil)
-        panel.makeFirstResponder(field)
+        focusField()
     }
 
     func hide() {
@@ -1023,6 +1025,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         refresh()
     }
 
+    func focusField() {
+        panel.makeFirstResponder(field)
+        colourKeyword()
+    }
+
+    /// In the text of the field's editor, which it has only while focused, and starts plain.
+    private func colourKeyword() {
+        guard let text = (field.currentEditor() as? NSTextView)?.textStorage, keywordLength <= text.length
+        else { return }
+        text.addAttribute(.foregroundColor, value: NSColor.labelColor, range: NSRange(location: 0, length: text.length))
+        text.addAttribute(
+            .foregroundColor, value: NSColor.controlAccentColor, range: NSRange(location: 0, length: keywordLength)
+        )
+    }
+
     func refreshIfStale() {
         if resultsStale { refresh() }
     }
@@ -1032,6 +1049,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
     func refresh() {
         resultsStale = false
         let shown = launcher.query(query: field.stringValue)
+        keywordLength = Int(shown.keywordLength)
+        colourKeyword()
         loadingBar.isLoading = shown.loading
         let groups = shown.groups
         items = groups.flatMap(\.items)
@@ -1208,7 +1227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
         pane.text.back = { [unowned self] in
             closeDetail()
             refreshIfStale()
-            panel.makeFirstResponder(field)
+            focusField()
             field.currentEditor()?.moveToEndOfDocument(nil)
         }
         pane.text.run = { [unowned self] in choose(index) }
@@ -1279,7 +1298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSTextFieldDelegate, N
 
     func fill(_ text: String) {
         field.stringValue = text
-        panel.makeFirstResponder(field)
+        focusField()
         field.currentEditor()?.moveToEndOfDocument(nil)
         refresh()
     }

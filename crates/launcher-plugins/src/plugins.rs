@@ -373,6 +373,12 @@ impl Launcher {
         (groups, picked, loading)
     }
 
+    /// `query` up to the end of the keyword that sends it to a plugin, for the shell to colour;
+    /// empty without one.
+    pub fn keyword<'a>(&mut self, query: &'a str) -> &'a str {
+        self.plugins.keyword(query)
+    }
+
     /// Picks the item an `invoke` answered with a detail for, once, if `query` showed it last;
     /// returns its index, for the shell to open its detail.
     pub fn take_detail(&mut self) -> Option<usize> {

@@ -111,6 +111,7 @@ unsafe extern "C" {
     fn view_show();
     fn view_hide();
     fn view_set_query(query: Text);
+    fn view_set_keyword(keyword: Text);
     fn view_set_loading(loading: bool);
     fn view_set_notice(notice: Text, warns: bool);
     fn view_show_rows(rows: *const RawRow, count: usize, picked: usize);
@@ -176,6 +177,7 @@ pub trait View {
     fn show(&self);
     fn hide(&self);
     fn set_query(&self, query: &str);
+    fn set_keyword(&self, keyword: &str);
     fn set_loading(&self, loading: bool);
     fn set_notice(&self, notice: &str, warns: bool);
     fn show_rows(&self, rows: &[Row], picked: usize);
@@ -394,6 +396,10 @@ impl View for QtView {
 
     fn set_query(&self, query: &str) {
         unsafe { view_set_query(Text::new(query)) }
+    }
+
+    fn set_keyword(&self, keyword: &str) {
+        unsafe { view_set_keyword(Text::new(keyword)) }
     }
 
     fn set_loading(&self, loading: bool) {

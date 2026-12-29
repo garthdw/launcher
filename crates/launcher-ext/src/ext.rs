@@ -612,6 +612,14 @@ impl Plugin for ExternalPlugin {
         self.manifest.display_name()
     }
 
+    fn keyword<'a>(&self, query: &'a str) -> Option<&'a str> {
+        self.manifest
+            .prefixes
+            .iter()
+            .find(|prefix| query.starts_with(&prefix.prefix))
+            .and_then(|prefix| query.get(..prefix.prefix.trim_end().len()))
+    }
+
     fn query(&mut self, query: &str) -> Vec<Item> {
         self.last_rows.clear();
         if query != self.last_query {
@@ -1461,6 +1469,8 @@ esac
             "echo.sh",
             script,
         )?;
+        assert_eq!(plugin.keyword("e cats"), Some("e"));
+        assert_eq!(plugin.keyword("e"), None);
 
         // Dynamic prefix query reports loading while debouncing/in-flight, keeping results empty.
         assert!(plugin.query("e hi").is_empty());

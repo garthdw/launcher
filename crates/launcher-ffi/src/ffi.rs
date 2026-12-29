@@ -44,6 +44,8 @@ pub struct Results {
     pub confirming: Option<Confirming>,
     /// Whether to open the picked item's detail now, as a plugin answered ↵ on it with one.
     pub opens_detail: bool,
+    /// How much of the query's start to colour, as it's a plugin's keyword, in UTF-16 units.
+    pub keyword_length: u32,
 }
 
 /// An action that runs on a second ↵, and what to ask meanwhile.
@@ -1006,6 +1008,7 @@ impl Launcher {
         };
         let (groups, picked, loading) = launcher.query(&query);
         let opened = launcher.take_detail();
+        let keyword_length = to_u32(launcher.keyword(&query).encode_utf16().count());
         let query: Arc<str> = query.into();
         let confirming = launcher.confirming().and_then(|(plugin, item, remaining)| {
             let launcher_core::Action::Confirm { prompt, .. } = &item.action else {
@@ -1026,6 +1029,7 @@ impl Launcher {
             loading,
             confirming,
             opens_detail: opened.is_some(),
+            keyword_length,
         }
     }
 

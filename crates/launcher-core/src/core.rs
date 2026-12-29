@@ -597,6 +597,11 @@ pub fn after_prefix<'a>(query: &'a str, prefix: &str) -> Option<&'a str> {
         .filter(|rest| !rest.is_empty())
 }
 
+/// The word `query` starts with, once whitespace follows it.
+pub fn first_word(query: &str) -> Option<&str> {
+    query.split_once(char::is_whitespace).map(|(word, _)| word)
+}
+
 /// Called from a plugin's background work when it may have changed the plugin's results, so the
 /// shell asks again for the query it shows. Any thread may call it.
 pub type ResultsChanged = Arc<dyn Fn() + Send + Sync>;
@@ -664,6 +669,13 @@ pub trait Plugin {
     /// Runs on the UI thread for every keystroke, so it must stay well under a frame. The query
     /// is trimmed, and empty once cleared.
     fn query(&mut self, query: &str) -> Vec<Item>;
+
+    /// The start of `query` that says it's for this plugin, such as `define` in `define cat`, for
+    /// the shell to colour. Unlike in `query`, spaces at the end are kept, so a keyword can wait
+    /// for the space after it. Runs on the UI thread for every keystroke too.
+    fn keyword<'a>(&self, _query: &'a str) -> Option<&'a str> {
+        None
+    }
 
     /// The row this plugin's fallback `id` offers for `query`, shown only when no plugin answers
     /// it. Like `query`, runs on the UI thread and must stay well under a frame.
@@ -845,6 +857,16 @@ impl Plugins {
         }
         groups.sort_by_key(|group| Reverse(group.items.iter().map(|item| item.relevance).max()));
         groups
+    }
+
+    /// `query` up to the end of the first plugin's keyword it starts with; empty without one.
+    pub fn keyword<'a>(&mut self, query: &'a str) -> &'a str {
+        let trimmed = query.trim_start();
+        let spaces = query.len() - trimmed.len();
+        (0..self.0.len())
+            .find_map(|place| self.ask(place, |plugin| plugin.keyword(trimmed)).flatten())
+            .and_then(|keyword| query.get(..spaces + keyword.len()))
+            .unwrap_or_default()
     }
 
     /// The rows `fallbacks` offer for `query`, in their order, each run of one plugin's rows
@@ -1212,6 +1234,38 @@ mod tests {
         assert!(fs::symlink_metadata(&link)?.is_symlink());
         assert_eq!(fs::read_to_string(kept)?, "new");
         Ok(())
+    }
+
+    /// Has the keyword it holds.
+    struct Keyword(&'static str);
+
+    impl Plugin for Keyword {
+        fn name(&self) -> &str {
+            self.0
+        }
+
+        fn query(&mut self, _query: &str) -> Vec<Item> {
+            Vec::new()
+        }
+
+        fn keyword<'a>(&self, query: &'a str) -> Option<&'a str> {
+            first_word(query).filter(|word| *word == self.0)
+        }
+    }
+
+    #[test]
+    fn a_keyword_is_found_once_a_space_follows() {
+        let mut plugins = Plugins::new(vec![Box::new(Keyword("k")), Box::new(Keyword("define"))]);
+        for (query, keyword) in [
+            ("define", ""),
+            ("define ", "define"),
+            ("define cat", "define"),
+            ("  k cats", "  k"),
+            ("defined cat", ""),
+            ("", ""),
+        ] {
+            assert_eq!(plugins.keyword(query), keyword, "{query:?}");
+        }
     }
 
     #[test]

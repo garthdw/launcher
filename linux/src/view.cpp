@@ -13,6 +13,7 @@
 #include <QClipboard>
 #include <QHBoxLayout>
 #include <QImageReader>
+#include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -26,6 +27,7 @@
 #include <QStyledItemDelegate>
 #include <QTextBlock>
 #include <QTextBrowser>
+#include <QTextCharFormat>
 #include <QTextDocumentFragment>
 #include <QTextTable>
 #include <QTextFragment>
@@ -668,6 +670,40 @@ private:
     int m_picked = 0;
 };
 
+// The query, whose start can have a colour of its own.
+class QueryField : public QLineEdit
+{
+public:
+    // Until the text changes. `QLineEdit` formats its text only as an input method asks it to.
+    void colourStart(int length)
+    {
+        // Another event would end what's being composed.
+        if (m_composing || (length == 0 && !m_coloured)) {
+            return;
+        }
+        m_coloured = length > 0;
+        QList<QInputMethodEvent::Attribute> attributes;
+        if (m_coloured) {
+            QTextCharFormat format;
+            format.setForeground(palette().color(QPalette::Active, QPalette::Link));
+            attributes.append({QInputMethodEvent::TextFormat, -cursorPosition(), length, format});
+        }
+        QInputMethodEvent event(QString(), attributes);
+        QLineEdit::inputMethodEvent(&event);
+    }
+
+protected:
+    void inputMethodEvent(QInputMethodEvent *event) override
+    {
+        m_composing = !event->preeditString().isEmpty();
+        QLineEdit::inputMethodEvent(event);
+    }
+
+private:
+    bool m_composing = false;
+    bool m_coloured = false;
+};
+
 class Panel : public QWidget
 {
 public:
@@ -814,6 +850,11 @@ public:
     void setQuery(const QString &query)
     {
         m_query.setText(query);
+    }
+
+    void setKeyword(qsizetype length)
+    {
+        m_query.colourStart(int(length));
     }
 
     void setNotice(const QString &notice, bool warns)
@@ -992,7 +1033,7 @@ private:
     Handlers m_handlers;
     QWidget m_header;
     QHBoxLayout m_headerLayout{&m_header};
-    QLineEdit m_query;
+    QueryField m_query;
     QLabel m_notice;
     ResultList m_list;
     LoadingBar m_loading;
@@ -1097,6 +1138,11 @@ void view_hide()
 void view_set_query(Text query)
 {
     panel->setQuery(string(query));
+}
+
+void view_set_keyword(Text keyword)
+{
+    panel->setKeyword(string(keyword).size());
 }
 
 void view_set_loading(bool loading)
