@@ -21,12 +21,13 @@ exec 3>&1 4>&2
     printf '>&3 2>&4 3>&- 4>&-\necho $? >%q\n' "$session/status"
 } >"$session/command"
 
+# GVfs would mount a folder in the session, which can't be deleted until it's unmounted.
 env -u DISPLAY -u WAYLAND_DISPLAY -u XAUTHORITY -u QT_QPA_PLATFORM \
     XDG_RUNTIME_DIR="$session/run" XDG_CONFIG_HOME="$session/config" \
     XDG_CACHE_HOME="$session/cache" XDG_DATA_HOME="$session/data" \
     XDG_STATE_HOME="$session/state" LAUNCHER_CONFIG_DIR="${LAUNCHER_CONFIG_DIR:-$session/launcher}" \
     XDG_CURRENT_DESKTOP=KDE KDE_SESSION_VERSION=6 KWIN_LOG="$session/kwin.log" \
-    QT_FORCE_STDERR_LOGGING=1 \
+    QT_FORCE_STDERR_LOGGING=1 GVFS_DISABLE_FUSE=1 \
     KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 \
     dbus-run-session -- kwin_wayland --virtual --no-lockscreen \
     --width "${WIDTH:-1280}" --height "${HEIGHT:-800}" --scale "${SCALE:-1}" \

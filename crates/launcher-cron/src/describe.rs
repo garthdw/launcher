@@ -1,7 +1,7 @@
 //! Puts a schedule into words, short enough for a row: `Every 5 minutes, 09:00-17:59, Monday to
 //! Friday`.
 
-use croner::Cron;
+use croner::{Cron, YEAR_UPPER_LIMIT};
 
 /// The flag croner sets on the plain values of a field, whose constant it keeps private.
 const SET: u8 = 1;
@@ -59,11 +59,7 @@ pub(crate) fn describe(schedule: &Cron) -> String {
         .nth(6)
         .is_some_and(|year| year != "*")
     {
-        let years = pattern.years.get_set_values(SET);
-        parts.push(format!(
-            "in {}",
-            list(&named(&years, |year| year.to_string()))
-        ));
+        parts.push(years(&pattern.years.get_set_values(SET)));
     }
     parts.join(", ")
 }
@@ -135,6 +131,23 @@ fn days(schedule: &Cron) -> Option<String> {
     });
     let days: Vec<String> = of_month.into_iter().chain(of_week).collect();
     (!days.is_empty()).then(|| days.join(" or "))
+}
+
+/// Steps without an end go on to croner's last year, so they're told by the step.
+fn years(years: &[u16]) -> String {
+    if let [first, second, ..] = *years {
+        let step = second - first;
+        let stepped = (i32::from(first)..=YEAR_UPPER_LIMIT).step_by(usize::from(step));
+        if step > 1 && years.iter().copied().map(i32::from).eq(stepped) {
+            // `*/2` counts from year 0.
+            return if first == step {
+                format!("every {step} years")
+            } else {
+                format!("every {step} years from {first}")
+            };
+        }
+    }
+    format!("in {}", list(&named(years, |year| year.to_string())))
 }
 
 /// The step between `values` when they repeat evenly, as 0, 15, 30 and 45 do in the 60 minutes of
@@ -231,6 +244,15 @@ mod tests {
                 "At 10:00, day 1 of the month, in January, April, July and October",
             ),
             ("cron(0 10 * * ? 2027)", "Every day at 10:00, in 2027"),
+            ("cron(0 10 * * ? */2)", "Every day at 10:00, every 2 years"),
+            (
+                "cron(0 10 * * ? 2027/2)",
+                "Every day at 10:00, every 2 years from 2027",
+            ),
+            (
+                "cron(0 10 * * ? 2026-2030/2)",
+                "Every day at 10:00, in 2026, 2028 and 2030",
+            ),
             (
                 "cron(0 10 L * ? *)",
                 "At 10:00, on the last day of the month",

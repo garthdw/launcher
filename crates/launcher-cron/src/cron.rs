@@ -207,6 +207,16 @@ mod tests {
     }
 
     #[test]
+    fn every_second_year_is_an_even_one_as_in_aws() -> Result<(), Box<dyn std::error::Error>> {
+        assert!(runs("cron(0 10 1 1 ? */2)")?.starts_with(
+            "UTC\tLocal\n\
+             Sat 1 Jan 2028, 10:00\tSat 1 Jan 2028, 05:00 EST\n\
+             Tue 1 Jan 2030, 10:00\t"
+        ));
+        Ok(())
+    }
+
+    #[test]
     fn schedules_that_never_run_again() -> Result<(), Box<dyn std::error::Error>> {
         for query in ["0 0 30 2 *", "cron(0 10 * * ? 2020)"] {
             assert_eq!(runs(query)?, "No upcoming runs", "{query}");
