@@ -16,7 +16,7 @@ Each plugin answers the queries it understands, and stays silent for the rest. E
 | [Cron schedules](cron.md) | A pasted cron schedule, in words, with its next runs. | `[plugins.cron]` |
 | [JSON Web Tokens](jwt.md) | A pasted token's header, claims and times. | `[plugins.jwt]` |
 | [Developer tools](devtools.md) | `encode` or `decode` with text, in base64 and URL encoding; `hash`, `md5`, `sha1` or `sha256` with text; `uuid`; pasted base64, URL encoding or JSON; a colour in hex, `rgb()` or `hsl()`. | `[plugins.devtools]` |
-| [Search the web with Kagi](kagi.md) | Queries that start with `k` and a space. | `[plugins.kagi]` |
+| [Search the web with Kagi](kagi.md) | Queries that start with `k` and a space, and those that nothing else answers. | `[plugins.kagi]` |
 
 All of them are on. To turn one off, set `enabled = false` in its table under `[plugins]` in the [settings file](../configuration.md#plugins), then press ⌘R in the panel:
 

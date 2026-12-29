@@ -43,14 +43,16 @@
     },
     "fallbacks": {
       "title": "Fallbacks",
-      "description": "Rows offered when no plugin answers a query, such as a web search for it, in this order. Name an external plugin's fallback by the plugin's name and the fallback's id, joined by \".\", such as \"gh.search\". Empty turns them off.",
+      "description": "Rows offered when no plugin answers a query, such as a web search for it, in this order. Name a built-in plugin's by its table, such as \"kagi\", and an external plugin's by the plugin's name and the fallback's id, joined by \".\", such as \"gh.search\". Empty turns them off.",
       "type": "array",
       "items": {
         "type": "string",
         "minLength": 1
       },
       "uniqueItems": true,
-      "default": []
+      "default": [
+        "kagi"
+      ]
     },
     "plugins": {
       "description": "Plugins, each in a table of its own. `enabled = false` turns one off. External plugins in ~/.config/launcher/plugins/ have one too, by their name, with `enabled` and the settings their plugin.toml declares.",
@@ -193,7 +195,7 @@
         },
         "kagi": {
           "title": "Kagi",
-          "description": "Searches the web with Kagi, only for queries that start with its prefix and a space, such as `k rust`:\n- a row searches kagi.com in the browser\n- with an API token, Kagi's results show once typing pauses, at Kagi's price per search\n- the token lives in the system's keychain or wallet: set it in the settings window, or with `launcher secret set kagi.token`",
+          "description": "Searches the web with Kagi, for queries that start with its prefix and a space, such as `k rust`:\n- a row searches kagi.com in the browser; it's offered for any other query that nothing answers too, while `fallbacks` lists `kagi`\n- with an API token, Kagi's results show once typing pauses, at Kagi's price per search\n- the token lives in the system's keychain or wallet: set it in the settings window, or with `launcher secret set kagi.token`",
           "type": "object",
           "additionalProperties": false,
           "properties": {

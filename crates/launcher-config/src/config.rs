@@ -68,8 +68,8 @@ pub struct Config {
     /// How solid the panel's background is, in percent, where a Linux desktop blurs what's
     /// behind it.
     pub opacity: u8,
-    /// Rows offered when no plugin answers a query, in this order: an external plugin's
-    /// `[[fallback]]` as `plugin.id`.
+    /// Rows offered when no plugin answers a query, in this order: a built-in plugin's by its
+    /// table's name, an external plugin's `[[fallback]]` as `plugin.id`.
     pub fallbacks: Vec<String>,
     pub plugins: PluginTables,
     /// The window actions with a hotkey, in `DEFAULT_BINDINGS`' order.
@@ -84,7 +84,7 @@ impl Default for Config {
             check_plugin_updates: true,
             density: Density::Comfortable,
             opacity: 75,
-            fallbacks: Vec::new(),
+            fallbacks: vec!["kagi".into()],
             plugins: PluginTables::default(),
             window: DEFAULT_BINDINGS.to_vec(),
         }
@@ -780,8 +780,9 @@ pub fn top_level_settings() -> Vec<Setting> {
             "fallbacks",
             "Fallbacks",
             "Rows offered when no plugin answers a query, such as a web search for \
-                it, in this order. Name an external plugin's fallback by the plugin's name and the \
-                fallback's id, joined by \".\", such as \"gh.search\". Empty turns them off.",
+                it, in this order. Name a built-in plugin's by its table, such as \"kagi\", and an \
+                external plugin's by the plugin's name and the fallback's id, joined by \".\", such \
+                as \"gh.search\". Empty turns them off.",
             SettingKind::List {
                 default: defaults.fallbacks,
             },

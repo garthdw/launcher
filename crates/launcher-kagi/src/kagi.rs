@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use launcher_core::markdown::escape;
 use launcher_core::{
-    Action, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, SettingsPage, log,
+    Action, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, SettingsPage,
+    after_prefix, log,
 };
 use serde::Deserialize;
 use url::Url;
@@ -287,12 +288,7 @@ impl Plugin for Kagi {
     }
 
     fn query(&mut self, query: &str) -> Vec<Item> {
-        let terms = query
-            .strip_prefix(self.prefix.as_str())
-            .and_then(|rest| rest.strip_prefix(char::is_whitespace))
-            .map(str::trim)
-            .filter(|terms| !terms.is_empty());
-        let Some(terms) = terms else {
+        let Some(terms) = after_prefix(query, &self.prefix) else {
             self.want(None);
             return Vec::new();
         };
@@ -300,6 +296,11 @@ impl Plugin for Kagi {
             .want(Some(terms))
             .unwrap_or_else(|| vec![notice("Searching Kagi…", "")]);
         [in_browser(terms)].into_iter().chain(rows).collect()
+    }
+
+    /// Only opens the browser: Kagi hears of the query once the user picks the row.
+    fn fallback(&mut self, _id: &str, query: &str) -> Option<Item> {
+        Some(in_browser(query))
     }
 
     /// A result's snippet and address, kept from the search.
@@ -653,6 +654,17 @@ mod tests {
             titles(&mut kagi, "k  rust lang"),
             ["Search Kagi for “rust lang”", "Searching Kagi…"]
         );
+        assert!(searched(&searches).is_empty());
+    }
+
+    #[test]
+    fn the_fallback_offers_the_whole_query_and_searches_nothing() {
+        let (mut kagi, searches, changed) = plugin();
+        assert_eq!(
+            kagi.fallback("kagi", "rust lang"),
+            Some(in_browser("rust lang"))
+        );
+        assert!(changed.recv_timeout(Duration::from_millis(200)).is_err());
         assert!(searched(&searches).is_empty());
     }
 

@@ -121,7 +121,8 @@ detected. Editors that read `#:schema` lines
 A query that starts with `k` and a space (the `prefix` setting in `[plugins.kagi]`), such as `k rust`, offers
 to search kagi.com in the browser, which uses your browser's Kagi session. With a
 [Kagi API](https://kagi.com/api) token, it also shows Kagi's results in the panel once typing
-pauses for 400 ms (`pause_ms`); each search is billed by Kagi. Nothing else you type reaches Kagi. The token lives in the
+pauses for 400 ms (`pause_ms`); each search is billed by Kagi. A query nothing
+answers offers the same search, which reaches Kagi only when you press ↵ on it. The token lives in the
 login keychain, never in the settings file; set it in the settings window, or from stdin, so it stays out of shell history,
 and remove it the same way:
 
