@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Measures the Linux shell against the budget below, as scripts/measure does the macOS app.
+
+Builds it, then launches it several times in a private KWin session: summon to focus, and the
+memory with the panel open, after Esc hides it, with a detail open that scrolls, and after that's
+closed and hidden, as medians of the runs after a warm-up. Fails when one is over budget. Raise a
+budget only deliberately, in the commit that needs it, saying why.
+
+The memory is `Pss_Anon`, `Pss_Shmem` and `SwapPss` in the kernel's `smaps_rollup`: what the
+launcher holds beyond pages of files, which it shares with other Qt apps and the kernel can read
+again. `Private_Dirty` won't do, as it counts a freshly built binary until that's written to disk.
+
+Usage: scripts/measure-linux [runs] [query]
+"""
+
+import itertools
+import os
+import re
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+LAUNCHER = ROOT / "target/release/launcher"
+BUDGET = {
+    "summon_ms": 100,
+    "open_kb": 14 * 1024,
+    "hidden_kb": 14 * 1024,
+    "detail_kb": 16 * 1024,
+    "closed_kb": 14 * 1024,
+}
+# Unsigned, with a payload long enough that its detail scrolls.
+TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6Ik1lYXN1cmUiLCJpc3MiOiJodHRwczovL2V4YW1wbGUuY29tIiwiYXVkIjoibGF1bmNoZXIiLCJpYXQiOjE3MDAwMDAwMDAsIm5iZiI6MTcwMDAwMDAwMCwiZXhwIjo0MTAwMDAwMDAwLCJzY29wZSI6InJlYWQgd3JpdGUiLCJyb2xlcyI6WyJhZG1pbiIsImVkaXRvciIsInZpZXdlciJdLCJncm91cHMiOlsib25lIiwidHdvIiwidGhyZWUiXSwiZW1haWwiOiJtZWFzdXJlQGV4YW1wbGUuY29tIiwibG9jYWxlIjoiZW4iLCJ6b25lIjoiVVRDIiwidGVuYW50IjoidDEiLCJzZXNzaW9uIjoiczEifQ.c2lnbmF0dXJl"
+
+
+class Session:
+    """The windows KWin shows, which only its scripts can tell."""
+
+    asked = itertools.count()
+
+    def __init__(self, directory):
+        self.script = Path(directory) / "windows.js"
+        self.log = Path(os.environ["KWIN_LOG"])
+
+    def shown_height(self, process):
+        """The height of the panel, 0 when it's hidden."""
+        name = f"measure-{next(self.asked)}"
+        self.script.write_text(
+            f"""print("{name}", workspace.windowList()
+                .filter(window => window.pid === {process})
+                .reduce((height, window) => height + Math.round(window.frameGeometry.height), 0))"""
+        )
+        number = self.call("/Scripting", "Scripting.loadScript", f"string:{self.script}", f"string:{name}")
+        self.call(f"/Scripting/Script{number.split()[-1]}", "Script.run")
+        self.call("/Scripting", "Scripting.unloadScript", f"string:{name}")
+        return wait_for(
+            lambda: re.search(rf"{name} (\d+)", self.log.read_text(errors="replace")),
+            "KWin didn't say which windows it shows",
+        )
+
+    def call(self, path, method, *arguments):
+        command = ["dbus-send", "--session", "--print-reply=literal", "--dest=org.kde.KWin", path]
+        return subprocess.run(
+            [*command, f"org.kde.kwin.{method}", *arguments], check=True, capture_output=True, text=True
+        ).stdout
+
+
+def wait_for(find, problem):
+    """The number `find` matches, once it does."""
+    for _ in range(100):
+        if found := find():
+            return float(found[1])
+        time.sleep(0.1)
+    sys.exit(f"measure: {problem}")
+
+
+def press(*keys):
+    subprocess.run([ROOT / "scripts/press", *keys], check=True)
+    # Lets the panel draw, and the launcher free what it no longer needs.
+    time.sleep(1)
+
+
+def memory_kb(process):
+    sizes = re.findall(r"^(?:Pss_Anon|Pss_Shmem|SwapPss): +(\d+) kB", Path(f"/proc/{process}/smaps_rollup").read_text(), re.M)
+    return sum(map(int, sizes))
+
+
+def expect(met, problem):
+    if not met:
+        sys.exit(f"measure: {problem}")
+
+
+class Launch:
+    """The launcher with its panel open on a query, until the end of a `with`."""
+
+    def __init__(self, session, query):
+        self.session = session
+        self.log = tempfile.NamedTemporaryFile("r")
+        self.process = subprocess.Popen(
+            [LAUNCHER], env={**os.environ, "LAUNCHER_OPEN": query}, stderr=open(self.log.name, "w")
+        )
+
+    def __enter__(self):
+        self.summon = wait_for(
+            lambda: re.search(r"summon to focus: ([\d.]+)", Path(self.log.name).read_text()),
+            "the panel never took focus",
+        )
+        time.sleep(1)
+        expect(self.height() > 0, "the panel isn't on screen")
+        return self
+
+    def __exit__(self, *_):
+        self.process.terminate()
+        self.process.wait()
+
+    def height(self):
+        return self.session.shown_height(self.process.pid)
+
+    def memory(self):
+        return memory_kb(self.process.pid)
+
+    def hide(self):
+        press("esc")
+        expect(self.height() == 0, "Esc didn't hide the panel")
+
+
+def measure(session, query):
+    with Launch(session, query) as launch:
+        opened = launch.memory()
+        launch.hide()
+        hidden = launch.memory()
+        summon = launch.summon
+    with Launch(session, TOKEN) as launch:
+        list_height = launch.height()
+        # The query starts selected, and → opens the detail only from its end.
+        press("right", "right")
+        expect(launch.height() > list_height, "→ didn't open the detail")
+        detail = launch.memory()
+        press("esc")
+        expect(launch.height() == list_height, "Esc didn't go back to the list")
+        launch.hide()
+        closed = launch.memory()
+    return dict(zip(BUDGET, (summon, opened, hidden, detail, closed)))
+
+
+def measure_all(runs, query):
+    def row(*cells):
+        print("".join(f"{cell:>11}" for cell in cells), flush=True)
+
+    row("run", *BUDGET)
+    measured = []
+    with tempfile.TemporaryDirectory() as directory:
+        session = Session(directory)
+        for run in range(runs + 1):
+            figures = measure(session, query)
+            row(run or "warm-up", *figures.values())
+            if run:
+                measured.append(figures)
+    print()
+    over = False
+    for name, budget in BUDGET.items():
+        median = statistics.median(figures[name] for figures in measured)
+        over |= median > budget
+        print(f"{name:<10} median {median:>8.0f}, budget {budget:>6}: {'OVER BUDGET' if median > budget else 'ok'}")
+    sys.exit(over)
+
+
+def main():
+    if "KWIN_LOG" not in os.environ:
+        subprocess.run(["cargo", "build", "--quiet", "--release", "-p", "launcher-linux"], cwd=ROOT, check=True)
+        session = ROOT / "scripts/kwin-session"
+        os.execv(session, [session, sys.executable, __file__, *sys.argv[1:]])
+    runs = int(sys.argv[1]) if len(sys.argv) > 1 else 6
+    measure_all(runs, sys.argv[2] if len(sys.argv) > 2 else "100 N to lbf")
+
+
+main()

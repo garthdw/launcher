@@ -2,6 +2,10 @@
 # Saves a PNG of the launcher's open panel and nothing else on the screen: scripts/shot panel.png
 set -eu
 file=${1:?usage: scripts/shot FILE.png}
+if [ "$(uname)" = Linux ]; then
+    # Of the window with the focus, which the open panel has.
+    exec spectacle --background --nonotify --activewindow --output "$file"
+fi
 # The newest copy, so a build under test wins over an installed one.
 process=$(pgrep -nx Launcher) || { echo "shot: the launcher isn't running" >&2; exit 1; }
 window=$(osascript -l JavaScript - "$process" <<'EOF'

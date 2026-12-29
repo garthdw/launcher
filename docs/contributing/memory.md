@@ -7,10 +7,11 @@ weight: 30
 
 # Measure memory
 
-Memory is Launcher's main constraint, so two checks hold it to a budget:
+Memory is Launcher's main constraint, so these checks hold it to a budget:
 
 - `crates/launcher-plugins/tests/memory.rs` counts the live heap of the plugins whose state doesn't depend on the machine: the calculator, JWT, cron and Kagi. It types a script of queries, checks the heap against 256 KB, and fails if the heap grows across repeat runs. It runs in CI with `cargo test`.
 - `scripts/measure` checks the whole bundled app on your Mac.
+- `scripts/measure-linux` checks the Linux shell, on your computer and in CI.
 
 To check a change that adds a dependency or keeps state, run `scripts/measure` before and after it. Record what it measured in the pull request.
 
@@ -41,6 +42,20 @@ You need a screen that isn't locked, and the Accessibility permission for your t
 Core Animation draws a detail taller than about 180 points on the GPU, which loads Metal. That's the cost the detail figures allow for.
 
 The script fails if a median is over its budget. Raise a budget only deliberately, in the commit that needs it, and say why.
+
+## Measure the Linux shell
+
+`just measure` on Linux runs `scripts/measure-linux`, with the same arguments. It launches the shell in a KWin session of its own, so it needs no screen and leaves a running copy alone.
+
+| Measure | Budget | What it is |
+|---------|--------|------------|
+| summon | 100 ms | From launch to the panel taking the keyboard. |
+| open | 14 MB | Memory with the panel open on the query. |
+| hidden | 14 MB | Memory after Esc hides the panel. |
+| detail | 16 MB | Memory with a tall detail open. |
+| closed | 14 MB | Memory after the detail closes and the panel hides. |
+
+The script counts the memory that only the launcher holds. It leaves out the pages of files, such as Qt's libraries, which other apps share and Linux can read again. Tools that show the resident size (RSS) count those too, so they show much more.
 
 ## Compare builds side by side
 

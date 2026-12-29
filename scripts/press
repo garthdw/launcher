@@ -1,7 +1,11 @@
 #!/bin/sh
-# Presses keys in the launcher's panel; see press.swift. Compiled on first use and when it changes.
+# Presses keys in the launcher's panel; see press.swift, or press.py on Linux. The Swift one is
+# compiled on first use and when it changes.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
+if [ "$(uname)" = Linux ]; then
+    exec python3 "$root/scripts/press.py" "$@"
+fi
 binary="$root/target/press"
 if [ ! -x "$binary" ] || [ "$root/scripts/press.swift" -nt "$binary" ]; then
     mkdir -p "$root/target"
