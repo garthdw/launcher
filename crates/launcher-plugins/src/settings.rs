@@ -98,10 +98,17 @@ pub(crate) fn secret_names() -> Vec<String> {
         .collect()
 }
 
+/// The top-level settings this platform has no use for. The file takes them, so it can be shared.
+const UNUSED: &[&str] = if cfg!(target_os = "linux") {
+    &["menu_bar"]
+} else {
+    &[]
+};
+
 /// What the settings window shows.
 pub struct SettingsForm {
-    /// The tables of `settings_sections` and the external plugins', by group, and within the
-    /// plugins' groups by title.
+    /// The tables of `settings_sections`, without what's `UNUSED`, and the external plugins', by
+    /// group, and within the plugins' groups by title.
     pub sections: Vec<SettingsSection>,
     written: Written,
     /// Why the config file or an external plugin can't be used, as the launcher says it.
@@ -127,6 +134,11 @@ impl SettingsForm {
         }
         let declared = declared(&discovered);
         let mut sections = settings_sections();
+        for section in &mut sections {
+            section.settings.retain(|setting| {
+                !section.table.is_empty() || !UNUSED.contains(&setting.key.as_str())
+            });
+        }
         let external = discovered.into_iter().map(|plugin| {
             let manifest = plugin.manifest;
             let mut description = manifest.description.clone().unwrap_or_default();

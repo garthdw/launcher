@@ -88,8 +88,8 @@ pub fn run() -> i32 {
     view::run()
 }
 
-/// The form's pages with what each field changes, leaving out what Linux has no use for: the menu
-/// bar's item, and moving windows on a desktop that lets no app do it.
+/// The form's pages with what each field changes, leaving out moving windows on a desktop that
+/// lets no app do it.
 fn pages(form: &SettingsForm, moves_windows: bool) -> Vec<(PageView, Vec<Target>)> {
     form.sections
         .iter()
@@ -103,7 +103,6 @@ fn page(section: &SettingsSection) -> (PageView, Vec<Target>) {
     let (mut fields, mut targets): (Vec<_>, Vec<_>) = section
         .settings
         .iter()
-        .filter(|setting| !(general && setting.key == "menu_bar"))
         .map(|setting| {
             let field = FieldView {
                 kind: kind(&setting.kind),

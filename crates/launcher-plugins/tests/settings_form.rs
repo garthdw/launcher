@@ -38,8 +38,8 @@ fn a_setting_set_in_the_form_is_in_the_file_and_the_form_read_again()
 
     SettingsForm::read().set(&table(&["plugins", "repos"]), "org", "acme")?;
     SettingsForm::read().set(&table(&["window"]), "centre", "none")?;
-    SettingsForm::read().set(&table(&[]), "menu_bar", "true")?;
-    SettingsForm::read().set(&table(&[]), "menu_bar", "false")?;
+    SettingsForm::read().set(&table(&[]), "density", "compact")?;
+    SettingsForm::read().set(&table(&[]), "density", "comfortable")?;
 
     let text = fs::read_to_string(folder.path().join("config.toml"))?;
     assert!(
@@ -51,7 +51,7 @@ fn a_setting_set_in_the_form_is_in_the_file_and_the_form_read_again()
         )
     );
     assert!(
-        text.contains("\n#menu_bar = false\n"),
+        text.contains("\n#density = \"comfortable\"\n"),
         "set back to its default:\n{text}"
     );
     assert!(text.contains("\ncentre = \"none\"\n"), "{text}");
@@ -89,8 +89,8 @@ fn a_setting_set_in_the_form_is_in_the_file_and_the_form_read_again()
         Some(SettingValue::String("none".into()))
     );
     assert_eq!(
-        value(&form, &[], "menu_bar"),
-        Some(SettingValue::Bool(false))
+        value(&form, &[], "density"),
+        Some(SettingValue::String("comfortable".into()))
     );
     Ok(())
 }
