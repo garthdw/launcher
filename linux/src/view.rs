@@ -118,7 +118,8 @@ unsafe extern "C" {
     fn view_show_menu(entries: *const Text, count: usize);
     fn view_copy(text: Text);
     fn view_alert(title: Text, detail: Text);
-    fn view_open(address: Text) -> bool;
+    fn view_open(address: Text, name: Text);
+    fn view_launch(app: Text);
 }
 
 /// What the user does in the view.
@@ -169,8 +170,10 @@ pub trait View {
     fn show_menu(&self, entries: &[String]);
     fn copy(&self, text: &str);
     fn alert(&self, title: &str, detail: &str);
-    /// Opens a file or web address in its default app; returns whether something took it.
-    fn open(&self, address: &str) -> bool;
+    /// Opens a file or web address in its default app, and says so if it can't, calling it `name`.
+    fn open(&self, address: &str, name: &str);
+    /// Launches the app of the `.desktop` file `app`, and says so if it can't.
+    fn launch(&self, app: &str);
     /// Selects a file in the file manager.
     fn reveal(&self, path: &Path);
     /// Has the panel refresh after `delay`, for a confirmation that's over then.
@@ -198,8 +201,38 @@ fn theme_names(icon: &Icon) -> &'static str {
     }
 }
 
-/// `icon` and the text it borrows, which must outlive it.
-fn raw_icon(icon: &Icon) -> RawIcon {
+/// The icon an app's `.desktop` file names, when `icon` is one's.
+fn app_icon(icon: &Icon) -> Option<(IconKind, String)> {
+    let Icon::File(file) = icon else {
+        return None;
+    };
+    if !is_desktop_entry(file) {
+        return None;
+    }
+    Some(match launcher_apps::desktop_entry_icon(file) {
+        Some(picture) if picture.starts_with('/') => (IconKind::Image, picture),
+        named => {
+            let named = named.unwrap_or_default();
+            (IconKind::Theme, format!("{named} application-x-executable"))
+        }
+    })
+}
+
+/// Whether `path` stands for an app, which it launches rather than opens.
+pub fn is_desktop_entry(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension == "desktop")
+}
+
+/// `icon`, or the one `app_icon` gave for it, and the text it borrows, which must outlive it.
+fn raw_icon(icon: &Icon, app_icon: Option<&(IconKind, String)>) -> RawIcon {
+    if let Some((kind, text)) = app_icon {
+        return RawIcon {
+            kind: *kind,
+            colour: 0,
+            text: Text::new(text),
+        };
+    }
     let path = |path: &Path| match path.to_str() {
         Some(path) => Text::new(path),
         None => {
@@ -340,9 +373,17 @@ impl View for QtView {
     }
 
     fn show_rows(&self, rows: &[Row], picked: usize) {
-        let rows: Vec<RawRow> = rows
+        let app_icons: Vec<_> = rows
             .iter()
             .map(|row| match row {
+                Row::Header(_) => None,
+                Row::Item { icon, .. } => app_icon(icon),
+            })
+            .collect();
+        let rows: Vec<RawRow> = rows
+            .iter()
+            .zip(&app_icons)
+            .map(|(row, app_icon)| match row {
                 Row::Header(name) => RawRow {
                     header: true,
                     muted: false,
@@ -364,7 +405,7 @@ impl View for QtView {
                     muted: *muted,
                     title: Text::new(title),
                     subtitle: Text::new(subtitle),
-                    icon: raw_icon(icon),
+                    icon: raw_icon(icon, app_icon.as_ref()),
                 },
             })
             .collect();
@@ -403,8 +444,12 @@ impl View for QtView {
         unsafe { view_alert(Text::new(title), Text::new(detail)) }
     }
 
-    fn open(&self, address: &str) -> bool {
-        unsafe { view_open(Text::new(address)) }
+    fn open(&self, address: &str, name: &str) {
+        unsafe { view_open(Text::new(address), Text::new(name)) }
+    }
+
+    fn launch(&self, app: &str) {
+        unsafe { view_launch(Text::new(app)) }
     }
 
     fn reveal(&self, path: &Path) {

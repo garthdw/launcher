@@ -1,5 +1,8 @@
 #include "view.h"
 
+#include <KIO/ApplicationLauncherJob>
+#include <KIO/OpenUrlJob>
+#include <KService>
 #include <KWindowEffects>
 #include <LayerShellQt/Window>
 
@@ -7,7 +10,6 @@
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
 #include <QClipboard>
-#include <QDesktopServices>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QImageReader>
@@ -1021,6 +1023,28 @@ private:
 
 Panel *panel = nullptr;
 
+void alert(const QString &title, const QString &detail)
+{
+    auto *box = new QMessageBox(QMessageBox::Warning, QStringLiteral("Launcher"), title, QMessageBox::Ok);
+    box->setInformativeText(detail);
+    box->setTextFormat(Qt::PlainText);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    // The panel still opens while it shows, and has to take keys.
+    box->setModal(false);
+    box->show();
+}
+
+// Starts a job that opens what the user knows as `name`, and says so in an alert if it can't.
+void startOpening(KJob *job, const QString &name)
+{
+    QObject::connect(job, &KJob::result, qApp, [name](KJob *job) {
+        if (job->error()) {
+            alert(QStringLiteral("Can't open %1").arg(name), job->errorString());
+        }
+    });
+    job->start();
+}
+
 } // namespace
 
 void view_create(Handlers handlers)
@@ -1044,6 +1068,8 @@ void view_create(Handlers handlers)
     application->setApplicationDisplayName(QStringLiteral("Launcher"));
     application->setDesktopFileName(QStringLiteral("dev.dewet.launcher"));
     application->setQuitOnLastWindowClosed(false);
+    // Else a KDE job that ends, such as one that opened a file, ends the launcher.
+    application->setQuitLockEnabled(false);
     // KWin says whether it can blur only once asked, and the first opening needs the answer.
     KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind);
     if (const auto *wayland = application->nativeInterface<QNativeInterface::QWaylandApplication>()) {
@@ -1134,16 +1160,17 @@ void view_copy(Text text)
 
 void view_alert(Text title, Text detail)
 {
-    auto *alert = new QMessageBox(QMessageBox::Warning, QStringLiteral("Launcher"), string(title), QMessageBox::Ok);
-    alert->setInformativeText(string(detail));
-    alert->setTextFormat(Qt::PlainText);
-    alert->setAttribute(Qt::WA_DeleteOnClose);
-    // The panel still opens while it shows, and has to take keys.
-    alert->setModal(false);
-    alert->show();
+    alert(string(title), string(detail));
 }
 
-bool view_open(Text address)
+void view_launch(Text app)
 {
-    return QDesktopServices::openUrl(QUrl(string(address)));
+    const KService::Ptr service(new KService(string(app)));
+    startOpening(new KIO::ApplicationLauncherJob(service), service->name());
+}
+
+void view_open(Text address, Text name)
+{
+    // `QDesktopServices` can't tell when nothing opened: it only hands the address to the portal.
+    startOpening(new KIO::OpenUrlJob(QUrl(string(address))), string(name));
 }

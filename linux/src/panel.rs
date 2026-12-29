@@ -10,7 +10,7 @@ use launcher_plugins::Launcher;
 use crate::bus::Request;
 use crate::hotkeys::{Binding, Hotkeys};
 use crate::html;
-use crate::view::{Command, Event, Row, View};
+use crate::view::{Command, Event, Row, View, is_desktop_entry};
 
 /// The id of the hotkey that opens the panel.
 const OPEN: &str = "open";
@@ -184,7 +184,7 @@ impl<V: View> Panel<V> {
                 }
             }
             Event::LinkOpened(address) => {
-                self.open(&address, "the link");
+                self.view.open(&address, "the link");
                 self.clear_and_hide();
             }
             Event::Focused => {
@@ -434,17 +434,29 @@ impl<V: View> Panel<V> {
                 self.view.copy(text);
                 true
             }
+            Action::Open(path) if is_desktop_entry(path) => match path.to_str() {
+                Some(app) => {
+                    self.view.launch(app);
+                    true
+                }
+                None => {
+                    log!("can't launch {}, whose name isn't UTF-8", path.display());
+                    false
+                }
+            },
             Action::Open(path) => self.open_file(path),
             Action::Reveal(path) => {
                 self.view.reveal(path);
                 true
             }
             Action::OpenUrl(address) => {
-                // The host only: the rest can be a search, and the log is kept on disk.
+                // The host only: the rest can be a long search.
                 let host = url::Url::parse(address)
                     .ok()
                     .and_then(|url| url.host_str().map(str::to_owned));
-                self.open(address, host.as_deref().unwrap_or("the web address"))
+                self.view
+                    .open(address, host.as_deref().unwrap_or("the web address"));
+                true
             }
             Action::OpenSettings(_) => {
                 self.open_settings_file();
@@ -458,22 +470,16 @@ impl<V: View> Panel<V> {
 
     fn open_file(&mut self, path: &Path) -> bool {
         match url::Url::from_file_path(path) {
-            Ok(address) => self.open(address.as_str(), &path.display().to_string()),
+            Ok(address) => {
+                self.view
+                    .open(address.as_str(), &path.display().to_string());
+                true
+            }
             Err(()) => {
                 log!("can't open {}, which isn't a full path", path.display());
                 false
             }
         }
-    }
-
-    /// Opens a file or web address, called `name` in messages.
-    fn open(&mut self, address: &str, name: &str) -> bool {
-        let opened = self.view.open(address);
-        if !opened {
-            log!("can't open {name}");
-            self.alert(&format!("Can't open {name}"), "No app opened it.");
-        }
-        opened
     }
 
     /// Opens the config file in its editor, writing it first when there's none.

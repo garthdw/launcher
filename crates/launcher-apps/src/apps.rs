@@ -1,8 +1,6 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
-use std::fs;
 use std::hash::Hash;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
@@ -14,6 +12,18 @@ use launcher_core::{
     Action, Icon, Item, Plugin, ResultsChanged, config_directory, log, read_if_there, write_whole,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+
+#[cfg(any(target_os = "macos", test))]
+mod bundles;
+#[cfg(not(target_os = "macos"))]
+mod desktop_entries;
+
+#[cfg(target_os = "macos")]
+use bundles::Bundles as Platform;
+#[cfg(not(target_os = "macos"))]
+use desktop_entries::DesktopEntries as Platform;
+#[cfg(not(target_os = "macos"))]
+pub use desktop_entries::icon as desktop_entry_icon;
 
 pub const NAME: &str = "Apps";
 const MAX_RESULTS: usize = 8;
@@ -30,9 +40,6 @@ const MAX_SETTLE: Duration = Duration::from_secs(3);
 /// Two word starts' worth: frecency reorders close matches but can't overturn a much better one.
 const MAX_FRECENCY_BONUS: i32 = 24;
 
-/// Where a bundle keeps the apps it offers as its own, such as Xcode's Instruments.
-const OFFERED: &str = "Contents/Applications";
-
 const HOUR: u64 = 60 * 60;
 const DAY: u64 = 24 * HOUR;
 const WEEK: u64 = 7 * DAY;
@@ -41,6 +48,22 @@ const WEEK: u64 = 7 * DAY;
 struct App {
     name: String,
     path: PathBuf,
+}
+
+/// How a platform keeps its apps.
+trait Source {
+    /// The folders it installs apps into.
+    fn folders() -> Vec<PathBuf>;
+
+    /// The apps in `folders`, as `distinguish` gives them; `None` if `cancelled` says so between
+    /// apps.
+    fn scan(folders: &[PathBuf], cancelled: &dyn Fn() -> bool) -> Option<Vec<App>>;
+
+    /// What tells `app` from another of its name, if anything still does.
+    fn subtitle(app: &App) -> String;
+
+    /// Whether a change at `path`, inside one of the folders, can change what `scan` finds.
+    fn matters(path: &Path) -> bool;
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -156,7 +179,7 @@ fn record<Key: Remembered>(usage: &mut HashMap<Key, Usage>, key: Key, now: u64) 
     }
 }
 
-/// Searches application bundles by name, ranked by match quality and frecency.
+/// Searches installed apps by name, ranked by match quality and frecency.
 pub struct Apps {
     /// The index thread holds it weakly, and stops once it's dropped. Each scan replaces it
     /// whole, so a panic while it's locked can't leave it half-written: it's used even poisoned.
@@ -177,21 +200,21 @@ impl Apps {
         if history_folder.is_none() {
             log!("no home folder, so apps are ranked without frecency");
         }
-        Self::watching(app_folders(), history_folder, changed)
+        Self::watching::<Platform>(Platform::folders(), history_folder, changed)
     }
 
     /// Without a `history_folder`, apps are ranked by match alone.
-    fn watching(
+    fn watching<Installed: Source>(
         roots: Vec<PathBuf>,
         history_folder: Option<PathBuf>,
         changed: ResultsChanged,
     ) -> Self {
-        Self::indexing(roots, history_folder, changed, watch)
+        Self::indexing::<Installed>(roots, history_folder, changed, watch::<Installed>)
     }
 
     /// Rescans after each burst of changes, which the plugin sends when the panel opens, and the
     /// watcher `watch` makes, if any, once `keep_index` has it watch the roots.
-    fn indexing(
+    fn indexing<Installed: Source>(
         roots: Vec<PathBuf>,
         history_folder: Option<PathBuf>,
         changed: ResultsChanged,
@@ -199,7 +222,6 @@ impl Apps {
     ) -> Self {
         let (changes, receiver) = mpsc::channel();
         let watcher = watch(changes.clone()).map(|watcher| Arc::new(Mutex::new(watcher)));
-        let roots: Vec<PathBuf> = roots.iter().map(|root| resolve(root)).collect();
         let history = history_folder
             .as_deref()
             .map(History::load)
@@ -211,7 +233,7 @@ impl Apps {
             let index = Arc::downgrade(&index);
             let watcher = watcher.as_ref().map_or_else(Weak::new, Arc::downgrade);
             move || {
-                keep_index(&index, &roots, &watcher, &receiver, &*changed);
+                keep_index::<Installed>(&index, &roots, &watcher, &receiver, &*changed);
             }
         });
         Self {
@@ -236,11 +258,7 @@ impl Plugin for Apps {
             .take(MAX_RESULTS)
             .map(|(app, relevance)| Item {
                 title: app.name.clone(),
-                subtitle: app
-                    .path
-                    .parent()
-                    .map(|folder| folder.display().to_string())
-                    .unwrap_or_default(),
+                subtitle: Platform::subtitle(app),
                 icon: Icon::File(app.path.clone()),
                 action: Action::Open(app.path.clone()),
                 has_detail: false,
@@ -318,28 +336,10 @@ impl Drop for Saver {
     }
 }
 
-/// The folders macOS installs apps into. Linux will index `.desktop` files instead.
-fn app_folders() -> Vec<PathBuf> {
-    if !cfg!(target_os = "macos") {
-        return Vec::new();
-    }
-    let mut roots = vec![
-        PathBuf::from("/Applications"),
-        PathBuf::from("/System/Applications"),
-        PathBuf::from("/System/Applications/Utilities"),
-        // Keychain Access, Archive Utility and Directory Utility, among others.
-        PathBuf::from("/System/Library/CoreServices/Applications"),
-    ];
-    if let Some(home) = std::env::home_dir() {
-        roots.push(home.join("Applications"));
-    }
-    roots
-}
-
 /// Rescans after each burst of changes, until `index` or every sender is dropped, when it returns
 /// `None`. Each root is watched from the first scan that finds it (`~/Applications` often doesn't
 /// exist), before that scan, so an app added in between is still caught.
-fn keep_index(
+fn keep_index<Installed: Source>(
     index: &Weak<Mutex<Vec<App>>>,
     roots: &[PathBuf],
     watcher: &Weak<Mutex<RecommendedWatcher>>,
@@ -363,7 +363,7 @@ fn keep_index(
             }
         }
         // Scan before locking: `query` takes the same lock on every keystroke.
-        let apps = scan(roots, &|| index.strong_count() == 0)?;
+        let apps = Installed::scan(roots, &|| index.strong_count() == 0)?;
         let index = index.upgrade()?;
         let mut current = index.lock().unwrap_or_else(PoisonError::into_inner);
         // Updates write inside bundles in bursts that change nothing here, and every call
@@ -386,10 +386,12 @@ fn keep_index(
     }
 }
 
-/// A watcher that tells `changes` of bundles appearing or going away; `keep_index` adds the roots.
-fn watch(changes: Sender<()>) -> Option<RecommendedWatcher> {
+/// A watcher that tells `changes` of apps appearing or going away; `keep_index` adds the roots.
+fn watch<Installed: Source>(changes: Sender<()>) -> Option<RecommendedWatcher> {
     let handler = move |result: notify::Result<notify::Event>| match result {
-        Ok(event) if event.paths.iter().any(|path| changes_index(path)) => {
+        // Linux reports even files being read, as a scan does, which would lead to another.
+        Ok(event) if event.kind.is_access() => {}
+        Ok(event) if event.paths.iter().any(|path| Installed::matters(path)) => {
             if changes.send(()).is_err() {
                 log!("the app index thread stopped; ignoring folder changes");
             }
@@ -402,76 +404,6 @@ fn watch(changes: Sender<()>) -> Option<RecommendedWatcher> {
             log!("can't watch app folders, so new apps show once the panel opens: {error}")
         })
         .ok()
-}
-
-/// Resolves symlinks in the part of `path` that exists, since watchers report resolved paths
-/// (`/private/var/…` for `/var/…`) and events are matched against the roots by prefix.
-fn resolve(path: &Path) -> PathBuf {
-    path.ancestors()
-        .find_map(|ancestor| {
-            let rest = path.strip_prefix(ancestor).ok()?;
-            Some(fs::canonicalize(ancestor).ok()?.join(rest))
-        })
-        .unwrap_or_else(|| path.to_path_buf())
-}
-
-/// Apps write inside their own bundles (updates, caches), which changes nothing here, unless it's
-/// where they offer apps of their own.
-fn changes_index(path: &Path) -> bool {
-    let Some(bundle) = path.ancestors().skip(1).find(|path| is_bundle(path)) else {
-        return true;
-    };
-    let offered = bundle.join(OFFERED);
-    path == offered || path.parent() == Some(&offered)
-}
-
-fn is_bundle(path: &Path) -> bool {
-    path.extension().is_some_and(|extension| extension == "app")
-}
-
-/// Finder's name for the app: localized, and often not the bundle's file name ("Find My" for
-/// `FindMy.app`). Info.plist names don't match Finder's either, so ask the system.
-#[cfg(target_os = "macos")]
-fn localized_name(path: &Path) -> Option<String> {
-    use std::ffi::c_void;
-    use std::ptr::{self, NonNull};
-
-    use objc2_core_foundation::{CFRetained, CFString, CFType, CFURL, kCFURLLocalizedNameKey};
-
-    let url = CFURL::from_file_path(path)?;
-    let mut name: *const CFType = ptr::null();
-    // SAFETY: the key is CoreFoundation's own constant, and on success `name` holds a +1 retained
-    // CFString, which `CFRetained::from_raw` takes ownership of.
-    let found = unsafe {
-        url.resource_property_for_key(
-            kCFURLLocalizedNameKey,
-            (&raw mut name).cast::<c_void>(),
-            ptr::null_mut(),
-        )
-    };
-    if !found {
-        return None;
-    }
-    let name = unsafe { CFRetained::from_raw(NonNull::new(name.cast_mut())?) };
-    let name = name.downcast::<CFString>().ok()?;
-    // The name keeps `.app` when the user has chosen to show all extensions.
-    let name = name.to_string();
-    Some(name.strip_suffix(".app").map(str::to_owned).unwrap_or(name))
-}
-
-#[cfg(not(target_os = "macos"))]
-fn localized_name(_path: &Path) -> Option<String> {
-    None
-}
-
-/// `None` if `cancelled` says so between bundles.
-fn scan(roots: &[PathBuf], cancelled: &dyn Fn() -> bool) -> Option<Vec<App>> {
-    let mut apps = Vec::new();
-    for root in roots {
-        // One level of plain folders, for vendor folders such as `/Applications/Adobe …/`.
-        collect_apps(root, 1, &mut apps, cancelled)?;
-    }
-    Some(distinguish(apps))
 }
 
 /// `apps` in name order, without the copies overlapping roots find twice. Finder can give
@@ -495,53 +427,6 @@ fn distinguish(mut apps: Vec<App>) -> Vec<App> {
     }
     apps.sort();
     apps
-}
-
-fn collect_apps(
-    folder: &Path,
-    depth: usize,
-    apps: &mut Vec<App>,
-    cancelled: &dyn Fn() -> bool,
-) -> Option<()> {
-    let entries = match fs::read_dir(folder) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Some(()),
-        Err(error) => {
-            log!("can't list {}: {error}", folder.display());
-            return Some(());
-        }
-    };
-    for entry in entries {
-        if cancelled() {
-            return None;
-        }
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(error) => {
-                log!("can't list {}: {error}", folder.display());
-                continue;
-            }
-        };
-        // Updaters stage hidden copies (`.Foo.app`) next to the real bundle.
-        if entry.file_name().as_encoded_bytes().starts_with(b".") {
-            continue;
-        }
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-        if is_bundle(&path)
-            && let Some(name) = localized_name(&path)
-                .or_else(|| Some(path.file_stem()?.to_string_lossy().into_owned()))
-        {
-            let offered = path.join(OFFERED);
-            apps.push(App { name, path });
-            collect_apps(&offered, 0, apps, cancelled)?;
-        } else if depth > 0 {
-            collect_apps(&path, depth - 1, apps, cancelled)?;
-        }
-    }
-    Some(())
 }
 
 /// Matching apps, best first, with their relevance. Ties keep the index's name order.
@@ -625,6 +510,9 @@ fn serialize_usage<Key: Remembered>(usage: &HashMap<Key, Usage>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bundles::Bundles;
+    use std::fs;
+    use std::io;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     fn apps(names: &[&str]) -> Vec<App> {
@@ -722,7 +610,7 @@ mod tests {
     /// after a change under load, as while other tests create thousands of folders, so only
     /// `app_folders_created_later_are_watched` goes through it.
     fn fed(root: &Path, changed: ResultsChanged) -> Apps {
-        Apps::indexing(vec![root.to_path_buf()], None, changed, |_| None)
+        Apps::indexing::<Bundles>(vec![root.to_path_buf()], None, changed, |_| None)
     }
 
     fn eventually_within(timeout: Duration, mut condition: impl FnMut() -> bool) -> bool {
@@ -897,7 +785,7 @@ mod tests {
     #[test]
     fn opening_records_usage() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
-        let mut plugin = Apps::watching(Vec::new(), Some(folder.path().into()), quiet());
+        let mut plugin = Apps::watching::<Bundles>(Vec::new(), Some(folder.path().into()), quiet());
         let safari = Path::new("/Applications/Safari.app");
         let open = Action::Open(safari.into());
         plugin.ran("saf", &open);
@@ -914,85 +802,6 @@ mod tests {
                 && count(saved.picked.get(&picks("saf"))) == Some(2)
                 && count(saved.picked.get(&picks("web"))) == Some(1)
         }));
-        Ok(())
-    }
-
-    #[test]
-    #[cfg(target_os = "macos")]
-    fn apps_take_finders_name() -> io::Result<()> {
-        // Finder shows "Find My" or a translation, never the bundle's file name.
-        let path = Path::new("/System/Applications/FindMy.app");
-        let apps = scan_all(&[PathBuf::from("/System/Applications")])?;
-        let name = apps
-            .iter()
-            .find(|app| app.path == path)
-            .map(|app| &app.name);
-        assert!(
-            name.is_some_and(|name| name != "FindMy"),
-            "FindMy.app scanned as {name:?}"
-        );
-        Ok(())
-    }
-
-    #[test]
-    #[cfg(target_os = "macos")]
-    fn keychain_access_is_found() -> io::Result<()> {
-        let path = Path::new("/System/Library/CoreServices/Applications/Keychain Access.app");
-        let apps = scan_all(&app_folders())?;
-        assert!(apps.iter().any(|app| app.path == path));
-        Ok(())
-    }
-
-    fn scan_all(roots: &[PathBuf]) -> io::Result<Vec<App>> {
-        scan(roots, &|| false).ok_or_else(|| io::Error::other("a scan nothing cancelled stopped"))
-    }
-
-    #[test]
-    fn scan_finds_bundles_one_folder_deep() -> io::Result<()> {
-        let root = tempfile::tempdir()?;
-        for folder in [
-            "Safari.app/Contents/Helper.app",
-            "Vendor/Tool.app",
-            "Vendor/Deeper/Hidden.app",
-            "Not An App",
-            ".Safari Update.app",
-        ] {
-            fs::create_dir_all(root.path().join(folder))?;
-        }
-        fs::write(root.path().join("notes.app"), "not a bundle")?;
-        let names = |roots: &[PathBuf]| -> io::Result<Vec<String>> {
-            Ok(scan_all(roots)?.into_iter().map(|app| app.name).collect())
-        };
-        let missing = root.path().join("missing");
-        assert_eq!(
-            names(&[root.path().to_path_buf(), missing])?,
-            ["Safari", "Tool"]
-        );
-        // `/System/Applications/Utilities` is a root and inside one.
-        let vendor = root.path().join("Vendor");
-        assert_eq!(
-            names(&[root.path().to_path_buf(), vendor])?,
-            ["Hidden", "Safari", "Tool"]
-        );
-        assert_eq!(scan(&[root.path().to_path_buf()], &|| true), None);
-        Ok(())
-    }
-
-    #[test]
-    fn apps_a_bundle_offers_are_found() -> io::Result<()> {
-        let root = tempfile::tempdir()?;
-        for folder in [
-            "Xcode.app/Contents/Applications/Instruments.app",
-            "Xcode.app/Contents/Library/Agent.app",
-            "Vendor/Suite.app/Contents/Applications/Tool.app",
-        ] {
-            fs::create_dir_all(root.path().join(folder))?;
-        }
-        let names: Vec<String> = scan_all(&[root.path().to_path_buf()])?
-            .into_iter()
-            .map(|app| app.name)
-            .collect();
-        assert_eq!(names, ["Instruments", "Suite", "Tool", "Xcode"]);
         Ok(())
     }
 
@@ -1021,19 +830,6 @@ mod tests {
             ],
             "an app found twice is one app, and copies in two folders keep Finder's name"
         );
-    }
-
-    #[test]
-    fn ignores_changes_inside_bundles_but_for_apps_they_offer() {
-        let changes = |path: &str| changes_index(&Path::new("/Applications").join(path));
-        assert!(changes("Safari.app"));
-        assert!(changes("Vendor"));
-        assert!(!changes("Safari.app/Contents/Info.plist"));
-        assert!(changes("Xcode.app/Contents/Applications"));
-        assert!(changes("Xcode.app/Contents/Applications/Instruments.app"));
-        assert!(!changes(
-            "Xcode.app/Contents/Applications/Instruments.app/Contents/Info.plist"
-        ));
     }
 
     #[test]
@@ -1106,7 +902,7 @@ mod tests {
         });
         // The index thread holds the only other reference.
         let running = Arc::downgrade(&changed);
-        drop(Apps::watching(
+        drop(Apps::watching::<Bundles>(
             vec![root.path().to_path_buf()],
             None,
             changed,
@@ -1122,8 +918,8 @@ mod tests {
     #[test]
     fn app_folders_created_later_are_watched() -> io::Result<()> {
         let home = tempfile::tempdir()?;
-        let applications = home.path().join("Applications");
-        let mut plugin = Apps::watching(vec![applications.clone()], None, quiet());
+        let applications = bundles::resolve(home.path()).join("Applications");
+        let mut plugin = Apps::watching::<Bundles>(vec![applications.clone()], None, quiet());
         fs::create_dir_all(applications.join("Zed.app"))?;
         plugin.shown();
         assert!(eventually(|| titles(&mut plugin, "zed") == ["Zed"]));
@@ -1137,6 +933,22 @@ mod tests {
             found = eventually_within(delivery, || titles(&mut plugin, "kiwi") == ["Kiwi"]);
         }
         assert!(found, "a folder that appears is watched");
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn reading_an_entry_doesnt_cause_a_rescan() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let entry = folder.path().join("kate.desktop");
+        fs::write(&entry, "")?;
+        let (sender, changes) = mpsc::channel();
+        let mut watcher = watch::<Platform>(sender).ok_or("no watcher")?;
+        watcher.watch(folder.path(), RecursiveMode::Recursive)?;
+        fs::read(&entry)?;
+        assert!(changes.recv_timeout(Duration::from_millis(300)).is_err());
+        fs::write(&entry, "[Desktop Entry]")?;
+        changes.recv_timeout(Duration::from_secs(5))?;
         Ok(())
     }
 
@@ -1168,7 +980,7 @@ mod tests {
     #[test]
     fn opening_trims_an_overfull_history_to_the_cap() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
-        let mut plugin = Apps::watching(Vec::new(), Some(folder.path().into()), quiet());
+        let mut plugin = Apps::watching::<Bundles>(Vec::new(), Some(folder.path().into()), quiet());
         plugin.history.opened = (0..MAX_REMEMBERED * 2)
             .map(|index| {
                 let path = PathBuf::from(format!("/Applications/{index}.app"));
@@ -1183,7 +995,7 @@ mod tests {
     #[test]
     fn opening_a_new_app_when_full_keeps_it() -> io::Result<()> {
         let folder = tempfile::tempdir()?;
-        let mut plugin = Apps::watching(Vec::new(), Some(folder.path().into()), quiet());
+        let mut plugin = Apps::watching::<Bundles>(Vec::new(), Some(folder.path().into()), quiet());
         let now = now();
         plugin.history.opened = (0..MAX_REMEMBERED)
             .map(|index| {
@@ -1207,7 +1019,8 @@ mod tests {
         let safari = PathBuf::from("/Applications/Safari.app");
         // As when settings turn apps off and straight back on.
         for opens in 1..=20 {
-            let mut plugin = Apps::watching(Vec::new(), Some(folder.path().into()), quiet());
+            let mut plugin =
+                Apps::watching::<Bundles>(Vec::new(), Some(folder.path().into()), quiet());
             plugin.ran("saf", &Action::Open(safari.clone()));
             drop(plugin);
             let saved = History::load(folder.path());

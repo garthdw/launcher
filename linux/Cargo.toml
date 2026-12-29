@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 dbus.workspace = true
+launcher-apps.workspace = true
 launcher-config.workspace = true
 launcher-core.workspace = true
 launcher-marketplace.workspace = true

@@ -108,6 +108,8 @@ void view_close_detail();
 void view_show_menu(const Text *entries, size_t count);
 void view_copy(Text text);
 void view_alert(Text title, Text detail);
-// Opens a file or web address in its default app; returns whether something took it.
-bool view_open(Text address);
+// Opens a file or web address in its default app, and says in an alert if it can't open `name`.
+void view_open(Text address, Text name);
+// Launches the app of the `.desktop` file `app`, and says so in an alert if it can't.
+void view_launch(Text app);
 }

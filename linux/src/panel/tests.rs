@@ -69,9 +69,11 @@ impl View for Recorder {
     fn alert(&self, title: &str, _detail: &str) {
         self.add(format!("alert {title}"));
     }
-    fn open(&self, address: &str) -> bool {
-        self.add(format!("open {address}"));
-        !address.contains("nowhere")
+    fn open(&self, address: &str, name: &str) {
+        self.add(format!("open {address} as {name}"));
+    }
+    fn launch(&self, app: &str) {
+        self.add(format!("launch {app}"));
     }
     fn reveal(&self, path: &Path) {
         self.add(format!("reveal {}", path.display()));
@@ -105,7 +107,7 @@ impl Plugin for Kinds {
         vec![
             item("copy", Action::Copy("4".into())),
             item("open", Action::Open("/a b".into())),
-            item("lost", Action::OpenUrl("https://nowhere.example/".into())),
+            item("web", Action::OpenUrl("https://example.com/?q=a".into())),
             item(
                 "restart",
                 Action::Confirm {
@@ -181,21 +183,40 @@ fn copying_sets_the_clipboard_while_the_panel_still_has_the_focus() {
 }
 
 #[test]
-fn only_what_opened_counts_as_run() {
+fn only_what_could_be_opened_counts_as_run() {
     let mut fixture = Fixture::new();
     let calls = fixture.after([Event::Clicked(1)]);
     assert!(
-        calls.contains(&"open file:///a%20b".to_owned()),
+        calls.contains(&"open file:///a%20b as /a b".to_owned()),
         "{calls:?}"
     );
     assert_eq!(fixture.ran(), [Action::Open("/a b".into())]);
     let mut fixture = Fixture::new();
+    fixture.panel.items[1].item.action = Action::Open("a b".into());
+    fixture.after([Event::Clicked(1)]);
+    assert_eq!(fixture.ran(), []);
+}
+
+#[test]
+fn a_web_address_is_named_by_its_host() {
+    let mut fixture = Fixture::new();
     let calls = fixture.after([Event::Clicked(2)]);
     assert!(
-        calls.contains(&"alert Can't open nowhere.example".to_owned()),
+        calls.contains(&"open https://example.com/?q=a as example.com".to_owned()),
         "{calls:?}"
     );
-    assert_eq!(fixture.ran(), []);
+}
+
+#[test]
+fn an_app_is_launched_rather_than_opened() {
+    let mut fixture = Fixture::new();
+    fixture.panel.items[1].item.action = Action::Open("/apps/kate.desktop".into());
+    let calls = fixture.after([Event::Clicked(1)]);
+    assert!(
+        calls.contains(&"launch /apps/kate.desktop".to_owned()),
+        "{calls:?}"
+    );
+    assert_eq!(fixture.ran(), [Action::Open("/apps/kate.desktop".into())]);
 }
 
 #[test]
