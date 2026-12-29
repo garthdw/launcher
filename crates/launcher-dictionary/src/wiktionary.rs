@@ -4,19 +4,20 @@
 use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use launcher_core::html::{Piece, pieces};
 use launcher_core::markdown::escape;
-use launcher_core::{Section, cache_directory};
+use launcher_core::{Section, cache_directory, log, read_if_there, write_whole, written_within};
+use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
 use crate::stardict::{self, Match};
 use crate::{Entry, LookedUp, Source};
 
-/// Always the latest, so there's no hash to check it against. It's only ever read as text.
+/// Always the latest, so no hash of it can be pinned here. It's only ever read as text.
 const URL: &str = "https://www.reader-dict.com/file/en/dict-en-en-noetym.zip";
 const DOWNLOAD: &str = "Wiktionary in English · 53 MB";
 /// Its license asks for the credit.
@@ -25,6 +26,15 @@ const CREDIT: &str = "[Wiktionary](https://en.wiktionary.org), packed by \
     [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)";
 /// Its folder in the cache.
 const FOLDER: &str = "wiktionary-en";
+/// The response header with the archive's SHA-256, which tells a new one from ours. The server
+/// sends no `ETag`.
+const HASH_HEADER: &str = "checksum-sha256";
+/// In the dictionary's folder, the hash of the archive it came from.
+const VERSION_FILE: &str = "version";
+/// Beside it, the hash of the server's archive when last asked, or nothing if it never answered.
+/// The file's age is how long ago that was.
+const LATEST_FILE: &str = "latest";
+const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// The archive's size and each file's once unpacked, at most.
 const SIZE_LIMIT: u64 = 256 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -69,27 +79,109 @@ impl Source for Wiktionary {
             .and_then(|()| tempfile::tempdir_in(parent))
             .map_err(|error| format!("can't write to {}: {error}", parent.display()))?;
         let archive = staging.path().join("archive.zip");
-        fetch(&archive)?;
-        let new = staging.path().join(FOLDER);
+        let version = fetch(&archive)?;
+        let new = staging.path().join("new");
         File::open(&archive)
             .and_then(|archive| unpack(archive, &new))
-            .and_then(|()| fs::rename(&new, folder))
+            .and_then(|()| fs::write(new.join(VERSION_FILE), version))
+            .and_then(|()| replace(folder, &new, &staging.path().join("old")))
             .map_err(|error| error.to_string())
+    }
+
+    fn update(&self) -> Option<&'static str> {
+        let folder = self.folder.as_deref().filter(|path| path.is_dir())?;
+        outdated(folder, latest)
+            .unwrap_or_else(|problem| {
+                log!("can't check for a newer dictionary: {problem}");
+                false
+            })
+            .then_some(DOWNLOAD)
     }
 }
 
-/// Downloads to a file, as the archive would take 53 MB of memory.
-fn fetch(archive: &Path) -> Result<(), String> {
+/// Whether the server has another archive than the one `folder` came from. Calls `ask` for its hash
+/// at most once a day, even if that fails.
+fn outdated(folder: &Path, ask: impl FnOnce() -> Result<String, String>) -> Result<bool, String> {
+    let path = folder.join(LATEST_FILE);
+    let mut latest = read_if_there(&path)?.unwrap_or_default();
+    if !written_within(&path, CHECK_EVERY) {
+        let asked = ask();
+        if let Ok(hash) = &asked {
+            latest.clone_from(hash);
+        }
+        write_whole(&path, &latest)
+            .map_err(|error| format!("can't write {}: {error}", path.display()))?;
+        asked?;
+    }
+    Ok(!latest.is_empty() && read_if_there(&folder.join(VERSION_FILE))?.as_ref() != Some(&latest))
+}
+
+/// The hash of the server's archive.
+fn latest() -> Result<String, String> {
+    let response = attohttpc::head(URL)
+        .timeout(CONNECT_TIMEOUT)
+        .send()
+        .and_then(|response| response.error_for_status())
+        .map_err(|error| error.to_string())?;
+    hash_header(&response).ok_or_else(|| format!("no {HASH_HEADER} in the response"))
+}
+
+fn hash_header(response: &attohttpc::Response) -> Option<String> {
+    let value = response.headers().get(HASH_HEADER)?.to_str().ok()?;
+    Some(value.to_ascii_lowercase())
+}
+
+/// Puts `new` at `folder`, moving what's there to `old`, or back if that fails.
+fn replace(folder: &Path, new: &Path, old: &Path) -> io::Result<()> {
+    let replaces = folder.exists();
+    if replaces {
+        fs::rename(folder, old)?;
+    }
+    fs::rename(new, folder).or_else(|error| {
+        if replaces {
+            fs::rename(old, folder)?;
+        }
+        Err(error)
+    })
+}
+
+/// Downloads to a file, as the archive would take 53 MB of memory, and gives its hash.
+fn fetch(archive: &Path) -> Result<String, String> {
     let response = attohttpc::get(URL)
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(DOWNLOAD_TIMEOUT)
         .send()
         .and_then(|response| response.error_for_status())
         .map_err(|error| error.to_string())?;
-    File::create(archive)
-        .and_then(|mut file| io::copy(&mut response.take(SIZE_LIMIT), &mut file))
-        .map(drop)
-        .map_err(|error| error.to_string())
+    let expected = hash_header(&response);
+    let hash = File::create(archive)
+        .and_then(|file| copy_hashed(response.take(SIZE_LIMIT), file))
+        .map_err(|error| error.to_string())?;
+    if expected.is_some_and(|expected| expected != hash) {
+        return Err("the download is damaged".into());
+    }
+    Ok(hash)
+}
+
+/// Copies `from` to `to`, and gives the SHA-256 of it in hex.
+fn copy_hashed(mut from: impl Read, mut to: impl Write) -> io::Result<String> {
+    let mut hasher = Sha256::new();
+    let mut buffer = [0; 16 * 1024];
+    loop {
+        let read = match from.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => buffer.get(..read).unwrap_or_default(),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        hasher.update(read);
+        to.write_all(read)?;
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
 }
 
 /// Puts the dictionary in `archive` in a new folder at `folder`.
@@ -336,6 +428,66 @@ mod tests {
             folder: Some(folder.path().into()),
         };
         Ok((folder, source))
+    }
+
+    #[test]
+    fn asks_for_the_latest_once_a_day_even_if_that_fails() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let folder = tempfile::tempdir()?;
+        let folder = folder.path();
+        let not_again = || -> Result<String, String> { panic!("asked again") };
+        let a_day_passes = || -> io::Result<()> {
+            File::options()
+                .write(true)
+                .open(folder.join(LATEST_FILE))?
+                .set_modified(std::time::SystemTime::now() - CHECK_EVERY)
+        };
+        fs::write(folder.join(VERSION_FILE), "one")?;
+        assert_eq!(
+            outdated(folder, || Err("offline".into())),
+            Err("offline".into())
+        );
+        assert_eq!(outdated(folder, not_again), Ok(false));
+        a_day_passes()?;
+        assert_eq!(outdated(folder, || Ok("one".into())), Ok(false));
+        assert_eq!(outdated(folder, not_again), Ok(false));
+        a_day_passes()?;
+        assert_eq!(outdated(folder, || Ok("two".into())), Ok(true));
+        assert_eq!(outdated(folder, not_again), Ok(true), "until it's updated");
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_dictionary_replaces_the_old_or_leaves_it() -> io::Result<()> {
+        let parent = tempfile::tempdir()?;
+        let path = |name: &str| parent.path().join(name);
+        fs::create_dir(path("new"))?;
+        fs::write(path("new").join(VERSION_FILE), "one")?;
+        replace(&path("folder"), &path("new"), &path("old"))?;
+        assert!(replace(&path("folder"), &path("missing"), &path("old")).is_err());
+        assert_eq!(
+            fs::read_to_string(path("folder").join(VERSION_FILE))?,
+            "one"
+        );
+        fs::create_dir(path("new"))?;
+        fs::write(path("new").join(VERSION_FILE), "two")?;
+        replace(&path("folder"), &path("new"), &path("old"))?;
+        assert_eq!(
+            fs::read_to_string(path("folder").join(VERSION_FILE))?,
+            "two"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn hashes_what_it_copies() -> io::Result<()> {
+        let mut copied = Vec::new();
+        assert_eq!(
+            copy_hashed(&b"abc"[..], &mut copied)?,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(copied, b"abc");
+        Ok(())
     }
 
     fn look_up(source: &Wiktionary, word: &str) -> Vec<Entry> {

@@ -30,6 +30,12 @@ trait Source: Send + Sync {
         Err("there's nothing to download".into())
     }
 
+    /// What to download, when there's a newer dictionary than the one `look_up` reads. Can take a
+    /// while, as it may ask a server.
+    fn update(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Opens `word` in the system's own dictionary.
     fn address(&self, _word: &str) -> Option<String> {
         None
@@ -99,6 +105,10 @@ struct State {
     downloading: bool,
     /// Why the last download failed.
     download_problem: Option<String>,
+    /// Whether the source was asked for an update since the panel opened.
+    checked: bool,
+    /// What an update would download.
+    update: Option<&'static str>,
 }
 
 impl Shared {
@@ -141,10 +151,21 @@ impl Shared {
         {
             let mut state = self.state();
             state.downloading = false;
+            if downloaded.is_ok() {
+                state.update = None;
+            }
             state.download_problem = downloaded.err();
             state.answered = None;
         }
         (self.changed)();
+    }
+
+    fn check(&self) {
+        let update = self.source.update();
+        if update.is_some() {
+            self.state().update = update;
+            (self.changed)();
+        }
     }
 }
 
@@ -191,24 +212,48 @@ impl Dictionary {
     }
 
     fn rows(&mut self, word: &str) -> Vec<Item> {
-        if self.shared.state().downloading {
-            self.waiting = true;
+        let (downloading, update) = {
+            let state = self.shared.state();
+            (state.downloading, state.update)
+        };
+        self.waiting = downloading;
+        if downloading && update.is_none() {
             return vec![notice("Downloading the dictionary…", "")];
         }
         let Some(found) = self.look_up(word) else {
             self.waiting = true;
             return vec![notice(&format!("Looking up “{word}”…"), "")];
         };
-        match &*found {
+        let mut rows = match &*found {
             LookedUp::Entries(entries) => entries.iter().map(Entry::item).collect(),
             LookedUp::NoEntry => vec![notice(&format!("No definition of “{word}”"), "")],
-            LookedUp::NotDownloaded(what) => {
-                let problem = self.shared.state().download_problem.clone();
-                let failed =
-                    problem.map(|problem| notice("Couldn't download the dictionary", &problem));
-                std::iter::once(offer(what)).chain(failed).collect()
-            }
+            LookedUp::NotDownloaded(what) => vec![offer("Download the dictionary", what)],
             LookedUp::Problem(problem) => vec![notice("Can't read the dictionary", problem)],
+        };
+        if !matches!(*found, LookedUp::NotDownloaded(_)) {
+            self.check();
+            // Last, so it never takes ↵ from a definition.
+            rows.extend(update.map(|what| {
+                if downloading {
+                    notice("Updating the dictionary…", "")
+                } else {
+                    offer("Update the dictionary", what)
+                }
+            }));
+        }
+        let problem = self.shared.state().download_problem.clone();
+        rows.extend(problem.map(|problem| notice("Couldn't download the dictionary", &problem)));
+        rows
+    }
+
+    /// Asks the source for an update in the background, once each time the panel opens.
+    fn check(&self) {
+        if std::mem::replace(&mut self.shared.state().checked, true) {
+            return;
+        }
+        let shared = self.shared.clone();
+        if let Err(error) = spawn(move || shared.check()) {
+            log!("can't check for a newer dictionary: {error}");
         }
     }
 }
@@ -221,8 +266,7 @@ fn spawn(work: impl FnOnce() + Send + 'static) -> io::Result<()> {
 }
 
 /// Offers to download `what`.
-fn offer(what: &str) -> Item {
-    let title = "Download the dictionary";
+fn offer(title: &str, what: &str) -> Item {
     Item {
         action: Action::Invoke {
             id: "download".into(),
@@ -325,6 +369,7 @@ impl Plugin for Dictionary {
         state.wanted = None;
         state.answered = None;
         state.download_problem = None;
+        state.checked = false;
     }
 }
 
@@ -339,6 +384,7 @@ mod tests {
     /// Knows only "cat", once downloaded.
     struct Fake {
         downloaded: AtomicBool,
+        outdated: AtomicBool,
         fails: bool,
     }
 
@@ -359,7 +405,14 @@ mod tests {
                 return Err("offline".into());
             }
             self.downloaded.store(true, Ordering::Relaxed);
+            self.outdated.store(false, Ordering::Relaxed);
             Ok(())
+        }
+
+        fn update(&self) -> Option<&'static str> {
+            self.outdated
+                .load(Ordering::Relaxed)
+                .then_some("Fake, 2 MB")
         }
 
         fn address(&self, word: &str) -> Option<String> {
@@ -377,13 +430,26 @@ mod tests {
     }
 
     fn plugin(downloaded: bool, fails: bool) -> (Dictionary, mpsc::Receiver<()>) {
+        with(Fake {
+            downloaded: AtomicBool::new(downloaded),
+            outdated: AtomicBool::new(false),
+            fails,
+        })
+    }
+
+    fn outdated(fails: bool) -> (Dictionary, mpsc::Receiver<()>) {
+        with(Fake {
+            downloaded: AtomicBool::new(true),
+            outdated: AtomicBool::new(true),
+            fails,
+        })
+    }
+
+    fn with(source: Fake) -> (Dictionary, mpsc::Receiver<()>) {
         let (sender, changed) = mpsc::channel();
         let dictionary = Dictionary::with(
             "define".into(),
-            Box::new(Fake {
-                downloaded: AtomicBool::new(downloaded),
-                fails,
-            }),
+            Box::new(source),
             Arc::new(move || {
                 if let Err(error) = sender.send(()) {
                     log!("the test is over: {error}");
@@ -463,8 +529,9 @@ mod tests {
         wait(&changed)?;
         assert_eq!(dictionary.fallback("dictionary", "cat"), None);
         let rows = dictionary.query("define cat");
-        assert_eq!(rows, [offer("Fake, 1 MB")]);
-        dictionary.invoke("define cat", &offer("Fake, 1 MB"));
+        let offer = offer("Download the dictionary", "Fake, 1 MB");
+        assert_eq!(rows, std::slice::from_ref(&offer));
+        dictionary.invoke("define cat", &offer);
         wait(&changed)?;
         dictionary.query("define cat");
         wait(&changed)?;
@@ -475,14 +542,73 @@ mod tests {
     #[test]
     fn a_failed_download_says_why_and_is_offered_again() -> Result<(), RecvTimeoutError> {
         let (mut dictionary, changed) = plugin(false, true);
-        dictionary.invoke("define cat", &offer("Fake, 1 MB"));
+        let offer = offer("Download the dictionary", "Fake, 1 MB");
+        dictionary.invoke("define cat", &offer);
+        wait(&changed)?;
+        dictionary.query("define cat");
+        wait(&changed)?;
+        assert_eq!(
+            dictionary.query("define cat"),
+            [offer, notice("Couldn't download the dictionary", "offline")]
+        );
+        Ok(())
+    }
+
+    /// Defines "cat", and waits for the check that starts.
+    fn define_and_check(
+        dictionary: &mut Dictionary,
+        changed: &mpsc::Receiver<()>,
+    ) -> Result<Vec<Item>, RecvTimeoutError> {
+        dictionary.query("define cat");
+        wait(changed)?;
+        assert_eq!(dictionary.query("define cat"), [cat().item()]);
+        wait(changed)?;
+        Ok(dictionary.query("define cat"))
+    }
+
+    #[test]
+    fn an_update_is_offered_below_the_definitions() -> Result<(), RecvTimeoutError> {
+        let (mut dictionary, changed) = outdated(false);
+        let offer = offer("Update the dictionary", "Fake, 2 MB");
+        assert_eq!(
+            define_and_check(&mut dictionary, &changed)?,
+            [cat().item(), offer.clone()]
+        );
+        dictionary.invoke("define cat", &offer);
+        wait(&changed)?;
+        dictionary.query("define cat");
+        wait(&changed)?;
+        assert_eq!(dictionary.query("define cat"), [cat().item()]);
+        Ok(())
+    }
+
+    #[test]
+    fn words_are_defined_while_the_dictionary_updates() -> Result<(), RecvTimeoutError> {
+        let (mut dictionary, changed) = outdated(false);
+        define_and_check(&mut dictionary, &changed)?;
+        dictionary.shared.state().downloading = true;
+        assert_eq!(
+            dictionary.query("define cat"),
+            [cat().item(), notice("Updating the dictionary…", "")]
+        );
+        assert!(dictionary.loading());
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_update_says_why_and_keeps_defining() -> Result<(), RecvTimeoutError> {
+        let (mut dictionary, changed) = outdated(true);
+        let offer = offer("Update the dictionary", "Fake, 2 MB");
+        define_and_check(&mut dictionary, &changed)?;
+        dictionary.invoke("define cat", &offer);
         wait(&changed)?;
         dictionary.query("define cat");
         wait(&changed)?;
         assert_eq!(
             dictionary.query("define cat"),
             [
-                offer("Fake, 1 MB"),
+                cat().item(),
+                offer,
                 notice("Couldn't download the dictionary", "offline")
             ]
         );

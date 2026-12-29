@@ -26,7 +26,9 @@ Linux comes with no dictionary, so Launcher uses the English [Wiktionary](https:
 
 The definition shows once the download finishes. Other forms of a word find it as well, such as `define mice`, and a word that's also a form of another shows a row for each.
 
-The files live in `~/.cache/launcher/wiktionary-en`. reader.dict updates its copy about twice a month, but Launcher keeps the one it has. Delete the folder to remove it, or to download the latest the next time you define a word.
+reader.dict updates its copy about twice a month. When you use `define`, Launcher asks its server at most once a day whether there's a newer one, without sending the word. If there is, **Update the dictionary** shows below the definitions: press ↵ on it to download the new copy in place of yours. Until you do, Launcher keeps the one it has.
+
+The files live in `~/.cache/launcher/wiktionary-en`. Delete the folder to remove the dictionary.
 
 ## Change the prefix
 
