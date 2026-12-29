@@ -14,11 +14,13 @@ mod hotkeys;
 mod html;
 mod panel;
 mod view;
+mod windows;
 
 use bus::Request;
 use hotkeys::Hotkeys;
 use panel::Panel;
 use view::QtView;
+use windows::Windows;
 
 thread_local! {
     /// On the view's thread, once it's running.
@@ -129,7 +131,7 @@ fn run_app(started: Instant, opening_query: Option<String>) -> i32 {
     let launcher = Launcher::start(Arc::new(|| {
         view::post(|| with_panel(Panel::results_changed));
     }));
-    let hotkeys = connection.and_then(|connection| {
+    let desktop = connection.and_then(|connection| {
         bus::serve(&connection, |request| {
             view::post(move || with_panel(|panel| panel.asked(request)));
         });
@@ -143,13 +145,15 @@ fn run_app(started: Instant, opening_query: Option<String>) -> i32 {
                 view::post(move || with_panel(|panel| panel.show_problems(&problems)));
             },
         );
+        let windows = Windows::new(&connection);
         bus::listen(connection);
-        hotkeys
+        Ok((hotkeys?, windows))
     });
-    let hotkeys = hotkeys
+    let (hotkeys, windows) = desktop
         .inspect_err(|problem| log!("{problem}, so there are no hotkeys"))
-        .ok();
-    PANEL.set(Some(Panel::new(launcher, view, hotkeys)));
+        .ok()
+        .unzip();
+    PANEL.set(Some(Panel::new(launcher, view, hotkeys, windows.flatten())));
     with_panel(|panel| {
         panel.apply_settings();
         if let Some(query) = opening_query {

@@ -115,7 +115,7 @@
 #centre_third = "ctrl+alt+f"
 # Right third.
 #last_third = "ctrl+alt+g"
-# The whole display, less the menu bar and Dock.
+# The whole display, less the menu bar and Dock, or Linux panels.
 #maximise = "ctrl+alt+return"
 # Centred, keeping the window's size.
 #centre = "ctrl+alt+c"

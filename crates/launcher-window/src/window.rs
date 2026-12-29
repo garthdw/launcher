@@ -111,7 +111,7 @@ impl WindowAction {
             Self::FirstThird => "Left third.",
             Self::CentreThird => "Centre third.",
             Self::LastThird => "Right third.",
-            Self::Maximise => "The whole display, less the menu bar and Dock.",
+            Self::Maximise => "The whole display, less the menu bar and Dock, or Linux panels.",
             Self::Centre => "Centred, keeping the window's size.",
             Self::Restore => {
                 "Back to where the window was before its first layout or display move."

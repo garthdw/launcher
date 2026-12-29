@@ -293,7 +293,7 @@
         },
         "maximise": {
           "title": "Maximise",
-          "description": "The whole display, less the menu bar and Dock.",
+          "description": "The whole display, less the menu bar and Dock, or Linux panels.",
           "$ref": "#/$defs/hotkeyOrNone",
           "default": "ctrl+alt+return"
         },

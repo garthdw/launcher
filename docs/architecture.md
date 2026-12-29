@@ -89,6 +89,7 @@ The Linux shell is one window that Qt Widgets draws on the CPU, so it loads no g
 
 - The panel is a layer-shell surface, which Wayland places above other windows. It takes its style, colours, font and icons from Plasma, and KWin blurs what's behind it.
 - Hotkeys go through KGlobalAccel on KDE. Other desktops get them through the GlobalShortcuts portal, where the desktop may ask you first and its settings decide the keys.
+- Only KWin can move another app's window. For each window hotkey, Launcher runs a small script in KWin. The script tells Launcher about the window and the displays, then puts the window where `launcher-window` says. KWin drops the script a second later.
 - Launcher holds a name on the session's D-Bus. A second copy finds the name taken, opens the first copy's panel and exits. The `launcher toggle` command uses the same name.
 - Only `view.cpp` knows Qt. The Rust code calls it through a C interface, so tests cover what the panel does without a screen.
 

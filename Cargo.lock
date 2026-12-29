@@ -897,7 +897,10 @@ dependencies = [
  "launcher-core",
  "launcher-marketplace",
  "launcher-plugins",
+ "launcher-window",
  "pkg-config",
+ "serde",
+ "serde_json",
  "url",
 ]
 
