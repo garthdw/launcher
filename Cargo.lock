@@ -908,6 +908,7 @@ dependencies = [
  "launcher-core",
  "launcher-marketplace",
  "launcher-plugins",
+ "launcher-secret",
  "launcher-window",
  "libc",
  "pkg-config",

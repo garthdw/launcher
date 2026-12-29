@@ -100,19 +100,19 @@ You need Qt 6.8 or later, [rustup](https://rustup.rs), and the development files
 1. Install the libraries. On Arch Linux:
 
    ```sh
-   sudo pacman -S --needed base-devel git qt6-base kio kwindowsystem layer-shell-qt wayland dbus
+   sudo pacman -S --needed base-devel git qt6-base kguiaddons kio kwindowsystem layer-shell-qt wayland dbus
    ```
 
    On Fedora:
 
    ```sh
-   sudo dnf install gcc-c++ git qt6-qtbase-devel kf6-kio-devel kf6-kwindowsystem-devel layer-shell-qt-devel wayland-devel dbus-devel
+   sudo dnf install gcc-c++ git qt6-qtbase-devel kf6-kguiaddons-devel kf6-kio-devel kf6-kwindowsystem-devel layer-shell-qt-devel wayland-devel dbus-devel
    ```
 
    On Ubuntu 26.04 or later:
 
    ```sh
-   sudo apt install build-essential pkg-config git qt6-base-dev libkf6kio-dev libkf6windowsystem-dev liblayershellqtinterface-dev libwayland-dev libdbus-1-dev
+   sudo apt install build-essential pkg-config git qt6-base-dev libkf6guiaddons-dev libkf6kio-dev libkf6windowsystem-dev liblayershellqtinterface-dev libwayland-dev libdbus-1-dev
    ```
 
 2. Clone the repository, then build and install Launcher:
@@ -151,7 +151,7 @@ To open Launcher when you log in, press ⌘, in the panel and turn on **Launch a
 
 Only a copy in an Applications folder, such as `~/Applications`, can open at login. macOS keeps one login item for every copy of Launcher, so a build in `target/release` leaves it alone.
 
-On Linux, run `launcher login on`. It adds the copy you run it with to your desktop's autostart apps, where you can also turn it off.
+On Linux, press Ctrl+, in the panel and turn on **Launch at login**, or run `launcher login on`. Either adds that copy of Launcher to your desktop's autostart apps, where you can also turn it off.
 
 ## Logs
 

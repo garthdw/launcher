@@ -23,6 +23,17 @@ pub fn section(section: &Section) -> SectionView {
     }
 }
 
+/// Markdown such as a setting's description, as HTML.
+pub fn markdown(text: &str) -> String {
+    let blocks = Section::markdown("", text).blocks();
+    let last = blocks.len().saturating_sub(1);
+    let mut html = String::new();
+    for (index, block) in blocks.iter().enumerate() {
+        write_block(&mut html, block, if index == last { 0 } else { 6 });
+    }
+    html
+}
+
 /// `text` with nothing HTML would read as markup, its line breaks kept.
 fn escape(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());

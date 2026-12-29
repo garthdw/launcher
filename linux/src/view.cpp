@@ -1,6 +1,7 @@
-#include "view.h"
+#include "toolkit.h"
 
 #include <KIO/ApplicationLauncherJob>
+#include <KIO/CommandLauncherJob>
 #include <KIO/OpenUrlJob>
 #include <KService>
 #include <KWindowEffects>
@@ -10,7 +11,6 @@
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
 #include <QClipboard>
-#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QImageReader>
 #include <QKeyEvent>
@@ -20,7 +20,6 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
-#include <QMimeDatabase>
 #include <QPainter>
 #include <QPainterPath>
 #include <QScrollBar>
@@ -61,18 +60,6 @@ struct Sizes {
 constexpr Sizes comfortable{56, 20, 28, 44, 28, 16, 13};
 constexpr Sizes compact{44, 17, 24, 32, 20, 14, 12};
 
-QString string(Text text)
-{
-    return QString::fromUtf8(text.data, qsizetype(text.length));
-}
-
-template<typename Call>
-void withText(const QString &string, Call call)
-{
-    const QByteArray utf8 = string.toUtf8();
-    call(Text{utf8.constData(), size_t(utf8.size())});
-}
-
 QFont sized(QFont font, int pixels, bool strong = false)
 {
     font.setPixelSize(pixels);
@@ -80,12 +67,6 @@ QFont sized(QFont font, int pixels, bool strong = false)
         font.setWeight(QFont::DemiBold);
     }
     return font;
-}
-
-QColor faded(QColor colour, qreal opacity)
-{
-    colour.setAlphaF(colour.alphaF() * opacity);
-    return colour;
 }
 
 struct Entry {
@@ -97,48 +78,6 @@ struct Entry {
     bool isTemplate;
     std::optional<QColor> swatch;
 };
-
-QIcon themeIcon(const QString &names)
-{
-    for (const QString &name : names.split(u' ')) {
-        if (QIcon::hasThemeIcon(name)) {
-            return QIcon::fromTheme(name);
-        }
-    }
-    return {};
-}
-
-// The picture at `path` no larger than it's drawn, however large the file.
-QIcon pictureIcon(const QString &path, int side)
-{
-    QImageReader reader(path);
-    const QSize size = reader.size();
-    if (size.isValid()) {
-        const int pixels = int(std::ceil(side * qApp->devicePixelRatio()));
-        reader.setScaledSize(size.scaled(pixels, pixels, Qt::KeepAspectRatio));
-    }
-    const QImage image = reader.read();
-    return image.isNull() ? themeIcon(QStringLiteral("plugins")) : QIcon(QPixmap::fromImage(image));
-}
-
-QIcon icon(const RowIcon &icon, int side)
-{
-    const QString text = string(icon.text);
-    switch (icon.kind) {
-    case IconKind::Theme:
-        return themeIcon(text);
-    case IconKind::File: {
-        const QMimeType type = QMimeDatabase().mimeTypeForFile(text);
-        return themeIcon(type.iconName() + u' ' + type.genericIconName() + QStringLiteral(" unknown"));
-    }
-    case IconKind::Image:
-    case IconKind::Template:
-        return pictureIcon(text, side);
-    case IconKind::Colour:
-        return {};
-    }
-    return {};
-}
 
 class Rows : public QAbstractListModel
 {
@@ -1025,6 +964,9 @@ Panel *panel = nullptr;
 
 void alert(const QString &title, const QString &detail)
 {
+    // Plasma draws the box as a dialog of its own, which takes only the app's icon. The panel
+    // shows none, so it isn't held before an alert needs it.
+    QApplication::setWindowIcon(launcherIcon());
     auto *box = new QMessageBox(QMessageBox::Warning, QStringLiteral("Launcher"), title, QMessageBox::Ok);
     box->setInformativeText(detail);
     box->setTextFormat(Qt::PlainText);
@@ -1047,26 +989,15 @@ void startOpening(KJob *job, const QString &name)
 
 } // namespace
 
+void openAddress(const QString &address, const QString &name)
+{
+    // `QDesktopServices` can't tell when nothing opened: it only hands the address to the portal.
+    startOpening(new KIO::OpenUrlJob(QUrl(address)), name);
+}
+
 void view_create(Handlers handlers)
 {
-    // `QApplication` keeps references to both.
-    static int count = 1;
-    static char name[] = "launcher";
-    static char *arguments[] = {name, nullptr};
-    // Qt loads its OpenGL plugin even for widgets drawn on the CPU, and with it some 30 MB of
-    // graphics driver, unless told of one that doesn't exist.
-    constexpr auto integration = "QT_WAYLAND_CLIENT_BUFFER_INTEGRATION";
-    const bool chosen = qEnvironmentVariableIsSet(integration);
-    if (!chosen) {
-        qputenv(integration, "none");
-    }
-    auto *application = new QApplication(count, arguments);
-    if (!chosen) {
-        // Apps the launcher opens inherit its environment.
-        qunsetenv(integration);
-    }
-    application->setApplicationDisplayName(QStringLiteral("Launcher"));
-    application->setDesktopFileName(QStringLiteral("dev.dewet.launcher"));
+    QApplication *application = startToolkit();
     application->setQuitOnLastWindowClosed(false);
     // Else a KDE job that ends, such as one that opened a file, ends the launcher.
     application->setQuitLockEnabled(false);
@@ -1169,8 +1100,14 @@ void view_launch(Text app)
     startOpening(new KIO::ApplicationLauncherJob(service), service->name());
 }
 
+void view_run_command(Text executable, Text argument)
+{
+    auto *job = new KIO::CommandLauncherJob(string(executable), {string(argument)});
+    job->setDesktopName(QGuiApplication::desktopFileName());
+    startOpening(job, QGuiApplication::applicationDisplayName());
+}
+
 void view_open(Text address, Text name)
 {
-    // `QDesktopServices` can't tell when nothing opened: it only hands the address to the portal.
-    startOpening(new KIO::OpenUrlJob(QUrl(string(address))), string(name));
+    openAddress(string(address), string(name));
 }

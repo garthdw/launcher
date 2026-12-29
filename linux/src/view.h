@@ -28,6 +28,8 @@ enum class IconKind : uint8_t {
     Template,
     // A swatch of `colour`, as 0xAARRGGBB.
     Colour,
+    // The launcher's own.
+    Launcher,
 };
 
 struct RowIcon {
@@ -80,6 +82,9 @@ struct Handlers {
     void (*unfocused)();
 };
 
+// The launcher's icon as a PNG, for a copy that isn't installed. Made in Rust.
+Text launcher_icon_png();
+
 void view_create(Handlers handlers);
 int view_run();
 void view_quit();
@@ -112,4 +117,6 @@ void view_alert(Text title, Text detail);
 void view_open(Text address, Text name);
 // Launches the app of the `.desktop` file `app`, and says so in an alert if it can't.
 void view_launch(Text app);
+// Runs a program with one argument, giving its window the focus.
+void view_run_command(Text executable, Text argument);
 }

@@ -12,6 +12,8 @@ pub use store::is_stored;
 pub use store::read;
 /// Removes the secret stored as `name`; returns whether there was one.
 pub use store::remove;
+/// Stores a secret as `name`, in place of one already there. May wait for the user, as `read`.
+pub use store::set;
 
 #[cfg(target_os = "macos")]
 const EXAMPLE: &str = "pbpaste | Launcher secret set kagi.token";
@@ -258,7 +260,7 @@ mod store {
         }
     }
 
-    pub(super) fn set(name: &str, secret: &str) -> Result<(), String> {
+    pub fn set(name: &str, secret: &str) -> Result<(), String> {
         let data = CFData::from_bytes(secret.as_bytes());
         // SAFETY: Security's constant, valid for the life of the process.
         let value_key = unsafe { kSecValueData };
@@ -357,7 +359,7 @@ mod store {
         Ok(!items(&connect()?, name)?.is_empty())
     }
 
-    pub(super) fn set(name: &str, secret: &str) -> Result<(), String> {
+    pub fn set(name: &str, secret: &str) -> Result<(), String> {
         let service = connect()?;
         store(&service, name, secret).map_err(|error| failure("write to", error))
     }

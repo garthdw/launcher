@@ -16,6 +16,7 @@ launcher-config.workspace = true
 launcher-core.workspace = true
 launcher-marketplace.workspace = true
 launcher-plugins.workspace = true
+launcher-secret.workspace = true
 launcher-window.workspace = true
 libc.workspace = true
 serde.workspace = true

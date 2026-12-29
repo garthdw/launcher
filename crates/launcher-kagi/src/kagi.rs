@@ -425,7 +425,7 @@ fn answer(status: u16, body: impl Read) -> Outcome {
     if matches!(status, 401 | 403) {
         return Outcome::Problem(
             "Kagi rejected the API token".into(),
-            "Replace it in settings (⌘,)".into(),
+            Setting::HOW_TO_REPLACE.into(),
         );
     }
     if !(200..300).contains(&status) {
@@ -887,7 +887,7 @@ mod tests {
             problem(401, "Unauthorized"),
             (
                 "Kagi rejected the API token".into(),
-                "Replace it in settings (⌘,)".into()
+                Setting::HOW_TO_REPLACE.into()
             )
         );
         assert_eq!(

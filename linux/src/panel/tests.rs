@@ -72,6 +72,9 @@ impl View for Recorder {
     fn open(&self, address: &str, name: &str) {
         self.add(format!("open {address} as {name}"));
     }
+    fn open_settings(&self) {
+        self.add("open settings");
+    }
     fn launch(&self, app: &str) {
         self.add(format!("launch {app}"));
     }

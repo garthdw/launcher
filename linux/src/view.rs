@@ -16,7 +16,7 @@ pub struct Text {
 
 impl Text {
     /// Valid while `text` is.
-    fn new(text: &str) -> Self {
+    pub fn new(text: &str) -> Self {
         Self {
             data: text.as_ptr(),
             length: text.len(),
@@ -26,7 +26,7 @@ impl Text {
     /// # Safety
     ///
     /// The view must have made it, and still be in the call that handed it over.
-    unsafe fn read(self) -> String {
+    pub unsafe fn read(self) -> String {
         if self.length == 0 {
             return String::new();
         }
@@ -38,16 +38,17 @@ impl Text {
 
 #[repr(u8)]
 #[derive(Clone, Copy)]
-enum IconKind {
+pub enum IconKind {
     Theme,
     File,
     Image,
     Template,
     Colour,
+    Launcher,
 }
 
 #[repr(C)]
-struct RawIcon {
+pub struct RawIcon {
     kind: IconKind,
     colour: u32,
     text: Text,
@@ -120,6 +121,17 @@ unsafe extern "C" {
     fn view_alert(title: Text, detail: Text);
     fn view_open(address: Text, name: Text);
     fn view_launch(app: Text);
+    fn view_run_command(executable: Text, argument: Text);
+}
+
+/// `launcher_icon_png` in `view.h`.
+#[unsafe(no_mangle)]
+extern "C" fn launcher_icon_png() -> Text {
+    let png = include_bytes!("../../docs-site/static/android-chrome-192x192.png");
+    Text {
+        data: png.as_ptr(),
+        length: png.len(),
+    }
 }
 
 /// What the user does in the view.
@@ -174,6 +186,8 @@ pub trait View {
     fn open(&self, address: &str, name: &str);
     /// Launches the app of the `.desktop` file `app`, and says so if it can't.
     fn launch(&self, app: &str);
+    /// Opens the settings window, which is a process of its own.
+    fn open_settings(&self);
     /// Selects a file in the file manager.
     fn reveal(&self, path: &Path);
     /// Has the panel refresh after `delay`, for a confirmation that's over then.
@@ -192,12 +206,15 @@ fn theme_names(icon: &Icon) -> &'static str {
         Icon::Warning => "dialog-warning",
         Icon::Code => "code-context text-x-script",
         Icon::Plugin => "plugins application-x-addon",
-        Icon::Launcher => "dev.dewet.launcher system-run",
         Icon::Settings => "configure preferences-system",
         Icon::Apps => "applications-all applications-other",
         Icon::SystemSettings => "preferences-system",
         Icon::Window => "window preferences-system-windows",
-        Icon::File(_) | Icon::Image(_) | Icon::Template(_) | Icon::Colour { .. } => "",
+        Icon::Launcher
+        | Icon::File(_)
+        | Icon::Image(_)
+        | Icon::Template(_)
+        | Icon::Colour { .. } => "",
     }
 }
 
@@ -225,7 +242,7 @@ pub fn is_desktop_entry(path: &Path) -> bool {
 }
 
 /// `icon`, or the one `app_icon` gave for it, and the text it borrows, which must outlive it.
-fn raw_icon(icon: &Icon, app_icon: Option<&(IconKind, String)>) -> RawIcon {
+pub fn raw_icon(icon: &Icon, app_icon: Option<&(IconKind, String)>) -> RawIcon {
     if let Some((kind, text)) = app_icon {
         return RawIcon {
             kind: *kind,
@@ -245,6 +262,7 @@ fn raw_icon(icon: &Icon, app_icon: Option<&(IconKind, String)>) -> RawIcon {
         Icon::Image(file) => (IconKind::Image, path(file)),
         Icon::Template(file) => (IconKind::Template, path(file)),
         Icon::Colour { .. } => (IconKind::Colour, Text::new("")),
+        Icon::Launcher => (IconKind::Launcher, Text::new("")),
         named => (IconKind::Theme, Text::new(theme_names(named))),
     };
     let colour = match *icon {
@@ -347,6 +365,13 @@ pub fn run() -> i32 {
     unsafe { view_run() }
 }
 
+/// Opens a file or web address in its default app, and says so if it can't, calling it `name`. On
+/// the thread that started Qt.
+pub fn open(address: &str, name: &str) {
+    // SAFETY: the view borrows the text only for the call.
+    unsafe { view_open(Text::new(address), Text::new(name)) }
+}
+
 impl View for QtView {
     fn set_compact(&self, compact: bool) {
         unsafe { view_set_compact(compact) }
@@ -445,11 +470,21 @@ impl View for QtView {
     }
 
     fn open(&self, address: &str, name: &str) {
-        unsafe { view_open(Text::new(address), Text::new(name)) }
+        open(address, name);
     }
 
     fn launch(&self, app: &str) {
         unsafe { view_launch(Text::new(app)) }
+    }
+
+    fn open_settings(&self) {
+        match std::env::current_exe() {
+            Ok(executable) => {
+                let executable = executable.to_string_lossy();
+                unsafe { view_run_command(Text::new(&executable), Text::new("settings")) }
+            }
+            Err(error) => log!("can't find the launcher to open its settings: {error}"),
+        }
     }
 
     fn reveal(&self, path: &Path) {

@@ -53,11 +53,11 @@ Pressing ⌥Space while the panel is open brings you back to the query, closing 
 
 ### Keys on Linux
 
-On Linux, Meta+Space opens the panel. Press Ctrl wherever this page says ⌘, and Alt for ⌥. Three things differ:
+On Linux, Meta+Space opens the panel. Press Ctrl wherever this page says ⌘, and Alt for ⌥. These things differ:
 
 - `↵ pastes` copies the answer instead, because Wayland doesn't let an app type into another.
-- Ctrl+, opens the settings file, as there's no settings window yet.
-- Ctrl+U isn't there: [update plugins](external-plugins/marketplace.md#update-plugins) with `launcher plugin`.
+- Ctrl+U isn't there, and the settings window has no marketplace yet: [update plugins](external-plugins/marketplace.md#update-plugins) with `launcher plugin`.
+- There's no menu bar item.
 
 ## Actions
 

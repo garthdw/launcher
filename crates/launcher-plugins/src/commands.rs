@@ -22,7 +22,11 @@ const COMMANDS: [Command; 2] = [
     },
     Command {
         title: "Update Plugins",
-        subtitle: "Opens the marketplace in the settings window",
+        subtitle: if cfg!(target_os = "linux") {
+            "Says how, with `launcher plugin`"
+        } else {
+            "Opens the marketplace in the settings window"
+        },
         alias: "Browse Plugins",
         action: Action::OpenSettings(SettingsPage::Plugins),
     },

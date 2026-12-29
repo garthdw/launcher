@@ -85,7 +85,7 @@ The macOS shell is one `NSPanel` that doesn't activate the app. The app you were
 
 ## The Linux shell
 
-The Linux shell is one window that Qt Widgets draws on the CPU, so it loads no graphics driver. It runs on Wayland only, and on KDE Plasma first.
+The Linux shell is one window that Qt Widgets draws on the CPU, so it loads no graphics driver. It runs on Wayland only, and on KDE Plasma first. The settings window is the same program run as `launcher settings`, in a process that ends when the window closes.
 
 - The panel is a layer-shell surface, which Wayland places above other windows. It takes its style, colours, font and icons from Plasma, and KWin blurs what's behind it.
 - Hotkeys go through KGlobalAccel on KDE. Other desktops get them through the GlobalShortcuts portal, where the desktop may ask you first and its settings decide the keys.
