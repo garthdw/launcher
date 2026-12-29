@@ -1,6 +1,7 @@
 #include "toolkit.h"
 
 #include <KIO/ApplicationLauncherJob>
+#include <KIO/CommandLauncherJob>
 #include <KService>
 #include <KWindowEffects>
 #include <LayerShellQt/Window>
@@ -928,6 +929,15 @@ void alert(const QString &title, const QString &detail)
     box->show();
 }
 
+void reportFailure(KJob *job, const QString &name)
+{
+    QObject::connect(job, &KJob::result, qApp, [name](KJob *job) {
+        if (job->error()) {
+            alert(QStringLiteral("Can't open %1").arg(name), job->errorString());
+        }
+    });
+}
+
 } // namespace
 
 void view_create(Handlers handlers)
@@ -1028,11 +1038,15 @@ void view_launch(Text app)
 {
     const KService::Ptr service(new KService(string(app)));
     auto *job = new KIO::ApplicationLauncherJob(service);
-    QObject::connect(job, &KJob::result, qApp, [name = service->name()](KJob *job) {
-        if (job->error()) {
-            alert(QStringLiteral("Can't open %1").arg(name), job->errorString());
-        }
-    });
+    reportFailure(job, service->name());
+    job->start();
+}
+
+void view_run_command(Text executable, Text argument)
+{
+    auto *job = new KIO::CommandLauncherJob(string(executable), {string(argument)});
+    job->setDesktopName(QGuiApplication::desktopFileName());
+    reportFailure(job, QGuiApplication::applicationDisplayName());
     job->start();
 }
 

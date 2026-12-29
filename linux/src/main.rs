@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Instant;
 
-use launcher_core::log;
+use launcher_core::{BUNDLE_IDENTIFIER, log};
 use launcher_plugins::{Launcher, Shell};
 
 mod bus;
@@ -15,6 +15,8 @@ mod html;
 mod log_file;
 mod login;
 mod panel;
+mod settings;
+mod settings_view;
 mod view;
 mod windows;
 
@@ -43,10 +45,14 @@ fn alert(title: &str, detail: &str) {
 }
 
 /// The commands only this shell has, each with what it does.
-const COMMANDS: [(&str, &str); 2] = [
+const COMMANDS: [(&str, &str); 3] = [
     (
         "toggle",
         "open the running launcher's panel, or hide it, for binding to a key",
+    ),
+    (
+        "settings",
+        "open the settings window, or bring it to the front",
     ),
     (
         "login on|off|status",
@@ -88,6 +94,9 @@ fn run_command(arguments: &[String]) -> Option<i32> {
             }
         });
     }
+    if arguments == ["settings"] {
+        return Some(settings::run());
+    }
     if arguments.first().map(String::as_str) == Some("login") {
         let ran = match arguments {
             [_, argument] => login::run(argument),
@@ -109,12 +118,8 @@ fn run_command(arguments: &[String]) -> Option<i32> {
         });
     }
     let status = launcher_plugins::run_command(arguments)?;
-    if launcher_marketplace::changes_plugins(arguments)
-        && let Ok(connection) = bus::connect()
-        && let Err(problem) = bus::ask(&connection, Request::Reload)
-    {
-        // Usually because none runs, which then has nothing to reload.
-        log!("not reloading: {problem}");
+    if launcher_marketplace::changes_plugins(arguments) {
+        bus::reload_launcher();
     }
     Some(status)
 }
@@ -140,7 +145,7 @@ fn run_app(started: Instant, opening_query: Option<String>) -> i32 {
     log_file::start();
     let connection = bus::connect();
     if let Ok(connection) = &connection {
-        match bus::claim(connection) {
+        match bus::claim(connection, BUNDLE_IDENTIFIER) {
             Ok(true) => {}
             // As when it's opened from an app menu while it runs.
             Ok(false) => {

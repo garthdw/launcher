@@ -112,11 +112,16 @@ impl From<Rect> for Frame {
     }
 }
 
+/// Whether the desktop lets the launcher move other apps' windows, as only KDE's does.
+pub fn can_move(connection: &Connection) -> bool {
+    has_owner(connection, KWIN)
+}
+
 impl Windows {
-    /// `None` on a desktop other than KDE's, where no app may move another's windows. The script
+    /// `None` where no app may move another's windows. The script
     /// asks on `listening`, once `listen` takes it.
     pub fn new(listening: &Connection) -> Option<Self> {
-        if !has_owner(listening, KWIN) {
+        if !can_move(listening) {
             return None;
         }
         let script = runtime_folder()?.join(format!("{BUNDLE_IDENTIFIER}.windows.js"));

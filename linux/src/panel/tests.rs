@@ -73,6 +73,9 @@ impl View for Recorder {
         self.add(format!("open {address}"));
         !address.contains("nowhere")
     }
+    fn open_settings(&self) {
+        self.add("open settings");
+    }
     fn launch(&self, app: &str) {
         self.add(format!("launch {app}"));
     }

@@ -13,6 +13,10 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 const PATH: &str = "/dev/dewet/launcher";
+/// The settings window's name on the bus.
+pub const SETTINGS: &str = "dev.dewet.launcher.settings";
+/// What brings the settings window to the front, with an activation token.
+pub const RAISE: &str = "Raise";
 /// The desktop's services answer at once; one that doesn't mustn't stall the panel.
 pub const TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -46,10 +50,11 @@ pub fn describe(error: &dbus::Error) -> String {
     error.message().unwrap_or("unknown error").to_owned()
 }
 
-/// Makes this process the launcher that `ask` reaches; false when another already is.
-pub fn claim(connection: &Connection) -> Result<bool, String> {
+/// Makes this process the one `name` reaches: `BUNDLE_IDENTIFIER` for the launcher. False when
+/// another already is.
+pub fn claim(connection: &Connection, name: &str) -> Result<bool, String> {
     connection
-        .request_name(BUNDLE_IDENTIFIER, false, false, true)
+        .request_name(name, false, false, true)
         .map(|reply| reply == RequestNameReply::PrimaryOwner)
         .map_err(|error| describe(&error))
 }
@@ -138,6 +143,25 @@ pub fn ask(connection: &Connection, request: Request) -> Result<(), String> {
             Some("org.freedesktop.DBus.Error.ServiceUnknown") => "launcher isn't running".into(),
             _ => describe(&error),
         })
+}
+
+/// Has the running launcher, if there is one, read the settings again.
+pub fn reload_launcher() {
+    let asked = connect().and_then(|connection| ask(&connection, Request::Reload));
+    if let Err(problem) = asked {
+        // Usually because none runs, which then has nothing to reload.
+        log!("not reloading: {problem}");
+    }
+}
+
+/// Brings the settings window that's open to the front, with the activation token `token`.
+pub fn raise_settings(connection: &Connection, token: &str) -> Result<(), String> {
+    let question = serde_json::to_string(token).map_err(|error| error.to_string())?;
+    connection
+        .with_proxy(SETTINGS, PATH, Duration::from_secs(5))
+        .method_call(BUNDLE_IDENTIFIER, RAISE, (question,))
+        .map(|(_answer,): (String,)| ())
+        .map_err(|error| describe(&error))
 }
 
 /// Selects the file at `path` in the file manager.

@@ -112,4 +112,6 @@ void view_alert(Text title, Text detail);
 bool view_open(Text address);
 // Launches the app of the `.desktop` file `app`, and says so in an alert if it can't.
 void view_launch(Text app);
+// Runs a program with one argument, giving its window the focus.
+void view_run_command(Text executable, Text argument);
 }

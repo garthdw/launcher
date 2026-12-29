@@ -10,6 +10,9 @@ use launcher_core::{read_if_there, write_whole, xdg_directory};
 /// What `scripts/install-linux` installs, for the menu.
 const ENTRY: &str = include_str!("../dev.dewet.launcher.desktop");
 
+/// What the command says when the launcher opens at login.
+pub const ENABLED: &str = "enabled";
+
 /// Runs `login` with `argument`: what to print, or what went wrong. `None` when it takes no such
 /// argument.
 pub fn run(argument: &str) -> Option<Result<String, String>> {
@@ -44,7 +47,7 @@ fn turn_off(path: &Path) -> Result<String, String> {
 
 fn status(path: &Path) -> Result<String, String> {
     let on = read_if_there(path)?.is_some_and(|entry| opens(&entry));
-    Ok(if on { "enabled" } else { "not registered" }.into())
+    Ok(if on { ENABLED } else { "not registered" }.into())
 }
 
 /// Whether the desktop opens `entry`, which its settings can turn off without removing it.

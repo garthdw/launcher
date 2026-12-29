@@ -72,7 +72,17 @@ pub enum SettingValue {
 
 impl Setting {
     /// What a row says below a secret that's missing.
-    pub const HOW_TO_STORE: &str = "Set it in settings (⌘,)";
+    pub const HOW_TO_STORE: &str = if cfg!(target_os = "linux") {
+        "Set it in settings (Ctrl+,)"
+    } else {
+        "Set it in settings (⌘,)"
+    };
+    /// What it says below a secret that's wrong.
+    pub const HOW_TO_REPLACE: &str = if cfg!(target_os = "linux") {
+        "Replace it in settings (Ctrl+,)"
+    } else {
+        "Replace it in settings (⌘,)"
+    };
 
     /// The key every table with a toggle has it under, which no plugin's own setting can use.
     pub const ENABLED: &str = "enabled";

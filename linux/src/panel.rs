@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use launcher_config::Density;
-use launcher_core::{Action, Group, Icon, Item, PluginId, Section, log};
+use launcher_core::{Action, Group, Icon, Item, PluginId, Section, SettingsPage, log};
 use launcher_plugins::Launcher;
 use launcher_window::{DEFAULT_BINDINGS, WindowAction};
 
@@ -255,7 +255,8 @@ impl<V: View> Panel<V> {
             }
             Command::Hide => self.hide(),
             Command::ShowActions => self.show_actions(),
-            Command::OpenSettings | Command::OpenSettingsFile => self.open_settings_file(),
+            Command::OpenSettings => self.view.open_settings(),
+            Command::OpenSettingsFile => self.open_settings_file(),
             Command::Reload => {
                 if self.launcher.reload() {
                     self.apply_settings();
@@ -482,9 +483,17 @@ impl<V: View> Panel<V> {
                     .and_then(|url| url.host_str().map(str::to_owned));
                 self.open(address, host.as_deref().unwrap_or("the web address"))
             }
-            Action::OpenSettings(_) => {
-                self.open_settings_file();
+            Action::OpenSettings(SettingsPage::General) => {
+                self.view.open_settings();
                 true
+            }
+            Action::OpenSettings(SettingsPage::Plugins) => {
+                self.alert(
+                    "Update plugins in a terminal",
+                    "`launcher plugin outdated` lists the plugins with updates, and `launcher \
+                     plugin install NAME` updates one or installs another.",
+                );
+                false
             }
             Action::Fill(_) | Action::Invoke { .. } | Action::Nothing | Action::Confirm { .. } => {
                 false

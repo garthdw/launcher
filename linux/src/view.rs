@@ -16,7 +16,7 @@ pub struct Text {
 
 impl Text {
     /// Valid while `text` is.
-    fn new(text: &str) -> Self {
+    pub fn new(text: &str) -> Self {
         Self {
             data: text.as_ptr(),
             length: text.len(),
@@ -26,7 +26,7 @@ impl Text {
     /// # Safety
     ///
     /// The view must have made it, and still be in the call that handed it over.
-    unsafe fn read(self) -> String {
+    pub unsafe fn read(self) -> String {
         if self.length == 0 {
             return String::new();
         }
@@ -38,7 +38,7 @@ impl Text {
 
 #[repr(u8)]
 #[derive(Clone, Copy)]
-enum IconKind {
+pub enum IconKind {
     Theme,
     File,
     Image,
@@ -47,7 +47,7 @@ enum IconKind {
 }
 
 #[repr(C)]
-struct RawIcon {
+pub struct RawIcon {
     kind: IconKind,
     colour: u32,
     text: Text,
@@ -120,6 +120,7 @@ unsafe extern "C" {
     fn view_alert(title: Text, detail: Text);
     fn view_open(address: Text) -> bool;
     fn view_launch(app: Text);
+    fn view_run_command(executable: Text, argument: Text);
 }
 
 /// What the user does in the view.
@@ -174,6 +175,8 @@ pub trait View {
     fn open(&self, address: &str) -> bool;
     /// Launches the app of the `.desktop` file `app`, and says so if it can't.
     fn launch(&self, app: &str);
+    /// Opens the settings window, which is a process of its own.
+    fn open_settings(&self);
     /// Selects a file in the file manager.
     fn reveal(&self, path: &Path);
     /// Has the panel refresh after `delay`, for a confirmation that's over then.
@@ -225,7 +228,7 @@ pub fn is_desktop_entry(path: &Path) -> bool {
 }
 
 /// `icon`, or the one `app_icon` gave for it, and the text it borrows, which must outlive it.
-fn raw_icon(icon: &Icon, app_icon: Option<&(IconKind, String)>) -> RawIcon {
+pub fn raw_icon(icon: &Icon, app_icon: Option<&(IconKind, String)>) -> RawIcon {
     if let Some((kind, text)) = app_icon {
         return RawIcon {
             kind: *kind,
@@ -347,6 +350,13 @@ pub fn run() -> i32 {
     unsafe { view_run() }
 }
 
+/// Opens a file or web address in its default app; returns whether something took it. On the
+/// thread that started Qt.
+pub fn open(address: &str) -> bool {
+    // SAFETY: the view borrows the address only for the call.
+    unsafe { view_open(Text::new(address)) }
+}
+
 impl View for QtView {
     fn set_compact(&self, compact: bool) {
         unsafe { view_set_compact(compact) }
@@ -445,11 +455,21 @@ impl View for QtView {
     }
 
     fn open(&self, address: &str) -> bool {
-        unsafe { view_open(Text::new(address)) }
+        open(address)
     }
 
     fn launch(&self, app: &str) {
         unsafe { view_launch(Text::new(app)) }
+    }
+
+    fn open_settings(&self) {
+        match std::env::current_exe() {
+            Ok(executable) => {
+                let executable = executable.to_string_lossy();
+                unsafe { view_run_command(Text::new(&executable), Text::new("settings")) }
+            }
+            Err(error) => log!("can't find the launcher to open its settings: {error}"),
+        }
     }
 
     fn reveal(&self, path: &Path) {

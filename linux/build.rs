@@ -1,19 +1,21 @@
-const SOURCES: [&str; 2] = ["src/toolkit.cpp", "src/view.cpp"];
-const HEADERS: [&str; 2] = ["src/toolkit.h", "src/view.h"];
+const SOURCES: [&str; 3] = ["src/settings_view.cpp", "src/toolkit.cpp", "src/view.cpp"];
+const HEADERS: [&str; 3] = ["src/settings_view.h", "src/toolkit.h", "src/view.h"];
 
 /// The folders of `/usr/include/KF6` the view includes from, itself or through another.
-const KDE_HEADERS: [&str; 6] = [
+const KDE_HEADERS: [&str; 7] = [
     "KConfigCore",
     "KCoreAddons",
+    "KGuiAddons",
     "KIO",
     "KIOGui",
     "KService",
     "KWindowSystem",
 ];
 
-const KDE_LIBRARIES: [&str; 5] = [
+const KDE_LIBRARIES: [&str; 6] = [
     "LayerShellQtInterface",
     "KF6CoreAddons",
+    "KF6GuiAddons",
     "KF6KIOGui",
     "KF6Service",
     "KF6WindowSystem",
