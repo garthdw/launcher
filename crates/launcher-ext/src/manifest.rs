@@ -232,7 +232,7 @@ impl SettingTable {
         }
         if secret && !self.renamed_from.is_empty() {
             return Err(format!(
-                "secret `{key}` has `renamed_from`, which can't rename what the keychain holds"
+                "secret `{key}` has `renamed_from`, which can't rename a stored secret"
             ));
         }
         let choices = self.choices.as_deref().unwrap_or_default();
@@ -712,7 +712,7 @@ mod tests {
         );
         assert_eq!(
             setting("type = \"secret\"\nrenamed_from = [\"old\"]\n"),
-            "line 5: secret `it` has `renamed_from`, which can't rename what the keychain holds"
+            "line 5: secret `it` has `renamed_from`, which can't rename a stored secret"
         );
         assert_eq!(
             setting("type = \"string\"\ndefault = \"\"\noptional = true\n"),

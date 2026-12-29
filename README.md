@@ -125,6 +125,8 @@ pbpaste | ~/Applications/Launcher.app/Contents/MacOS/Launcher secret set kagi.to
 ~/Applications/Launcher.app/Contents/MacOS/Launcher secret remove kagi.token
 ```
 
+On Linux, the token lives in KWallet or GNOME Keyring: `wl-paste | launcher secret set kagi.token`.
+
 ## Documentation
 
 - [Using the panel](docs/using-the-panel.md): results, details and keys.

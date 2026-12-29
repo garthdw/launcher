@@ -28,9 +28,17 @@ pbpaste | ~/Applications/Launcher.app/Contents/MacOS/Launcher secret set kagi.to
 
 The command reads the token from its input, so the token stays out of your shell's history. Typed at a prompt instead, it asks for the token and doesn't show it.
 
+On Linux, Launcher stores the token in KWallet or GNOME Keyring, whichever your desktop runs:
+
+```sh
+wl-paste | launcher secret set kagi.token
+```
+
+When you search with a locked wallet, your desktop asks you to unlock it, which closes the panel. Open the panel again to see the results.
+
 The results appear once you stop typing for 400 ms. Each result opens its page, and → shows its snippet and address.
 
-Launcher reads the token from the keychain for each search and keeps no copy. It never writes the token to the settings file.
+Launcher reads the stored token for each search and keeps no copy. It never writes the token to the settings file.
 
 Version 0.2.0 and earlier stored the token as `kagi`. Launcher no longer reads that one: store the token again as `kagi.token`, then run `secret remove kagi`.
 
@@ -58,10 +66,10 @@ Click **Remove** beside **API token** in the settings window, or run:
 
 | The panel says | Because |
 |----------------|---------|
-| Add a Kagi API token to see results here | The keychain holds no token. ↵ opens the settings window, where you add one. |
+| Add a Kagi API token to see results here | Launcher has no token. ↵ opens the settings window, where you add one. |
 | Kagi rejected the API token | The token is wrong or revoked. Store a new one in the settings window. |
 | Can't reach Kagi | The Mac is offline, or Kagi didn't answer within 10 seconds. |
 | Kagi couldn't search | Kagi answered with an error. The row shows Kagi's message. |
-| Can't read the Kagi token | macOS refused access to the keychain item. |
+| Can't read the Kagi token | macOS refused access to the keychain item. On Linux, the wallet is still locked, or neither KWallet nor GNOME Keyring runs. The row says which. |
 
 The browser row works in every case.
