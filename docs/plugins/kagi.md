@@ -16,15 +16,17 @@ Nothing else you type reaches Kagi: only queries that start with the prefix.
 With a token for [Kagi's Search API](https://kagi.com/api), the panel also shows up to 8 of Kagi's results under the first row. Kagi bills each search.
 
 1. Create an API token in your Kagi account settings, and copy it.
-2. Store the token in your login keychain:
+2. Press ⌘, in the panel to open the settings window, and select **Kagi**.
+3. Paste the token into **API token**, and click **Save**.
+4. Open the panel and type `k` followed by a search.
 
-   ```sh
-   pbpaste | ~/Applications/Launcher.app/Contents/MacOS/Launcher secret set kagi.token
-   ```
+Launcher stores the token in your login keychain. To store it from a terminal instead:
 
-   The command reads the token from its input, so the token stays out of your shell's history. Typed at a prompt instead, it asks for the token and doesn't show it.
+```sh
+pbpaste | ~/Applications/Launcher.app/Contents/MacOS/Launcher secret set kagi.token
+```
 
-3. Open the panel and type `k` followed by a search.
+The command reads the token from its input, so the token stays out of your shell's history. Typed at a prompt instead, it asks for the token and doesn't show it.
 
 The results appear once you stop typing for 400 ms. Each result opens its page, and → shows its snippet and address.
 
@@ -46,6 +48,8 @@ A longer pause sends fewer searches while you type, so it costs less.
 
 ## Remove the token
 
+Click **Remove** beside **API token** in the settings window, or run:
+
 ```sh
 ~/Applications/Launcher.app/Contents/MacOS/Launcher secret remove kagi.token
 ```
@@ -54,8 +58,8 @@ A longer pause sends fewer searches while you type, so it costs less.
 
 | The panel says | Because |
 |----------------|---------|
-| Add a Kagi API token to see results here | The keychain holds no token. ↵ copies the command that stores one. |
-| Kagi rejected the API token | The token is wrong or revoked. Store a new one with `secret set kagi.token`. |
+| Add a Kagi API token to see results here | The keychain holds no token. ↵ opens the settings window, where you add one. |
+| Kagi rejected the API token | The token is wrong or revoked. Store a new one in the settings window. |
 | Can't reach Kagi | The Mac is offline, or Kagi didn't answer within 10 seconds. |
 | Kagi couldn't search | Kagi answered with an error. The row shows Kagi's message. |
 | Can't read the Kagi token | macOS refused access to the keychain item. |

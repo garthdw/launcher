@@ -204,10 +204,10 @@ struct FieldView: View {
             HotkeyField(title: field.title, text: field.value, optional: optional, commit: set)
         case .text, .integer:
             CommitField(title: field.title, text: field.value, commit: set)
-        case .secret:
-            LabeledContent(field.title) {
-                markdown("`Launcher secret set \((table.suffix(1) + [field.key]).joined(separator: "."))`")
-            }
+        case let .secret(name):
+            SecretField(title: field.title, name: name)
+                // Else another plugin's field in the same place would keep what was typed here.
+                .id(name)
         }
     }
 

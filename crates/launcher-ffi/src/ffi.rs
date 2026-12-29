@@ -601,20 +601,25 @@ pub enum SettingKind {
         optional: bool,
     },
     List,
-    /// Kept in the secret store, set with `secret set` and the plugin's name, a dot and the key.
-    Secret,
+    /// Kept in the secret store under `name`, which `secret_is_stored` and the `secret` command
+    /// take, rather than `set_setting`.
+    Secret {
+        name: String,
+    },
 }
 
-impl From<launcher_core::SettingKind> for SettingKind {
-    fn from(kind: launcher_core::SettingKind) -> Self {
-        match kind {
+impl SettingKind {
+    fn new(section: &launcher_plugins::SettingsSection, setting: &launcher_core::Setting) -> Self {
+        match setting.kind.clone() {
             launcher_core::SettingKind::Bool { .. } => Self::Bool,
             launcher_core::SettingKind::String { .. } => Self::Text,
             launcher_core::SettingKind::Integer { min, max, .. } => Self::Integer { min, max },
             launcher_core::SettingKind::Choice { choices, .. } => Self::Choice { choices },
             launcher_core::SettingKind::Hotkey { optional, .. } => Self::Hotkey { optional },
             launcher_core::SettingKind::List { .. } => Self::List,
-            launcher_core::SettingKind::Secret { .. } => Self::Secret,
+            launcher_core::SettingKind::Secret { .. } => Self::Secret {
+                name: section.secret_name(&setting.key),
+            },
         }
     }
 }
@@ -679,7 +684,7 @@ impl From<launcher_plugins::SettingsForm> for SettingsForm {
                         key: setting.key.clone(),
                         title: setting.title.clone(),
                         description: setting.description.clone(),
-                        kind: setting.kind.clone().into(),
+                        kind: SettingKind::new(section, setting),
                         value: form
                             .value(&section.table, setting)
                             .map(|value| value.to_string())
@@ -713,6 +718,14 @@ pub fn set_setting(
 ) -> Result<SettingsForm, LauncherError> {
     launcher_plugins::SettingsForm::read().set(&table, &key, &text)?;
     Ok(settings_form())
+}
+
+/// Whether the secret `name` is stored, without reading it. The shell stores and removes one with
+/// the launcher's own `secret` command, since macOS lets only the app that stored it read it
+/// without asking.
+#[uniffi::export]
+pub fn secret_is_stored(name: String) -> Result<bool, LauncherError> {
+    Ok(launcher_secret::is_stored(&name)?)
 }
 
 /// A plugin the marketplace's registry lists, as the settings window shows it.

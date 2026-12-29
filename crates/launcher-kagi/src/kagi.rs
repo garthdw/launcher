@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use launcher_core::markdown::escape;
 use launcher_core::{
-    Action, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, log,
+    Action, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, SettingsPage, log,
 };
 use serde::Deserialize;
 use url::Url;
@@ -333,12 +333,12 @@ fn in_browser(terms: &str) -> Item {
     )
 }
 
-/// Says how to add a token, and copies the command that does.
+/// Says how to add a token, and opens the settings window that does.
 fn add_token() -> Item {
     item(
         "Add a Kagi API token to see results here".into(),
-        format!("Launcher secret set {SECRET}"),
-        Action::Copy(launcher_secret::set_command(SECRET)),
+        Setting::HOW_TO_STORE.into(),
+        Action::OpenSettings(SettingsPage::General),
     )
 }
 
@@ -425,7 +425,7 @@ fn answer(status: u16, body: impl Read) -> Outcome {
     if matches!(status, 401 | 403) {
         return Outcome::Problem(
             "Kagi rejected the API token".into(),
-            format!("Launcher secret set {SECRET} replaces it"),
+            "Replace it in settings (⌘,)".into(),
         );
     }
     if !(200..300).contains(&status) {
@@ -887,7 +887,7 @@ mod tests {
             problem(401, "Unauthorized"),
             (
                 "Kagi rejected the API token".into(),
-                "Launcher secret set kagi.token replaces it".into()
+                "Replace it in settings (⌘,)".into()
             )
         );
         assert_eq!(
