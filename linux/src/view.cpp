@@ -297,6 +297,51 @@ private:
     const Rows &m_rows;
 };
 
+// Only the handle: a style's own bar has a dividing line and colours for an opaque window. The style
+// still says where the handle is.
+class ScrollHandle : public QScrollBar
+{
+public:
+    ScrollHandle()
+    {
+        setAttribute(Qt::WA_OpaquePaintEvent, false);
+        setAttribute(Qt::WA_Hover);
+    }
+
+    QSize sizeHint() const override
+    {
+        return {10, QScrollBar::sizeHint().height()};
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QStyleOptionSlider option;
+        initStyleOption(&option);
+        const QRect slider = style()->subControlRect(QStyle::CC_ScrollBar, &option, QStyle::SC_ScrollBarSlider, this);
+        constexpr qreal thickness = 4;
+        const QRectF handle((width() - thickness) / 2, slider.top(), thickness, slider.height());
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(faded(palette().color(QPalette::WindowText), isSliderDown() || underMouse() ? 0.6 : 0.3));
+        painter.drawRoundedRect(handle, thickness / 2, thickness / 2);
+    }
+};
+
+// Lets the panel show through a list or text in it, which scrolls only up and down.
+void showThrough(QAbstractScrollArea *area)
+{
+    area->setFrameShape(QFrame::NoFrame);
+    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    area->setVerticalScrollBar(new ScrollHandle);
+    area->viewport()->setAutoFillBackground(false);
+    // Breeze fills in behind the scroll bar with it.
+    QPalette palette = area->palette();
+    palette.setColor(QPalette::Base, Qt::transparent);
+    area->setPalette(palette);
+}
+
 class ResultList : public QListView
 {
 public:
@@ -306,13 +351,11 @@ public:
     {
         setModel(&rows);
         setItemDelegate(&painter);
-        setFrameShape(QFrame::NoFrame);
+        showThrough(this);
         setFocusPolicy(Qt::NoFocus);
         setMouseTracking(true);
-        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         setVerticalScrollMode(ScrollPerPixel);
         setEditTriggers(NoEditTriggers);
-        viewport()->setAutoFillBackground(false);
         setViewportMargins(inset - 1, 0, inset - 1, 0);
     }
 
@@ -446,11 +489,9 @@ public:
     explicit DetailText(const Handlers &handlers)
         : m_handlers(handlers)
     {
-        setFrameShape(QFrame::NoFrame);
+        showThrough(this);
         setOpenLinks(false);
-        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         setUndoRedoEnabled(false);
-        viewport()->setAutoFillBackground(false);
         document()->setDocumentMargin(14);
         connect(this, &QTextBrowser::anchorClicked, this, [this](const QUrl &url) {
             open(url.toString(QUrl::FullyEncoded));
