@@ -28,9 +28,14 @@ const MIN_WORD: usize = 3;
 const PANE_KEYWORD_RELEVANCE: u8 = 78;
 const TITLE_RELEVANCE: u8 = 75;
 const KEYWORD_RELEVANCE: u8 = 55;
+const PART_KEYWORD_RELEVANCE: u8 = 50;
 
 /// How a platform describes its settings.
 trait Source {
+    /// How many letters of a keyword find it before it's typed in full. `None` where there are so
+    /// many keywords that the start of most apps' names starts one.
+    const KEYWORD_START: Option<usize>;
+
     /// The panes the user can open, in the order equally good matches show.
     fn read_panes() -> Vec<Pane>;
 }
@@ -86,7 +91,7 @@ impl Plugin for SystemSettings {
 
     fn query(&mut self, query: &str) -> Vec<Item> {
         let panes = self.panes.get().map_or(&[][..], Vec::as_slice);
-        search(panes, query)
+        search(panes, query, Platform::KEYWORD_START)
             .into_iter()
             .map(|found| found.item())
             .collect()
@@ -134,8 +139,8 @@ impl Found<'_> {
     }
 }
 
-/// The best matches, best first.
-fn search<'a>(panes: &'a [Pane], query: &str) -> Vec<Found<'a>> {
+/// The best matches, best first. `keyword_start` is as in `Source`.
+fn search<'a>(panes: &'a [Pane], query: &str, keyword_start: Option<usize>) -> Vec<Found<'a>> {
     let mut matcher = Matcher::new(query);
     let query = query.to_lowercase();
     let words: Vec<&str> = words(&query).collect();
@@ -159,7 +164,7 @@ fn search<'a>(panes: &'a [Pane], query: &str) -> Vec<Found<'a>> {
             Some(Found {
                 pane,
                 setting: Some(setting),
-                relevance: setting_relevance(pane, setting, &words)?,
+                relevance: setting_relevance(pane, setting, &words, keyword_start)?,
             })
         }));
     }
@@ -183,14 +188,25 @@ fn search<'a>(panes: &'a [Pane], query: &str) -> Vec<Found<'a>> {
     best
 }
 
-/// `None` unless each word of the query starts one in the title or is a keyword.
-fn setting_relevance(pane: &Pane, setting: &Setting, query: &[&str]) -> Option<u8> {
+/// `None` unless each word of the query starts one in the title, or is a keyword or enough of one.
+fn setting_relevance(
+    pane: &Pane,
+    setting: &Setting,
+    query: &[&str],
+    keyword_start: Option<usize>,
+) -> Option<u8> {
     let title = setting.title.to_lowercase();
     let in_title = |word: &&str| words(&title).any(|start| start.starts_with(*word));
-    // Whole keywords only: there are so many that the start of most apps' names starts one.
     let is_keyword = |word: &&str| words(&setting.keywords).any(|keyword| keyword == *word);
+    let starts_keyword = |word: &&str| {
+        keyword_start.is_some_and(|fewest| word.chars().count() >= fewest)
+            && words(&setting.keywords).any(|keyword| keyword.starts_with(*word))
+    };
     if !query.iter().all(|word| in_title(word) || is_keyword(word)) {
-        return None;
+        return query
+            .iter()
+            .all(|word| in_title(word) || is_keyword(word) || starts_keyword(word))
+            .then_some(PART_KEYWORD_RELEVANCE);
     }
     Some(if setting.title == pane.name {
         PANE_KEYWORD_RELEVANCE
@@ -238,7 +254,10 @@ mod tests {
                 ],
             ),
             pane("Appearance", &[("Appearance", "dark, light", "Main")]),
-            pane("Displays", &[("Night Shift options", "warm", "night")]),
+            pane(
+                "Displays",
+                &[("Night Shift options", "warmth, lux", "night")],
+            ),
             pane(
                 "Network",
                 &[
@@ -251,7 +270,7 @@ mod tests {
     }
 
     fn titles(query: &str) -> Vec<String> {
-        search(&panes(), query)
+        search(&panes(), query, None)
             .iter()
             .map(|found| found.title().to_owned())
             .collect()
@@ -261,7 +280,7 @@ mod tests {
     fn finds_panes_by_name_and_settings_by_title_or_keyword() {
         assert_eq!(titles("disp"), ["Displays"]);
         assert_eq!(titles("night shift"), ["Night Shift options"]);
-        assert_eq!(titles("shift warm"), ["Night Shift options"]);
+        assert_eq!(titles("shift warmth"), ["Night Shift options"]);
         assert_eq!(
             titles("dark"),
             ["Appearance", "Dark Noise"],
@@ -272,6 +291,24 @@ mod tests {
         assert!(titles("war").is_empty(), "only whole keywords");
         assert!(titles("ni").is_empty(), "too short for settings");
         assert!(titles("2+2").is_empty(), "no word is long enough");
+    }
+
+    #[test]
+    fn part_of_a_keyword_finds_it_where_the_source_allows() {
+        let panes = panes();
+        let found = |query| {
+            search(&panes, query, Some(4))
+                .iter()
+                .map(|found| (found.title().to_owned(), found.relevance))
+                .collect::<Vec<_>>()
+        };
+        let lookup = |relevance| vec![("DNS servers".to_owned(), relevance)];
+        assert_eq!(found("look"), lookup(PART_KEYWORD_RELEVANCE));
+        assert_eq!(found("dns look"), lookup(PART_KEYWORD_RELEVANCE));
+        assert_eq!(found("lookup"), lookup(KEYWORD_RELEVANCE));
+        assert_eq!(found("lux warm").len(), 1, "a short keyword in full");
+        assert!(found("loo").is_empty(), "too short");
+        assert!(found("lookups").is_empty(), "more than the keyword");
     }
 
     #[test]
@@ -290,7 +327,7 @@ mod tests {
     fn opens_the_place_in_the_pane() {
         let panes = panes();
         let action = |query| {
-            search(&panes, query)
+            search(&panes, query, None)
                 .first()
                 .map(|found| found.item().action)
         };

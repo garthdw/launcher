@@ -31,6 +31,8 @@ type Dictionary = CFDictionary<CFString, CFType>;
 pub struct Extensions;
 
 impl Source for Extensions {
+    const KEYWORD_START: Option<usize> = None;
+
     fn read_panes() -> Vec<Pane> {
         let entries = match fs::read_dir(EXTENSIONS) {
             Ok(entries) => entries,

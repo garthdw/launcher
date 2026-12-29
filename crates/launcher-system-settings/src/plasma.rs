@@ -30,6 +30,8 @@ const METADATA: u8 = 4;
 pub struct Plasma;
 
 impl Source for Plasma {
+    const KEYWORD_START: Option<usize> = Some(4);
+
     fn read_panes() -> Vec<Pane> {
         let Some(pages) = plugin_directories()
             .into_iter()
@@ -361,7 +363,7 @@ mod tests {
             ["Display Configuration"]
         );
         for query in ["display", "resolution", "refresh rate"] {
-            let found = search(&panes, query);
+            let found = search(&panes, query, Plasma::KEYWORD_START);
             assert_eq!(found.len(), 1, "{query}");
             assert_eq!(
                 found.first().map(|found| found.item().action),
@@ -378,9 +380,9 @@ mod tests {
         let folder = tempfile::tempdir()?;
         pages(folder.path())?;
         let panes = read("de_AT.UTF-8", folder.path());
-        assert_eq!(search(&panes, "anzeige").len(), 1);
-        assert_eq!(search(&panes, "auflösung").len(), 1);
-        assert!(search(&panes, "resolution").is_empty());
+        assert_eq!(search(&panes, "anzeige", Plasma::KEYWORD_START).len(), 1);
+        assert_eq!(search(&panes, "auflösung", Plasma::KEYWORD_START).len(), 1);
+        assert!(search(&panes, "resolution", Plasma::KEYWORD_START).is_empty());
         Ok(())
     }
 

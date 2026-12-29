@@ -55,7 +55,7 @@ Launcher reads the panes and their settings from macOS once, at launch. They mat
 
 ### Plasma
 
-Type the name of a page, such as `night light`, or one of the words KDE lists for it, such as `resolution` for Display Configuration, to open the page. Words must be whole and have at least 3 letters. Launcher reads the pages from Plasma once, at launch, in your language, and leaves out those for phones or X11.
+Type the name of a page, such as `night light`, or one of the words KDE lists for it, such as `resolution` for Display Configuration, to open the page. The first 4 letters of a word are enough, such as `resolu`. Launcher reads the pages from Plasma once, at launch, in your language, and leaves out those for phones or X11.
 
 Launcher doesn't find the settings of other Linux desktops.
 
