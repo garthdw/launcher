@@ -62,7 +62,7 @@ You need a screen that isn't locked, and the Accessibility permission for your t
 
 `scripts/kwin-session` runs a command in a KWin session of its own, with an empty home for settings. It draws to no screen, so it leaves your desktop alone. `scripts/press` and `scripts/shot` work only inside it, because KWin gives no app that power over your own session. They need Python and Spectacle.
 
-1. Build the shell with `cargo build --release -p launcher-linux`.
+1. Build the shell with `just build`.
 2. Write the steps in a script, such as `check.sh`:
 
    ```sh
