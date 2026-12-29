@@ -2,17 +2,26 @@
 # first, since it holds ⌥Space. A query opens the panel with it: `just run '100 N to lbf'`.
 # Bundle the app and run it
 [macos]
-run query="":
-    scripts/bundle
+run query="": build
     -pkill -x Launcher
     {{ if query == "" { "" } else { "LAUNCHER_OPEN=" + quote(query) } }} target/release/Launcher.app/Contents/MacOS/Launcher
 
 # Build the app and run it
 [linux]
-run query="":
-    cargo build --release -p launcher-linux
+run query="": build
     -pkill -x launcher
     {{ if query == "" { "" } else { "LAUNCHER_OPEN=" + quote(query) } }} target/release/launcher
+
+# Bundle the app
+[macos]
+build:
+    scripts/bundle
+
+# A plain `cargo build` leaves the Linux shell out, as it needs Qt.
+# Build the app
+[linux]
+build:
+    cargo build --release -p launcher-linux
 
 # Bundle the app, then check its memory and launch time against the budget in scripts/measure
 [macos]
