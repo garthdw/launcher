@@ -83,7 +83,7 @@ fn help_in(shell: Shell, config: Option<&Path>, cache: Option<&Path>) -> String 
         ("cache".into(), path(cache, "")),
         (
             "log".into(),
-            format!("stderr, or {} when it's /dev/null", shell.log),
+            format!("stderr, or {} when nobody reads it", shell.log),
         ),
     ];
 

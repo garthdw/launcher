@@ -909,6 +909,7 @@ dependencies = [
  "launcher-marketplace",
  "launcher-plugins",
  "launcher-window",
+ "libc",
  "pkg-config",
  "serde",
  "serde_json",
