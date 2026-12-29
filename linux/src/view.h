@@ -102,6 +102,8 @@ void view_show();
 void view_hide();
 // Replaces the query without calling `query_changed`.
 void view_set_query(Text query);
+// Colours the query's start, `keyword`; none of it when empty.
+void view_set_keyword(Text keyword);
 void view_set_loading(bool loading);
 // What the empty query's end says; nothing when empty.
 void view_set_notice(Text notice, bool warns);

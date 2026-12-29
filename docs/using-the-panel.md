@@ -17,6 +17,8 @@ The panel doesn't take the place of the app you were in: that app stays frontmos
 
 Each plugin answers the query in its own group, such as Calculator, Apps or System Settings. The group with the best answer comes first. Each keystroke picks the first result.
 
+A word that sends the query to one plugin, such as `define` or `hash`, changes colour once you type a space after it. So does an external plugin's prefix.
+
 Each row's subtitle ends with what its keys do:
 
 - `↵ copies`: ↵ copies the answer, such as a calculation's result.

@@ -7,7 +7,7 @@ use base64::engine::general_purpose::{
     STANDARD, STANDARD_PAD_INDIFFERENT, URL_SAFE_PAD_INDIFFERENT,
 };
 use colour::Colour;
-use launcher_core::{Action, Icon, Item, Plugin, Section};
+use launcher_core::{Action, Icon, Item, Plugin, Section, first_word};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use serde::de::IgnoredAny;
 use sha2::Digest;
@@ -26,6 +26,15 @@ impl Plugin for DevTools {
 
     fn query(&mut self, query: &str) -> Vec<Item> {
         answers(query).iter().map(Answer::item).collect()
+    }
+
+    fn keyword<'a>(&self, query: &'a str) -> Option<&'a str> {
+        first_word(query).filter(|word| {
+            ["encode", "decode", "hash"]
+                .into_iter()
+                .chain(HASHES.iter().map(|hash| hash.keyword))
+                .any(|keyword| word.eq_ignore_ascii_case(keyword))
+        })
     }
 
     /// The whole of the text ↵ copies, which the row shows on one line or sums up.
@@ -453,6 +462,19 @@ mod tests {
             row("aGVsbG8=", "URL decoded", 100)
         );
         assert_eq!(rows("decode hello"), [], "nothing to decode");
+    }
+
+    #[test]
+    fn keywords_are_known_in_any_case() {
+        for (query, keyword) in [
+            ("encode hello", Some("encode")),
+            ("Decode ", Some("Decode")),
+            ("md5 hello", Some("md5")),
+            ("hash", None),
+            ("hello encode", None),
+        ] {
+            assert_eq!(DevTools.keyword(query), keyword, "{query}");
+        }
     }
 
     #[test]

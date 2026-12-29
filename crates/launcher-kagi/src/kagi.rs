@@ -12,7 +12,7 @@ use launcher_core::html::{Piece, pieces};
 use launcher_core::markdown::escape;
 use launcher_core::{
     Action, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, SettingsPage,
-    after_prefix, log,
+    after_prefix, first_word, log,
 };
 use serde::Deserialize;
 use url::Url;
@@ -297,6 +297,10 @@ impl Plugin for Kagi {
             .want(Some(terms))
             .unwrap_or_else(|| vec![notice("Searching Kagi…", "")]);
         [in_browser(terms)].into_iter().chain(rows).collect()
+    }
+
+    fn keyword<'a>(&self, query: &'a str) -> Option<&'a str> {
+        first_word(query).filter(|word| *word == self.prefix)
     }
 
     /// Only opens the browser: Kagi hears of the query once the user picks the row.

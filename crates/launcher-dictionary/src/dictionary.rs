@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use launcher_core::{
-    Action, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, after_prefix, log,
+    Action, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, after_prefix,
+    first_word, log,
 };
 
 #[cfg(any(target_os = "macos", test))]
@@ -304,6 +305,10 @@ impl Plugin for Dictionary {
             .unwrap_or_default()
     }
 
+    fn keyword<'a>(&self, query: &'a str) -> Option<&'a str> {
+        first_word(query).filter(|word| *word == self.prefix)
+    }
+
     /// The definition of a query that's one word with an entry. It's looked up only now, as most
     /// queries are answered without it, and its row shows once found.
     fn fallback(&mut self, _id: &str, query: &str) -> Option<Item> {
@@ -478,6 +483,8 @@ mod tests {
             assert_eq!(titles(&mut dictionary, query), [""; 0], "{query}");
             assert!(!dictionary.loading());
         }
+        assert_eq!(dictionary.keyword("define cat"), Some("define"));
+        assert_eq!(dictionary.keyword("defined cat"), None);
         assert_eq!(titles(&mut dictionary, "define cat"), ["Looking up “cat”…"]);
         assert!(dictionary.loading(), "so no fallback shows meanwhile");
         wait(&changed)?;

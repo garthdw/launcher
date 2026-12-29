@@ -31,6 +31,7 @@ impl View for Recorder {
     fn set_query(&self, query: &str) {
         self.add(format!("query {query:?}"));
     }
+    fn set_keyword(&self, _keyword: &str) {}
     fn set_loading(&self, _loading: bool) {}
     fn set_notice(&self, _notice: &str, _warns: bool) {}
     fn show_rows(&self, rows: &[Row], picked: usize) {
