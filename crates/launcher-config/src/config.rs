@@ -84,7 +84,7 @@ impl Default for Config {
             check_plugin_updates: true,
             density: Density::Comfortable,
             opacity: 75,
-            fallbacks: vec!["kagi".into()],
+            fallbacks: vec!["kagi".into(), "dictionary".into()],
             plugins: PluginTables::default(),
             window: DEFAULT_BINDINGS.to_vec(),
         }
@@ -175,6 +175,7 @@ pub struct PluginTables {
     pub devtools: Toggle,
     pub apps: Toggle,
     pub system_settings: Toggle,
+    pub dictionary: Dictionary,
     pub kagi: Kagi,
     /// External plugins in `~/.config/launcher/plugins/`, by `name`.
     #[cfg_attr(test, serde(skip))]
@@ -241,6 +242,9 @@ fn plugin_tables<'de, D: Deserializer<'de>>(
                     "apps" => tables.apps = map.next_value_seed(PluginTable::new(&name))?,
                     "system_settings" => {
                         tables.system_settings = map.next_value_seed(PluginTable::new(&name))?
+                    }
+                    "dictionary" => {
+                        tables.dictionary = map.next_value_seed(PluginTable::new(&name))?
                     }
                     "kagi" => tables.kagi = map.next_value_seed(PluginTable::new(&name))?,
                     _ => {
@@ -359,6 +363,25 @@ fn default_currency<'de, D: Deserializer<'de>>(
         "unknown currency `{text}`: use auto, none or {}",
         codes.join(", ")
     )))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(serde::Serialize))]
+#[serde(default, deny_unknown_fields)]
+pub struct Dictionary {
+    pub enabled: bool,
+    /// The word that asks for a definition, followed by a space and the word to define.
+    #[serde(deserialize_with = "prefix")]
+    pub prefix: String,
+}
+
+impl Default for Dictionary {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            prefix: "define".into(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

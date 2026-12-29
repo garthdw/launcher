@@ -20,7 +20,7 @@ flowchart TB
   subgraph rust["Shared Rust crates"]
     plugins["launcher-plugins: Launcher"]
     config["launcher-config: settings"]
-    each["One crate per plugin: calc, apps, system-settings, cron, jwt, devtools, kagi"]
+    each["One crate per plugin: calc, apps, system-settings, cron, jwt, devtools, dictionary, kagi"]
     core["launcher-core: Plugin, Item, Matcher"]
     window["launcher-window: layouts"]
   end
@@ -46,6 +46,7 @@ flowchart TB
 | `launcher-system-settings` | The panes of System Settings and the settings in them. |
 | `launcher-cron`, `launcher-jwt`, `launcher-kagi` | Cron schedules, JSON Web Tokens and Kagi search. |
 | `launcher-devtools` | Developer tools: base64, URL encoding, JSON, hashes, UUIDs and colours. |
+| `launcher-dictionary` | Definitions, from macOS's own dictionaries or, on Linux, a downloaded WordNet. |
 | `launcher-ext` | External plugins under `~/.config/launcher/plugins/`: manifest parsing, login-shell `PATH` resolution and JSON Lines process host. |
 | `launcher-marketplace` | Installs external plugins from the marketplace, checked against the hash of the version reviewed, and the `plugin` command. |
 | `launcher-secret` | Secrets in the platform's secret store, and the `secret` command. |
@@ -66,7 +67,7 @@ When a plugin panics, `Plugins` turns it off and shows a notice in its place, an
 
 Memory is the main constraint. Launcher sits in the background all day, so every megabyte it holds is a megabyte another app can't use.
 
-- Launcher works things out on demand instead of keeping them: details wait until they open, the calculator keeps nothing between queries, and Kagi keeps only its last search.
+- Launcher works things out on demand instead of keeping them: details wait until they open, and the calculator keeps nothing between queries. Kagi keeps only its last search, and the dictionary only its last word.
 - The panel is a plain `NSPanel` drawn by AppKit, with no web view.
 - The menu bar item costs about 2 MB, so it's off by default.
 

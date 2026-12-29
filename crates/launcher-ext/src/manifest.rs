@@ -18,13 +18,14 @@ const TIMEOUT_BOUNDS_MS: RangeInclusive<u64> = 100..=120_000;
 const PAUSE_BOUNDS_MS: RangeInclusive<u64> = 50..=5_000;
 
 /// Built-in plugins' tables under `[plugins]` in `config.toml`; external plugins can't reuse them.
-const RESERVED_NAMES: [&str; 7] = [
+const RESERVED_NAMES: [&str; 8] = [
     "calculator",
     "jwt",
     "cron",
     "devtools",
     "apps",
     "system_settings",
+    "dictionary",
     "kagi",
 ];
 

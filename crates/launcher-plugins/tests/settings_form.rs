@@ -74,6 +74,7 @@ fn a_setting_set_in_the_form_is_in_the_file_and_the_form_read_again()
             "Calculator",
             "Cron schedule",
             "Developer tools",
+            "Dictionary",
             "JSON Web Token",
             "Kagi",
             "System Settings",

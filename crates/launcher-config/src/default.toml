@@ -36,7 +36,7 @@
 # Rows offered when no plugin answers a query, such as a web search for it, in this order. Name
 # a built-in plugin's by its table, such as "kagi", and an external plugin's by the plugin's
 # name and the fallback's id, joined by ".", such as "gh.search". Empty turns them off.
-#fallbacks = ["kagi"]
+#fallbacks = ["kagi","dictionary"]
 
 # Plugins, each in a table of its own. `enabled = false` turns one off. External plugins in
 # ~/.config/launcher/plugins/ have one too, by their name, with `enabled` and the settings their
@@ -80,6 +80,18 @@
 # Finds the panes of System Settings and the settings in them.
 [plugins.system_settings]
 #enabled = true
+
+# Defines words, looked up on this computer:
+# - `define serendipity` shows its definition; ↵ copies it, and its detail has every sense, with
+#   examples
+# - a word that nothing else answers shows its definition too, while `fallbacks` lists
+#   `dictionary`
+# - macOS uses the dictionaries turned on in its Dictionary app; Linux offers to download an
+#   English one, 8 MB, the first time
+[plugins.dictionary]
+#enabled = true
+# The word that asks for a definition, followed by a space and the word to define.
+#prefix = "define"
 
 # Searches the web with Kagi, for queries that start with its prefix and a space, such as `k
 # rust`:

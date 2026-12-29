@@ -293,7 +293,7 @@ mod tests {
             "{changed}"
         );
         assert!(changed.contains("\nprefix = \"kg\"\n"), "{changed}");
-        assert!(!changed.contains("#prefix"), "{changed}");
+        assert!(!changed.contains("#prefix = \"k\""), "{changed}");
         assert_eq!(
             changed.lines().count(),
             default_file().lines().count(),

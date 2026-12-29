@@ -137,7 +137,7 @@ On Linux, the token lives in KWallet or GNOME Keyring: `wl-paste | launcher secr
 
 - [Using the panel](docs/using-the-panel.md): results, details and keys.
 - [Calculator](docs/plugins/calculator/_index.md) and [units](docs/plugins/calculator/units.md): what you can type, and what it gives.
-- [Apps and System Settings](docs/plugins/apps-and-settings.md), [cron schedules](docs/plugins/cron.md), [JSON Web Tokens](docs/plugins/jwt.md), [developer tools](docs/plugins/devtools.md) and [Kagi](docs/plugins/kagi.md).
+- [Apps and System Settings](docs/plugins/apps-and-settings.md), [cron schedules](docs/plugins/cron.md), [JSON Web Tokens](docs/plugins/jwt.md), [developer tools](docs/plugins/devtools.md), the [dictionary](docs/plugins/dictionary.md) and [Kagi](docs/plugins/kagi.md).
 - [Window management](docs/window-management.md): layouts and display moves.
 - [Configuration](docs/configuration.md) and [command line](docs/command-line.md).
 - [Architecture](docs/architecture.md): how it works inside.

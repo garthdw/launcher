@@ -14,6 +14,7 @@ use launcher_core::{
 };
 use launcher_cron::Cron;
 use launcher_devtools::DevTools;
+use launcher_dictionary::Dictionary;
 use launcher_ext::{Discovered, ExternalPlugin, SharedEnv, declared};
 
 mod commands;
@@ -70,10 +71,11 @@ enum Place {
     DevTools,
     Apps,
     SystemSettings,
+    Dictionary,
     Kagi,
 }
 
-const PLACES: [Place; 8] = [
+const PLACES: [Place; 9] = [
     Place::Commands,
     Place::Calculator,
     Place::Jwt,
@@ -81,6 +83,7 @@ const PLACES: [Place; 8] = [
     Place::DevTools,
     Place::Apps,
     Place::SystemSettings,
+    Place::Dictionary,
     Place::Kagi,
 ];
 
@@ -95,6 +98,7 @@ enum PluginSettings {
     DevTools,
     Apps,
     SystemSettings,
+    Dictionary(launcher_config::Dictionary),
     Kagi(launcher_config::Kagi),
 }
 
@@ -118,6 +122,7 @@ impl Place {
             Self::DevTools => launcher_devtools::NAME,
             Self::Apps => launcher_apps::NAME,
             Self::SystemSettings => launcher_system_settings::NAME,
+            Self::Dictionary => launcher_dictionary::NAME,
             Self::Kagi => launcher_kagi::NAME,
         }
     }
@@ -125,6 +130,7 @@ impl Place {
     /// The name the settings list the plugin's fallback by, its table's; `None` without one.
     fn fallback(self) -> Option<&'static str> {
         match self {
+            Self::Dictionary => Some("dictionary"),
             Self::Kagi => Some("kagi"),
             _ => None,
         }
@@ -147,6 +153,10 @@ impl Place {
                 .system_settings
                 .enabled
                 .then_some(PluginSettings::SystemSettings),
+            Self::Dictionary => tables
+                .dictionary
+                .enabled
+                .then(|| PluginSettings::Dictionary(tables.dictionary.clone())),
             Self::Kagi => tables
                 .kagi
                 .enabled
@@ -204,6 +214,18 @@ impl Place {
                 "Finds the panes of System Settings and the settings in them.",
                 SystemSettings::settings(),
             ),
+            Self::Dictionary => (
+                "dictionary",
+                Icon::Search,
+                "Defines words, looked up on this computer:\n\
+                - `define serendipity` shows its definition; ↵ copies it, and its detail has every \
+                sense, with examples\n\
+                - a word that nothing else answers shows its definition too, while `fallbacks` \
+                lists `dictionary`\n\
+                - macOS uses the dictionaries turned on in its Dictionary app; Linux offers to \
+                download an English one, 8 MB, the first time",
+                Dictionary::settings(),
+            ),
             Self::Kagi => (
                 "kagi",
                 Icon::Search,
@@ -251,6 +273,9 @@ impl PluginSettings {
             Self::DevTools => Box::new(DevTools),
             Self::Apps => Box::new(Apps::start(changed.clone())),
             Self::SystemSettings => Box::new(SystemSettings::start(changed.clone())),
+            Self::Dictionary(settings) => {
+                Box::new(Dictionary::new(settings.prefix, changed.clone()))
+            }
             Self::Kagi(settings) => Box::new(Kagi::new(
                 settings.prefix,
                 Duration::from_millis(settings.pause_ms),

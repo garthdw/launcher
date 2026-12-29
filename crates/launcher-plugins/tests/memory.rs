@@ -11,6 +11,7 @@ use launcher_calc::Calc;
 use launcher_core::Plugins;
 use launcher_cron::Cron;
 use launcher_devtools::DevTools;
+use launcher_dictionary::Dictionary;
 use launcher_jwt::Jwt;
 use launcher_kagi::Kagi;
 
@@ -76,12 +77,13 @@ fn type_script(plugins: &mut Plugins) {
 #[test]
 fn plugins_stay_in_budget_and_dont_grow() -> Result<(), Box<dyn std::error::Error>> {
     let before = LIVE.load(Ordering::Relaxed);
-    // Kagi idle, as no query starts with its prefix.
+    // The dictionary and Kagi idle, as no query starts with their prefixes.
     let mut plugins = Plugins::new(vec![
         Box::new(Calc::new()),
         Box::new(Jwt),
         Box::new(Cron),
         Box::new(DevTools),
+        Box::new(Dictionary::new("define".into(), Arc::new(|| {}))),
         Box::new(Kagi::new(
             "k".into(),
             Duration::from_millis(400),
