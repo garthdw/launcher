@@ -1,6 +1,7 @@
 #include "view.h"
 
 #include <KIO/ApplicationLauncherJob>
+#include <KIO/OpenUrlJob>
 #include <KService>
 #include <KWindowEffects>
 #include <LayerShellQt/Window>
@@ -9,7 +10,6 @@
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
 #include <QClipboard>
-#include <QDesktopServices>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QImageReader>
@@ -1034,6 +1034,17 @@ void alert(const QString &title, const QString &detail)
     box->show();
 }
 
+// Starts a job that opens what the user knows as `name`, and says so in an alert if it can't.
+void startOpening(KJob *job, const QString &name)
+{
+    QObject::connect(job, &KJob::result, qApp, [name](KJob *job) {
+        if (job->error()) {
+            alert(QStringLiteral("Can't open %1").arg(name), job->errorString());
+        }
+    });
+    job->start();
+}
+
 } // namespace
 
 void view_create(Handlers handlers)
@@ -1155,16 +1166,11 @@ void view_alert(Text title, Text detail)
 void view_launch(Text app)
 {
     const KService::Ptr service(new KService(string(app)));
-    auto *job = new KIO::ApplicationLauncherJob(service);
-    QObject::connect(job, &KJob::result, qApp, [name = service->name()](KJob *job) {
-        if (job->error()) {
-            alert(QStringLiteral("Can't open %1").arg(name), job->errorString());
-        }
-    });
-    job->start();
+    startOpening(new KIO::ApplicationLauncherJob(service), service->name());
 }
 
-bool view_open(Text address)
+void view_open(Text address, Text name)
 {
-    return QDesktopServices::openUrl(QUrl(string(address)));
+    // `QDesktopServices` can't tell when nothing opened: it only hands the address to the portal.
+    startOpening(new KIO::OpenUrlJob(QUrl(string(address))), string(name));
 }
