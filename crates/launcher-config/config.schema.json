@@ -33,6 +33,14 @@
       ],
       "default": "comfortable"
     },
+    "opacity": {
+      "title": "Opacity",
+      "description": "On Linux, how solid the panel's background is, in percent, where the desktop blurs what's behind it: lower shows more of the blur, 100 none. On a desktop without blur, the panel is always solid.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100,
+      "default": 75
+    },
     "fallbacks": {
       "title": "Fallbacks",
       "description": "Rows offered when no plugin answers a query, such as a web search for it, in this order. Name an external plugin's fallback by the plugin's name and the fallback's id, joined by \".\", such as \"gh.search\". Empty turns them off.",

@@ -90,6 +90,7 @@ impl<V: View> Panel<V> {
     pub fn apply_settings(&mut self) {
         let config = self.launcher.config();
         self.view.set_compact(config.density == Density::Compact);
+        self.view.set_opacity(config.opacity);
         let bindings: Vec<Binding> = config
             .hotkeys()
             .into_iter()

@@ -52,6 +52,8 @@ mod migrate;
 pub use edit::Written;
 use edit::edit;
 
+const MAX_OPACITY: u8 = 100;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     /// Opens the launcher.
@@ -63,6 +65,9 @@ pub struct Config {
     pub check_plugin_updates: bool,
     /// How much room each of the panel's rows takes.
     pub density: Density,
+    /// How solid the panel's background is, in percent, where a Linux desktop blurs what's
+    /// behind it.
+    pub opacity: u8,
     /// Rows offered when no plugin answers a query, in this order: an external plugin's
     /// `[[fallback]]` as `plugin.id`.
     pub fallbacks: Vec<String>,
@@ -78,6 +83,7 @@ impl Default for Config {
             menu_bar: false,
             check_plugin_updates: true,
             density: Density::Comfortable,
+            opacity: 75,
             fallbacks: Vec::new(),
             plugins: PluginTables::default(),
             window: DEFAULT_BINDINGS.to_vec(),
@@ -109,6 +115,8 @@ struct File {
     menu_bar: bool,
     check_plugin_updates: bool,
     density: Density,
+    #[serde(deserialize_with = "opacity")]
+    opacity: u8,
     fallbacks: Vec<String>,
     #[serde(deserialize_with = "plugin_tables")]
     plugins: (PluginTables, BTreeMap<String, ExternalTable>),
@@ -129,6 +137,7 @@ impl Default for File {
             menu_bar: config.menu_bar,
             check_plugin_updates: config.check_plugin_updates,
             density: config.density,
+            opacity: config.opacity,
             fallbacks: config.fallbacks,
             plugins: (config.plugins, BTreeMap::new()),
             window: config.window,
@@ -376,6 +385,16 @@ impl Default for Kagi {
     }
 }
 
+fn opacity<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u8, D::Error> {
+    let percent = i64::deserialize(deserializer)?;
+    u8::try_from(percent)
+        .ok()
+        .filter(|percent| *percent <= MAX_OPACITY)
+        .ok_or_else(|| {
+            de::Error::custom(format!("an opacity of {percent}%: use 0 to {MAX_OPACITY}"))
+        })
+}
+
 fn pause_ms<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
     let pause = u64::deserialize(deserializer)?;
     let pauses = launcher_kagi::PAUSES_MS;
@@ -544,6 +563,7 @@ pub fn parse(text: &str, declared: &BTreeMap<String, Vec<Setting>>) -> Result<Co
         menu_bar: file.menu_bar,
         check_plugin_updates: file.check_plugin_updates,
         density: file.density,
+        opacity: file.opacity,
         fallbacks: file.fallbacks,
         plugins,
         window: file.window,
@@ -742,6 +762,18 @@ pub fn top_level_settings() -> Vec<Setting> {
             SettingKind::Choice {
                 default: "comfortable".into(),
                 choices: Density::NAMES.map(String::from).to_vec(),
+            },
+        ),
+        Setting::new(
+            "opacity",
+            "Opacity",
+            "On Linux, how solid the panel's background is, in percent, where the desktop blurs \
+                what's behind it: lower shows more of the blur, 100 none. On a desktop without \
+                blur, the panel is always solid.",
+            SettingKind::Integer {
+                default: defaults.opacity.into(),
+                min: Some(0),
+                max: Some(MAX_OPACITY.into()),
             },
         ),
         Setting::new(
@@ -982,6 +1014,7 @@ mod tests {
             menu_bar = true
             check_plugin_updates = false
             density = "compact"
+            opacity = 60
             fallbacks = ["gh.search", "web-search.duckduckgo"]
             [plugins.jwt]
             enabled = false
@@ -1004,6 +1037,7 @@ mod tests {
         assert!(config.menu_bar);
         assert!(!config.check_plugin_updates);
         assert_eq!(config.density, Density::Compact);
+        assert_eq!(config.opacity, 60);
         assert_eq!(config.fallbacks, ["gh.search", "web-search.duckduckgo"]);
         assert_eq!(
             config.plugins,
@@ -1215,6 +1249,21 @@ mod tests {
     }
 
     #[test]
+    fn an_opacity_is_a_percentage() {
+        for percent in ["-1", "101", "300"] {
+            assert_eq!(
+                error(&format!("opacity = {percent}\n")),
+                format!("line 1: an opacity of {percent}%: use 0 to 100")
+            );
+        }
+        assert_eq!(config("opacity = 0\n").map(|config| config.opacity), Ok(0));
+        assert_eq!(
+            config("opacity = 100\n").map(|config| config.opacity),
+            Ok(100)
+        );
+    }
+
+    #[test]
     fn a_hotkey_bound_twice_is_a_mistake() {
         assert_eq!(
             error("[window]\nleft_half = \"ctrl+alt+c\"\n"),
@@ -1332,6 +1381,7 @@ mod tests {
             "menu_bar": config.menu_bar,
             "check_plugin_updates": config.check_plugin_updates,
             "density": "comfortable",
+            "opacity": config.opacity,
             "fallbacks": config.fallbacks,
             "plugins": serde_json::to_value(config.plugins)?,
             "window": window,

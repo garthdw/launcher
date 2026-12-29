@@ -107,6 +107,7 @@ unsafe extern "C" {
     fn view_post(call: Call, context: *mut c_void);
     fn view_after(milliseconds: i32, call: Call, context: *mut c_void);
     fn view_set_compact(compact: bool);
+    fn view_set_opacity(percent: u8);
     fn view_show();
     fn view_hide();
     fn view_set_query(query: Text);
@@ -170,6 +171,8 @@ pub struct SectionView {
 /// What the panel asks of its view, so tests can stand in for Qt.
 pub trait View {
     fn set_compact(&self, compact: bool);
+    /// How solid the panel's background is over a blur.
+    fn set_opacity(&self, percent: u8);
     fn show(&self);
     fn hide(&self);
     fn set_query(&self, query: &str);
@@ -375,6 +378,10 @@ pub fn open(address: &str, name: &str) {
 impl View for QtView {
     fn set_compact(&self, compact: bool) {
         unsafe { view_set_compact(compact) }
+    }
+
+    fn set_opacity(&self, percent: u8) {
+        unsafe { view_set_opacity(percent) }
     }
 
     fn show(&self) {
