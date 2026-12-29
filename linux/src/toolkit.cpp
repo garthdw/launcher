@@ -68,6 +68,18 @@ QColor faded(QColor colour, qreal opacity)
     return colour;
 }
 
+QIcon launcherIcon()
+{
+    const QString name = QGuiApplication::desktopFileName();
+    if (QIcon::hasThemeIcon(name)) {
+        return QIcon::fromTheme(name);
+    }
+    const Text png = launcher_icon_png();
+    QPixmap pixmap;
+    pixmap.loadFromData(reinterpret_cast<const uchar *>(png.data), uint(png.length));
+    return pixmap;
+}
+
 QIcon icon(const RowIcon &icon, int side)
 {
     const QString text = string(icon.text);
@@ -83,6 +95,8 @@ QIcon icon(const RowIcon &icon, int side)
         return pictureIcon(text, side);
     case IconKind::Colour:
         return {};
+    case IconKind::Launcher:
+        return launcherIcon();
     }
     return {};
 }

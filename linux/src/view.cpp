@@ -920,6 +920,9 @@ Panel *panel = nullptr;
 
 void alert(const QString &title, const QString &detail)
 {
+    // Plasma draws the box as a dialog of its own, which takes only the app's icon. The panel
+    // shows none, so it isn't held before an alert needs it.
+    QApplication::setWindowIcon(launcherIcon());
     auto *box = new QMessageBox(QMessageBox::Warning, QStringLiteral("Launcher"), title, QMessageBox::Ok);
     box->setInformativeText(detail);
     box->setTextFormat(Qt::PlainText);

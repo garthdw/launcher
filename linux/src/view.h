@@ -28,6 +28,8 @@ enum class IconKind : uint8_t {
     Template,
     // A swatch of `colour`, as 0xAARRGGBB.
     Colour,
+    // The launcher's own.
+    Launcher,
 };
 
 struct RowIcon {
@@ -79,6 +81,9 @@ struct Handlers {
     void (*focused)();
     void (*unfocused)();
 };
+
+// The launcher's icon as a PNG, for a copy that isn't installed. Made in Rust.
+Text launcher_icon_png();
 
 void view_create(Handlers handlers);
 int view_run();

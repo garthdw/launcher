@@ -44,6 +44,7 @@ pub enum IconKind {
     Image,
     Template,
     Colour,
+    Launcher,
 }
 
 #[repr(C)]
@@ -123,6 +124,16 @@ unsafe extern "C" {
     fn view_run_command(executable: Text, argument: Text);
 }
 
+/// `launcher_icon_png` in `view.h`.
+#[unsafe(no_mangle)]
+extern "C" fn launcher_icon_png() -> Text {
+    let png = include_bytes!("../../docs-site/static/android-chrome-192x192.png");
+    Text {
+        data: png.as_ptr(),
+        length: png.len(),
+    }
+}
+
 /// What the user does in the view.
 #[derive(Debug, PartialEq)]
 pub enum Event {
@@ -195,12 +206,15 @@ fn theme_names(icon: &Icon) -> &'static str {
         Icon::Warning => "dialog-warning",
         Icon::Code => "code-context text-x-script",
         Icon::Plugin => "plugins application-x-addon",
-        Icon::Launcher => "dev.dewet.launcher system-run",
         Icon::Settings => "configure preferences-system",
         Icon::Apps => "applications-all applications-other",
         Icon::SystemSettings => "preferences-system",
         Icon::Window => "window preferences-system-windows",
-        Icon::File(_) | Icon::Image(_) | Icon::Template(_) | Icon::Colour { .. } => "",
+        Icon::Launcher
+        | Icon::File(_)
+        | Icon::Image(_)
+        | Icon::Template(_)
+        | Icon::Colour { .. } => "",
     }
 }
 
@@ -248,6 +262,7 @@ pub fn raw_icon(icon: &Icon, app_icon: Option<&(IconKind, String)>) -> RawIcon {
         Icon::Image(file) => (IconKind::Image, path(file)),
         Icon::Template(file) => (IconKind::Template, path(file)),
         Icon::Colour { .. } => (IconKind::Colour, Text::new("")),
+        Icon::Launcher => (IconKind::Launcher, Text::new("")),
         named => (IconKind::Theme, Text::new(theme_names(named))),
     };
     let colour = match *icon {

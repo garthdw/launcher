@@ -23,5 +23,8 @@ void withText(const QString &string, Call call)
 
 QColor faded(QColor colour, qreal opacity);
 
+// The installed icon, or else the one built in.
+QIcon launcherIcon();
+
 // `side` in logical pixels.
 QIcon icon(const RowIcon &icon, int side);

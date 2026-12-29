@@ -343,6 +343,7 @@ public:
         : m_handlers(handlers)
     {
         setWindowTitle(QStringLiteral("Settings"));
+        setWindowIcon(launcherIcon());
         resize(820, 560);
 
         m_sidebar.setFixedWidth(sidebarWidth);
