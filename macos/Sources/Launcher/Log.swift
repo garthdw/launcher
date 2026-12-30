@@ -18,9 +18,11 @@ func startLog() {
            size > 1_000_000, rename(logPath, logPath + ".1") != 0 {
             rotateFailure = "can't rotate \(logPath): \(String(cString: strerror(errno)))"
         }
-        let file = open(logPath, O_WRONLY | O_APPEND | O_CREAT, 0o644)
+        let file = open(logPath, O_WRONLY | O_APPEND | O_CREAT, 0o600)
         // On failure there's nowhere to say so: stderr still goes nowhere.
         guard file >= 0 else { return }
+        // Tighten logs created by earlier builds with 0o644.
+        fchmod(file, 0o600)
         // With stderr closed, `open` returns descriptor 2 itself.
         if file != STDERR_FILENO {
             dup2(file, STDERR_FILENO)

@@ -234,7 +234,7 @@ fn local_path(url: &str) -> Option<PathBuf> {
 
 /// `url` if it's a web page or an email address; other schemes, such as `file:` or
 /// `javascript:`, could run something when clicked.
-fn web_address(url: &str) -> Option<String> {
+pub fn web_address(url: &str) -> Option<String> {
     ["http://", "https://", "mailto:"]
         .into_iter()
         .any(|scheme| {

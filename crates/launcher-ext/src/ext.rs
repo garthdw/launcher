@@ -19,6 +19,7 @@ use launcher_core::{
     Action, Icon, Item, Plugin, ResultsChanged, Section, Setting, SettingKind, SettingValue, log,
 };
 use serde_json::Value;
+use zeroize::Zeroizing;
 
 use crate::manifest::{MANIFEST_FILE, Manifest, Mode};
 use crate::process::{
@@ -170,7 +171,7 @@ impl SharedEnv {
 }
 
 /// Reads the secret of that name from the platform's secret store, `None` when it's not set.
-pub type ReadSecret = fn(&str) -> Result<Option<String>, String>;
+pub type ReadSecret = fn(&str) -> Result<Option<Zeroizing<String>>, String>;
 
 /// An external plugin wired into `launcher_core::Plugin`.
 pub struct ExternalPlugin {
@@ -1125,6 +1126,9 @@ fn send(
             partial,
         ),
     };
+    if let Some(context) = &mut request.context {
+        context.clear_secrets(&manifest.settings);
+    }
     Ok(answer?)
 }
 
@@ -1140,7 +1144,7 @@ fn add_secrets(
         };
         let name = Setting::secret_name(&manifest.name, &setting.key);
         match read_secret(&name) {
-            Ok(Some(secret)) => context.set_secret(&setting.key, secret),
+            Ok(Some(secret)) => context.set_secret(&setting.key, secret.as_str().to_owned()),
             Ok(None) if optional => {}
             Ok(None) => {
                 return Err(Failure {
@@ -1284,7 +1288,7 @@ mod tests {
             },
             &BTreeMap::new(),
             |name| match name {
-                "vault.token" => Ok(Some("hunter2".into())),
+                "vault.token" => Ok(Some(Zeroizing::new("hunter2".into()))),
                 "locked.token" => Err("the keychain is locked".into()),
                 _ => Ok(None),
             },
