@@ -499,13 +499,33 @@ fn a_link_in_an_archive_is_refused() -> Tested {
 }
 
 #[test]
+fn an_archive_with_too_many_entries_is_refused() -> Tested {
+    let mut builder = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+    let mut header = tar::Header::new_ustar();
+    header.set_mode(0o644);
+    header.set_size(0);
+    for index in 0..=10_000 {
+        builder.append_data(&mut header, format!("file-{index}"), &[][..])?;
+    }
+    let archive = builder.into_inner()?.finish()?;
+    let folder = tempfile::tempdir()?;
+    let refused = archive::extract(&archive, &folder.path().join("new"));
+    assert!(refused.is_err_and(|problem| problem.contains("more than 10000 entries")));
+    Ok(())
+}
+
+#[test]
 fn a_pin_that_leads_elsewhere_is_refused() -> Tested {
     let good = Registry::start()?.publish(MANIFEST, "one")?;
-    assert_eq!(good.check(), Ok(()));
+    assert_eq!(good.check(true), Ok(()));
+    assert!(
+        good.check(false).is_err(),
+        "loopback needs a local registry"
+    );
     let bad = |change: fn(&mut Pin)| {
         let mut pin = good.clone();
         change(&mut pin);
-        pin.check().is_err()
+        pin.check(true).is_err()
     };
     assert!(bad(|pin| pin.name = "../ping".into()));
     assert!(bad(|pin| pin.name = String::new()));

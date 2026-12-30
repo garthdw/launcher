@@ -11,13 +11,19 @@ use tar::{Archive, EntryType};
 use crate::tree::LEFT_OUT;
 
 const UNPACKED_LIMIT: u64 = 128 * 1024 * 1024;
+const ENTRY_LIMIT: usize = 10_000;
 
 /// Writes the files in `archive` to `destination`, which must not exist. Refuses links, and paths
 /// that lead elsewhere.
 pub fn extract(archive: &[u8], destination: &Path) -> Result<(), String> {
     let mut archive = Archive::new(GzDecoder::new(archive).take(UNPACKED_LIMIT));
     let broken = |error: io::Error| format!("can't unpack the archive: {error}");
+    let mut entries = 0usize;
     for entry in archive.entries().map_err(broken)? {
+        entries += 1;
+        if entries > ENTRY_LIMIT {
+            return Err(format!("the archive has more than {ENTRY_LIMIT} entries"));
+        }
         let mut entry = entry.map_err(broken)?;
         let kind = entry.header().entry_type();
         if matches!(kind, EntryType::XGlobalHeader | EntryType::Directory) {

@@ -266,17 +266,22 @@ impl Marketplace {
         })
     }
 
+    fn is_local(&self) -> bool {
+        Url::parse(&self.index_url).is_ok_and(|url| is_local(&url))
+    }
+
     fn index(&self) -> Result<Index, String> {
+        let allow_local = self.is_local();
         let known = self.cached_index();
         let known_etag = known.as_ref().and_then(|known| known.etag.clone());
-        let fetched = fetch(&self.index_url, INDEX_LIMIT, known)?;
+        let fetched = fetch(&self.index_url, INDEX_LIMIT, known, allow_local)?;
         let mut index: Index = serde_json::from_slice(&fetched.body)
             .map_err(|error| format!("can't read the registry's index: {error}"))?;
         if index.version != 1 {
             return Err("the registry needs a newer version of Launcher".into());
         }
         for entry in &index.plugins {
-            entry.pin.check()?;
+            entry.pin.check(allow_local)?;
         }
         if fetched.etag != known_etag {
             self.cache_index(fetched);
@@ -328,8 +333,9 @@ impl Marketplace {
         };
         let lock: Lock = toml::from_str(&text)
             .map_err(|error| format!("{}: {}", path.display(), error.message()))?;
+        let allow_local = self.is_local();
         for pin in &lock.plugins {
-            pin.check()?;
+            pin.check(allow_local)?;
         }
         for revoked in &lock.revoked {
             check_name(&revoked.version.name)?;
@@ -369,9 +375,10 @@ impl Marketplace {
 
     /// Downloads the version `pin` names and checks that it can be installed.
     pub fn download(&self, pin: &Pin) -> Result<Download, String> {
-        pin.check()?;
+        let allow_local = self.is_local();
+        pin.check(allow_local)?;
         self.replaceable(&pin.name)?;
-        let archive = fetch(&pin.archive, ARCHIVE_LIMIT, None)?.body;
+        let archive = fetch(&pin.archive, ARCHIVE_LIMIT, None, allow_local)?.body;
         let unpacked = tempfile::tempdir().map_err(|error| error.to_string())?;
         let (_, migrated) = self.unpack(pin, &archive, &unpacked.path().join("new"))?;
         Ok(Download {
@@ -637,10 +644,10 @@ impl Marketplace {
 impl Pin {
     /// Refuses what could lead outside the plugins folder or somewhere unsafe: an index or a
     /// lockfile comes from elsewhere.
-    fn check(&self) -> Result<(), String> {
+    fn check(&self, allow_local: bool) -> Result<(), String> {
         check_name(&self.name)?;
         let address = |text: &str| {
-            Url::parse(text).is_ok_and(|url| is_safe(&url))
+            Url::parse(text).is_ok_and(|url| is_safe(&url, allow_local))
                 && text.chars().all(|character| character.is_ascii_graphic())
         };
         let wrong = if !address(&self.source) {
@@ -686,8 +693,8 @@ fn check_name(name: &str) -> Result<(), String> {
 }
 
 /// Whether what's at `url` can't be changed on its way here.
-fn is_safe(url: &Url) -> bool {
-    url.scheme() == "https" || is_local(url)
+fn is_safe(url: &Url, allow_local: bool) -> bool {
+    url.scheme() == "https" || allow_local && is_local(url)
 }
 
 /// A registry being tried on this machine.
@@ -696,10 +703,15 @@ fn is_local(url: &Url) -> bool {
 }
 
 /// Fetches what's at `address`, or gives back what's `known` of it when that's still the latest.
-fn fetch(address: &str, limit: u64, known: Option<Fetched>) -> Result<Fetched, String> {
+fn fetch(
+    address: &str,
+    limit: u64,
+    known: Option<Fetched>,
+    allow_local: bool,
+) -> Result<Fetched, String> {
     let problem = |error: &dyn std::fmt::Display| format!("can't fetch {address}: {error}");
     let mut url = Url::parse(address).map_err(|error| problem(&error))?;
-    if !is_safe(&url) {
+    if !is_safe(&url, allow_local) {
         return Err(problem(&"it isn't an https address"));
     }
     for _ in 0..=REDIRECTS {
@@ -723,7 +735,9 @@ fn fetch(address: &str, limit: u64, known: Option<Fetched>) -> Result<Fetched, S
                 .headers()
                 .get("location")
                 .and_then(|location| url.join(location.to_str().ok()?).ok())
-                .filter(|next| next.scheme() == "https" || is_local(&url) && is_local(next))
+                .filter(|next| {
+                    next.scheme() == "https" || allow_local && is_local(&url) && is_local(next)
+                })
                 .ok_or_else(|| problem(&"it leads to no https address"))?;
             url = next;
             continue;
