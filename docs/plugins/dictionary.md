@@ -7,7 +7,7 @@ weight: 50
 
 # Dictionary
 
-Type `define` and a word, such as `define serendipity`, to see its pronunciation and first definition. ↵ copies the definition, and → shows the entry: every sense under its part of speech.
+Type `define` and a word, such as `define serendipity`, to see its pronunciation and first definition. ↵ copies the definition, and → shows the entry: every sense under its part of speech, then its phrases, each on a line of its own, and its origin.
 
 A single word that nothing else answers shows its definition too, without `define`. To stop that, take `"dictionary"` out of [`fallbacks`](../configuration.md#top-level) in the settings.
 

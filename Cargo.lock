@@ -881,6 +881,7 @@ dependencies = [
  "attohttpc",
  "flate2",
  "launcher-core",
+ "libc",
  "objc2-core-foundation",
  "objc2-core-services",
  "sha2",
