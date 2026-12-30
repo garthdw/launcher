@@ -19,7 +19,8 @@ tempfile.workspace = true
 zip.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-core-foundation.workspace = true
+libc.workspace = true
+objc2-core-foundation = { workspace = true, features = ["CFArray"] }
 objc2-core-services.workspace = true
 
 [dev-dependencies]
