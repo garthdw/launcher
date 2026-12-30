@@ -273,7 +273,7 @@ impl Article {
             let text: &str = match piece {
                 Piece::Text(text) => text,
                 Piece::Character(found) => found.encode_utf8(&mut character),
-                Piece::Tag(tag) => {
+                Piece::Tag { name: tag, .. } => {
                     match tag {
                         "p" => {
                             article.parts.push(Part::default());
@@ -301,7 +301,7 @@ impl Article {
                     }
                 }
             };
-            if in_picture && piece != Piece::Tag("svg") {
+            if in_picture && !matches!(piece, Piece::Tag { name: "svg", .. }) {
                 continue;
             }
             match article.parts.last_mut() {

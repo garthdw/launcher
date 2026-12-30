@@ -6,8 +6,12 @@ pub enum Piece<'a> {
     Text(&'a str),
     /// The character an entity such as `&amp;` stands for.
     Character(char),
-    /// A tag's name, with a `/` in front for one that ends an element, without its attributes.
-    Tag(&'a str),
+    Tag {
+        /// With a `/` in front for one that ends an element.
+        name: &'a str,
+        /// As written, such as `class="x"`.
+        attributes: &'a str,
+    },
 }
 
 /// The pieces of `html` in order. What isn't markup, such as a lone `<` or `&`, is text.
@@ -41,8 +45,9 @@ fn tag(html: &str) -> Option<(Piece<'_>, &str)> {
             tag.starts_with(|first: char| first.is_ascii_alphabetic() || "/!".contains(first))
         })
         .and_then(|tag| tag.split_once('>'))?;
-    let name = tag.split_whitespace().next().unwrap_or_default();
-    Some((Piece::Tag(name), after))
+    let (name, attributes) = tag.split_once(char::is_whitespace).unwrap_or((tag, ""));
+    let attributes = attributes.trim();
+    Some((Piece::Tag { name, attributes }, after))
 }
 
 fn entity(html: &str) -> Option<(Piece<'_>, &str)> {
@@ -79,12 +84,18 @@ mod tests {
             [
                 Piece::Text("a "),
                 Piece::Text("< b"),
-                Piece::Tag("ol"),
+                Piece::Tag {
+                    name: "ol",
+                    attributes: "class=\"x\""
+                },
                 Piece::Text("é"),
                 Piece::Character('<'),
                 Piece::Character('\''),
                 Piece::Character('\''),
-                Piece::Tag("/ol"),
+                Piece::Tag {
+                    name: "/ol",
+                    attributes: ""
+                },
                 Piece::Text("&c; "),
                 Piece::Text("&"),
             ]

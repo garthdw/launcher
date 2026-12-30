@@ -492,7 +492,7 @@ fn snippet_markdown(html: &str) -> String {
         match piece {
             Piece::Text(text) => snippet.push(text),
             Piece::Character(character) => snippet.push(character.encode_utf8(&mut [0; 4])),
-            Piece::Tag(name) => match name.to_ascii_lowercase().as_str() {
+            Piece::Tag { name, .. } => match name.to_ascii_lowercase().as_str() {
                 "b" | "strong" => snippet.start_bold(),
                 "/b" | "/strong" => snippet.bold_closed = snippet.bold_from.is_some(),
                 _ => {}
