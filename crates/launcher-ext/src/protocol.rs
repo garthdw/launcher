@@ -5,10 +5,12 @@ use std::fmt;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use launcher_core::{Action, Format, Icon, Item, Section, Setting, SettingValue};
+use launcher_core::markdown::web_address;
+use launcher_core::{Action, Format, Icon, Item, Section, Setting, SettingValue, log};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
+use zeroize::Zeroize;
 
 pub const PROTOCOL_VERSION: u32 = 1;
 const DEFAULT_RELEVANCE: u8 = 80;
@@ -92,6 +94,18 @@ impl Context {
 
     pub fn set_secret(&mut self, key: &str, secret: String) {
         self.settings.insert(key.to_owned(), secret.into());
+    }
+
+    /// Overwrites secret strings with zeroes before dropping them.
+    pub fn clear_secrets(&mut self, declared: &[Setting]) {
+        for setting in declared {
+            if setting.is_secret()
+                && let Some(Value::String(mut secret)) =
+                    self.settings.insert(setting.key.clone(), Value::Null)
+            {
+                secret.zeroize();
+            }
+        }
     }
 }
 
@@ -300,7 +314,14 @@ impl WireAction {
             Self::Paste(text) => Action::Copy(text),
             Self::Open(path) => Action::Open(path),
             Self::Reveal(path) => Action::Reveal(path),
-            Self::OpenUrl(url) => Action::OpenUrl(url),
+            Self::OpenUrl(url) => match web_address(&url) {
+                Some(url) => Action::OpenUrl(url),
+                None => {
+                    let scheme = url.split_once(':').map_or("unknown", |(scheme, _)| scheme);
+                    log!("ignoring open_url with disallowed scheme `{scheme}`");
+                    Action::Nothing
+                }
+            },
             Self::Fill(text) => Action::Fill(text),
             Self::Invoke(contribution) => Action::Invoke {
                 id: contribution.into(),
@@ -719,6 +740,23 @@ mod tests {
             serde_json::json!({"org": "acme", "limit": 10, "drafts": false, "token": null})
         );
         Ok(())
+    }
+
+    #[test]
+    fn open_url_allows_only_web_and_email_schemes() {
+        for allowed in ["https://example.com", "http://example.com", "MAILTO:a@b.c"] {
+            assert_eq!(
+                WireAction::OpenUrl(allowed.into()).into_core(false),
+                Action::OpenUrl(allowed.into())
+            );
+        }
+        for disallowed in ["file:///etc/passwd", "javascript:alert(1)", "custom://open"] {
+            assert_eq!(
+                WireAction::OpenUrl(disallowed.into()).into_core(false),
+                Action::Nothing,
+                "{disallowed}"
+            );
+        }
     }
 
     #[test]

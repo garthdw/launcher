@@ -13,6 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use launcher_core::log;
+use zeroize::Zeroizing;
 
 use crate::protocol::{Request, Response, parse_response_line};
 
@@ -526,9 +527,10 @@ fn route_answers(stdout: ChildStdout, pending: &PendingMap) {
     }
 }
 
-fn encode_request(request: &Request) -> Result<Vec<u8>, String> {
-    let mut bytes =
-        serde_json::to_vec(request).map_err(|error| format!("can't encode request: {error}"))?;
+fn encode_request(request: &Request) -> Result<Zeroizing<Vec<u8>>, String> {
+    let mut bytes = Zeroizing::new(
+        serde_json::to_vec(request).map_err(|error| format!("can't encode request: {error}"))?,
+    );
     bytes.push(b'\n');
     Ok(bytes)
 }

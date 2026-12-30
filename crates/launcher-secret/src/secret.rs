@@ -5,6 +5,8 @@
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::sync::OnceLock;
 
+use zeroize::Zeroizing;
+
 /// Whether a secret is stored as `name`, without reading it, so nothing asks for access.
 pub use store::is_stored;
 /// The secret stored as `name`, or `None` without one. May wait for the user to give access or
@@ -78,7 +80,7 @@ pub fn run_command(arguments: &[String], names: impl Fn() -> Vec<String>) -> Opt
     clippy::disallowed_macros,
     reason = "the prompt goes to the terminal, not the log"
 )]
-fn read_stdin(name: &str) -> Result<String, String> {
+fn read_stdin(name: &str) -> Result<Zeroizing<String>, String> {
     let stdin = io::stdin();
     let echo = if stdin.is_terminal() {
         eprint!("{name}: ");
@@ -89,7 +91,7 @@ fn read_stdin(name: &str) -> Result<String, String> {
     } else {
         None
     };
-    let mut line = String::new();
+    let mut line = Zeroizing::new(String::new());
     let read = stdin.lock().read_line(&mut line);
     if echo.is_some() {
         drop(echo);
@@ -100,7 +102,7 @@ fn read_stdin(name: &str) -> Result<String, String> {
     if secret.is_empty() {
         return Err("nothing on stdin, so nothing stored".into());
     }
-    Ok(secret.to_owned())
+    Ok(Zeroizing::new(secret.to_owned()))
 }
 
 /// The terminal's settings before echo went off, put back on drop, or by `interrupted` should
@@ -182,6 +184,7 @@ mod store {
         kSecClass, kSecClassGenericPassword, kSecMatchLimit, kSecMatchLimitOne, kSecReturnData,
         kSecValueData,
     };
+    use zeroize::Zeroizing;
 
     /// A dictionary naming `name`'s item, with `more` keys and values.
     fn item(
@@ -219,7 +222,7 @@ mod store {
         }
     }
 
-    pub fn read(name: &str) -> Result<Option<String>, String> {
+    pub fn read(name: &str) -> Result<Option<Zeroizing<String>>, String> {
         // SAFETY: Security's constants, valid for the life of the process.
         let (return_data, match_limit, one) =
             unsafe { (kSecReturnData, kSecMatchLimit, kSecMatchLimitOne) };
@@ -247,8 +250,11 @@ mod store {
             .downcast::<CFData>()
             .map_err(|_| "the keychain returned something other than data".to_owned())?;
         String::from_utf8(data.to_vec())
-            .map(Some)
-            .map_err(|_| format!("the keychain's {name} isn't UTF-8"))
+            .map(|secret| Some(Zeroizing::new(secret)))
+            .map_err(|error| {
+                let _discard = Zeroizing::new(error.into_bytes());
+                format!("the keychain's {name} isn't UTF-8")
+            })
     }
 
     pub fn is_stored(name: &str) -> Result<bool, String> {
@@ -297,15 +303,16 @@ mod store {
 
     use dbus_secret_service::{Collection, EncryptionType, Error, Item, SecretService};
     use launcher_core::BUNDLE_IDENTIFIER;
+    use zeroize::Zeroizing;
 
     /// How long to wait for the user to unlock the store, so a prompt left open doesn't hold a
     /// plugin's thread for good.
     const PROMPT_SECONDS: u64 = 120;
 
-    /// Connects for one operation, so nothing stays resident. Secrets cross the session bus
-    /// unencrypted: whatever can watch it can also ask the service for them.
+    /// Connects for one operation, so nothing stays resident. Uses Diffie-Hellman session
+    /// encryption so secrets don't cross the D-Bus session bus in plaintext.
     fn connect() -> Result<SecretService, String> {
-        SecretService::connect_with_max_prompt_timeout(EncryptionType::Plain, PROMPT_SECONDS)
+        SecretService::connect_with_max_prompt_timeout(EncryptionType::Dh, PROMPT_SECONDS)
             .map_err(|error| failure("reach", error))
     }
 
@@ -339,7 +346,7 @@ mod store {
         }
     }
 
-    pub fn read(name: &str) -> Result<Option<String>, String> {
+    pub fn read(name: &str) -> Result<Option<Zeroizing<String>>, String> {
         let service = connect()?;
         let Some(item) = items(&service, name)?.into_iter().next() else {
             return Ok(None);
@@ -351,8 +358,14 @@ mod store {
         // KWallet saves a new item's name before its secret, so a crash can leave an empty one,
         // which `set` never stores.
         String::from_utf8(secret)
-            .map(|secret| Some(secret).filter(|secret| !secret.is_empty()))
-            .map_err(|_| format!("the stored {name} isn't UTF-8"))
+            .map(|secret| {
+                let secret = Zeroizing::new(secret);
+                (!secret.is_empty()).then_some(secret)
+            })
+            .map_err(|error| {
+                let _discard = Zeroizing::new(error.into_bytes());
+                format!("the stored {name} isn't UTF-8")
+            })
     }
 
     pub fn is_stored(name: &str) -> Result<bool, String> {
@@ -436,7 +449,7 @@ mod tests {
         store::set(name, "first")?;
         store::set(name, "second")?;
         assert!(is_stored(name)?);
-        assert_eq!(read(name)?.as_deref(), Some("second"));
+        assert_eq!(read(name)?.as_deref().map(String::as_str), Some("second"));
 
         assert!(remove(name)?);
         assert!(!is_stored(name)?);

@@ -502,6 +502,11 @@ pub fn read_if_there(path: &Path) -> Result<Option<String>, String> {
 /// old file or the new one, never half of one. Where `path` is a link, such as into a dotfiles
 /// repository, it stays one and the file it leads to is written.
 pub fn write_whole(path: &Path, text: &str) -> io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static WRITES: AtomicUsize = AtomicUsize::new(0);
     if let Some(directory) = path.parent() {
         fs::create_dir_all(directory)?;
     }
@@ -511,10 +516,26 @@ pub fn write_whole(path: &Path, text: &str) -> io::Result<()> {
         Err(error) => return Err(error),
     };
     let mut writing = path.as_os_str().to_owned();
-    writing.push(".writing");
+    writing.push(format!(
+        ".writing.{}.{}",
+        std::process::id(),
+        WRITES.fetch_add(1, Ordering::Relaxed)
+    ));
     let writing = PathBuf::from(writing);
-    fs::write(&writing, text)?;
-    fs::rename(&writing, path)
+    let written = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&writing)
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&writing, path));
+    if written.is_err() {
+        let _removed = fs::remove_file(&writing);
+    }
+    written
 }
 
 /// Writes a line to the log, which is stderr. Unlike `eprintln!`, a failed write doesn't panic:
@@ -1214,11 +1235,14 @@ mod tests {
 
     #[test]
     fn writing_replaces_the_whole_file_leaving_nothing_beside_it() -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("launcher/config.toml");
         write_whole(&path, "menu_bar = true\n")?;
         write_whole(&path, "hotkey = \"cmd+space\"\n")?;
         assert_eq!(fs::read_to_string(&path)?, "hotkey = \"cmd+space\"\n");
+        assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
         assert_eq!(fs::read_dir(folder.path().join("launcher"))?.count(), 1);
         Ok(())
     }

@@ -11,6 +11,7 @@ path = "src/secret.rs"
 [dependencies]
 launcher-core.workspace = true
 libc.workspace = true
+zeroize.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-foundation = { workspace = true, features = ["CFData", "CFDictionary", "CFNumber"] }
