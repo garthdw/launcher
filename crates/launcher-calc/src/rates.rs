@@ -57,11 +57,15 @@ fn read_cache(path: &Path) -> Option<((Rates, Date), bool)> {
 }
 
 fn fetch() -> Result<(String, (Rates, Date)), Box<dyn Error>> {
-    let xml = attohttpc::get(ECB_URL)
+    let response = attohttpc::get(ECB_URL)
         .timeout(Duration::from_secs(15))
+        .follow_redirects(false)
         .send()?
-        .error_for_status()?
-        .text()?;
+        .error_for_status()?;
+    if response.status().is_redirection() {
+        return Err(format!("unexpected redirect from {ECB_URL}: {}", response.status()).into());
+    }
+    let xml = response.text()?;
     let rates = parse(&xml).ok_or_else(|| format!("no rates in the response from {ECB_URL}"))?;
     Ok((xml, rates))
 }

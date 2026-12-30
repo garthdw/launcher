@@ -377,6 +377,7 @@ fn search_api(terms: &str) -> Outcome {
     let response = attohttpc::post(API_URL)
         .bearer_auth(token)
         .timeout(TIMEOUT)
+        .follow_redirects(false)
         .json(&serde_json::json!({ "query": terms, "limit": RESULTS }))
         .and_then(|request| request.send());
     let response = match response {

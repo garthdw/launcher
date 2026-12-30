@@ -116,19 +116,48 @@ fn outdated(folder: &Path, ask: impl FnOnce() -> Result<String, String>) -> Resu
     Ok(!latest.is_empty() && read_if_there(&folder.join(VERSION_FILE))?.as_ref() != Some(&latest))
 }
 
+const REDIRECTS: usize = 3;
+
+fn send_https(
+    url: &str,
+    build: impl Fn(&str) -> attohttpc::RequestBuilder,
+) -> Result<attohttpc::Response, String> {
+    let mut current = url::Url::parse(url).map_err(|error| error.to_string())?;
+    for _ in 0..=REDIRECTS {
+        if current.scheme() != "https" {
+            return Err("the download leads to no https address".into());
+        }
+        let response = build(current.as_str())
+            .follow_redirects(false)
+            .send()
+            .map_err(|error| error.to_string())?;
+        if response.status().is_redirection() {
+            let next = response
+                .headers()
+                .get("location")
+                .and_then(|location| current.join(location.to_str().ok()?).ok())
+                .filter(|next| next.scheme() == "https")
+                .ok_or_else(|| "the download leads to no https address".to_owned())?;
+            current = next;
+            continue;
+        }
+        return response
+            .error_for_status()
+            .map_err(|error| error.to_string());
+    }
+    Err("the download redirects too often".into())
+}
+
 /// The hash of the server's archive.
 fn latest() -> Result<String, String> {
-    let response = attohttpc::head(URL)
-        .timeout(CONNECT_TIMEOUT)
-        .send()
-        .and_then(|response| response.error_for_status())
-        .map_err(|error| error.to_string())?;
-    hash_header(&response).ok_or_else(|| format!("no {HASH_HEADER} in the response"))
+    let response = send_https(URL, |url| attohttpc::head(url).timeout(CONNECT_TIMEOUT))?;
+    hash_header(&response).ok_or_else(|| format!("no valid {HASH_HEADER} in the response"))
 }
 
 fn hash_header(response: &attohttpc::Response) -> Option<String> {
     let value = response.headers().get(HASH_HEADER)?.to_str().ok()?;
-    Some(value.to_ascii_lowercase())
+    let value = value.trim().to_ascii_lowercase();
+    (value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(value)
 }
 
 /// Puts `new` at `folder`, moving what's there to `old`, or back if that fails.
@@ -147,17 +176,17 @@ fn replace(folder: &Path, new: &Path, old: &Path) -> io::Result<()> {
 
 /// Downloads to a file, as the archive would take 53 MB of memory, and gives its hash.
 fn fetch(archive: &Path) -> Result<String, String> {
-    let response = attohttpc::get(URL)
-        .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(DOWNLOAD_TIMEOUT)
-        .send()
-        .and_then(|response| response.error_for_status())
-        .map_err(|error| error.to_string())?;
-    let expected = hash_header(&response);
+    let response = send_https(URL, |url| {
+        attohttpc::get(url)
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(DOWNLOAD_TIMEOUT)
+    })?;
+    let expected =
+        hash_header(&response).ok_or_else(|| format!("no valid {HASH_HEADER} in the response"))?;
     let hash = File::create(archive)
         .and_then(|file| copy_hashed(response.take(SIZE_LIMIT), file))
         .map_err(|error| error.to_string())?;
-    if expected.is_some_and(|expected| expected != hash) {
+    if expected != hash {
         return Err("the download is damaged".into());
     }
     Ok(hash)
